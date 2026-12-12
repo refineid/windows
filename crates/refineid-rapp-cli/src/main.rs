@@ -26,7 +26,6 @@ use refineid_rapp::ProfileName;
 use refineid_rapp_cli::mock_proxy::{
     DEFAULT_LISTEN, MockProxyOptions, SERVE_FOREVER, run_mock_proxy,
 };
-use refineid_rapp_core::clock::unix_time_ms;
 use refineid_rapp_core::engine::{
     OperationOutcome, PairingError, PairingSearchError, PeerIntroduction, Requester,
     RequesterConfig,
@@ -39,12 +38,10 @@ use refineid_rapp_core::operations::{
     SignatureAlgorithm, SignatureAlgorithmExt,
 };
 use refineid_rapp_core::persistence::{decode_pairing_records, encode_pairing_records};
-use refineid_rapp_core::store::{
-    MemoryPairingStore, PairingRecord, PairingState, PairingStore, forget_pairing,
-};
+use refineid_rapp_core::store::{MemoryPairingStore, PairingRecord, PairingStore, forget_pairing};
 use refineid_rapp_core::stream::{
     DialCause, DialPurpose, PairingAddress, PairingServices, STREAM_CANDIDATE_ID, StreamError,
-    deliver_backlog_notices, dial, dial_session,
+    dial, dial_session,
 };
 use refineid_rapp_core::transport::TcpFrameTransport;
 use refineid_windows_credential_store::ProtectedPairingStore;
@@ -58,9 +55,6 @@ const PAIRING_WINDOW: Duration = Duration::from_millis(refineid_rapp::OFFER_TTL_
 
 /// One DNS-SD browse round.
 const BROWSE_WINDOW: Duration = Duration::from_secs(3);
-
-/// How long one browse of a revocation backlog round listens for the phone.
-const FORGET_BROWSE_WINDOW: Duration = Duration::from_millis(1_500);
 
 /// Pause between session dial rounds that found no custodian.
 const SESSION_RETRY: Duration = Duration::from_secs(2);
@@ -268,7 +262,7 @@ fn run_pair_demo<S: PairingStore>(options: &DemoOptions, store: S) -> Result<(),
     }
     flush_now();
 
-    forget_replaced_pairings_and_tell(&mut requester, pair_id);
+    forget_replaced_pairings_and_log(&mut requester, pair_id);
 
     serve_sessions(
         &mut requester,
@@ -279,31 +273,21 @@ fn run_pair_demo<S: PairingStore>(options: &DemoOptions, store: S) -> Result<(),
     )
 }
 
-/// Forgets every stored pairing but the fresh one and tells each replaced
-/// phone once: this computer holds one pairing (RAPP v26.11.2 section 4.6
-/// item 6). Shared by `pair-demo` and `ble-pair`.
-fn forget_replaced_pairings_and_tell<S: PairingStore>(requester: &mut Requester<S>, fresh: PairId) {
+/// Forgets every stored pairing but the fresh one: this computer holds one
+/// pairing (RAPP v26.11.8 section 4.6). Shared by `pair-demo` and
+/// `ble-pair`.
+fn forget_replaced_pairings_and_log<S: PairingStore>(requester: &mut Requester<S>, fresh: PairId) {
     let replaced = forget_replaced_pairings(requester, fresh);
-    if replaced.is_empty() {
-        return;
-    }
     for stored in &replaced {
-        println!(
-            "Forgot pairing {}; telling its phone once",
-            hex::encode(stored.as_bytes())
-        );
+        println!("Forgot pairing {}", hex::encode(stored.as_bytes()));
     }
-    flush_now();
-    // One backlog round tells each replaced phone whose phone appears
-    // (RAPP v26.11.2 section 4.6 item 6), the same the settings app makes.
-    // The CLI runs once, so a local appearance memory is enough.
-    let mut sightings = refineid_rapp_core::backlog::BacklogSightings::new();
-    deliver_backlog_notices(requester, FORGET_BROWSE_WINDOW, &mut sightings);
-    clear_revoked_pairings(requester, &replaced, &mut sightings);
+    if !replaced.is_empty() {
+        flush_now();
+    }
 }
 
 /// Forgets every stored pairing but the fresh one: this computer holds
-/// one pairing (RAPP v26.11.2 section 4.6 item 6). Returns the forgotten.
+/// one pairing (RAPP v26.11.8 section 4.6). Returns the forgotten.
 fn forget_replaced_pairings<S: PairingStore>(
     requester: &mut Requester<S>,
     fresh: PairId,
@@ -318,26 +302,6 @@ fn forget_replaced_pairings<S: PairingStore>(
         let _ = requester.forget_pairing(*stored);
     }
     replaced
-}
-
-/// Removes what is left of `forgotten` once its phones were told: a
-/// pairing the backlog round revoked is removed, the rest stays forgotten.
-/// A removed pairing keeps no sightings either.
-fn clear_revoked_pairings<S: PairingStore>(
-    requester: &mut Requester<S>,
-    forgotten: &[PairId],
-    sightings: &mut refineid_rapp_core::backlog::BacklogSightings,
-) {
-    for pair_id in forgotten {
-        let revoked = requester
-            .store()
-            .get(*pair_id)
-            .is_ok_and(|record| matches!(record.state(), PairingState::Revoked { .. }));
-        if revoked {
-            let _ = requester.forget_pairing(*pair_id);
-            sightings.remove_pairing(*pair_id);
-        }
-    }
 }
 
 /// What a typed code that paired with no phone tells the user; it names no
@@ -731,10 +695,8 @@ fn clear_pairing() -> Result<(), String> {
     Ok(())
 }
 
-/// The user's forget action on one pairing (RAPP v26.11.2 section 4.6): a
-/// confirmed pairing keeps its keys only for the `pairing_revoked` close
-/// its phone is given on the next session, and serves nothing from now on;
-/// an unconfirmed or revoked one is removed.
+/// The user's forget action on one pairing (RAPP v26.11.8 section 4.6):
+/// removes its record and keys immediately.
 fn forget_pairing_cmd(arguments: &[String]) -> Result<(), String> {
     let pair_id_str = arguments.first().ok_or("pair ID required")?;
     let raw = hex::decode(pair_id_str).map_err(|e| format!("invalid hex: {e}"))?;
@@ -746,21 +708,8 @@ fn forget_pairing_cmd(arguments: &[String]) -> Result<(), String> {
     })?;
     let mut store = ProtectedPairingStore::load()
         .map_err(|e| format!("cannot load ProtectedPairingStore: {e}"))?;
-    let state = store
-        .get(pair_id)
-        .map_err(|e| format!("no such pairing: {e:?}"))?
-        .state();
-    forget_pairing(&mut store, pair_id, unix_time_ms())
-        .map_err(|e| format!("failed to forget pairing: {e:?}"))?;
-    let shown = hex::encode(pair_id.as_bytes());
-    match state {
-        PairingState::Serving | PairingState::Forgotten => {
-            println!("Forgot pairing {shown}; its phone is told on the next session");
-        }
-        PairingState::Unconfirmed | PairingState::Revoked { .. } => {
-            println!("Removed pairing {shown}");
-        }
-    }
+    forget_pairing(&mut store, pair_id).map_err(|e| format!("failed to forget pairing: {e:?}"))?;
+    println!("Removed pairing {}", hex::encode(pair_id.as_bytes()));
     Ok(())
 }
 
@@ -835,16 +784,14 @@ fn import_pairing(arguments: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_revoked_pairings, forget_replaced_pairings};
+    use super::forget_replaced_pairings;
     use refineid_rapp::noise::x25519_public_key;
     use refineid_rapp::{
         DisplayName, EndpointRole, PairRecord, ProfileName, X25519_KEY_SIZE, compute_grants_hash,
     };
     use refineid_rapp_core::engine::{Requester, RequesterConfig};
     use refineid_rapp_core::ids::PairId;
-    use refineid_rapp_core::store::{
-        MemoryPairingStore, PairingRecord, PairingStore, revoke_pairing,
-    };
+    use refineid_rapp_core::store::{MemoryPairingStore, PairingRecord, PairingStore};
 
     /// A synthetic held pairing.
     const FIRST_PAIR: PairId = PairId::from_array(*b"cli held pair 01");
@@ -892,12 +839,8 @@ mod tests {
         let replaced = forget_replaced_pairings(&mut requester, SECOND_PAIR);
         assert_eq!(replaced, vec![FIRST_PAIR]);
         assert!(
-            !requester
-                .store()
-                .get(FIRST_PAIR)
-                .expect("held record")
-                .serves(),
-            "the held pairing serves nothing from now on"
+            requester.store().get(FIRST_PAIR).is_err(),
+            "the held pairing is removed immediately"
         );
         assert!(
             requester
@@ -919,16 +862,5 @@ mod tests {
                 .expect("fresh record")
                 .serves()
         );
-    }
-
-    #[test]
-    fn clearing_removes_only_what_the_backlog_round_revoked() {
-        let mut requester = requester(true);
-        revoke_pairing(requester.store_mut(), FIRST_PAIR, false, CREATED_AT_MS)
-            .expect("revoke held");
-        let mut sightings = refineid_rapp_core::backlog::BacklogSightings::new();
-        clear_revoked_pairings(&mut requester, &[FIRST_PAIR, SECOND_PAIR], &mut sightings);
-        assert!(requester.store().get(FIRST_PAIR).is_err());
-        assert!(requester.store().get(SECOND_PAIR).is_ok());
     }
 }

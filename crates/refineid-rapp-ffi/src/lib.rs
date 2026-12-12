@@ -67,10 +67,8 @@ use refineid_rapp_core::message::{
 };
 use refineid_rapp_core::offer::normalize_pairing_code;
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult, CertificateKind};
-use refineid_rapp_core::store::{PairingRecord, PairingState, PairingStore, offer_stands};
-use refineid_rapp_core::stream::{
-    DialCause, PairingServices, StreamError, deliver_backlog_notices, dial_session,
-};
+use refineid_rapp_core::store::{PairingRecord, PairingStore, offer_stands};
+use refineid_rapp_core::stream::{DialCause, PairingServices, StreamError, dial_session};
 use refineid_rapp_core::transport::TcpFrameTransport;
 use refineid_windows_credential_store::{ProtectedPairingStore, delete_pairing_set};
 #[cfg(windows)]
@@ -109,9 +107,6 @@ const WATCH_TICK_MS: u64 = 1_000;
 /// How often the offering session reads the pairing store again, so a
 /// pairing forgotten meanwhile is closed with its `pairing_revoked` close.
 const STORE_CHECK_INTERVAL_MS: u64 = 10_000;
-
-/// How long one browse of a revocation backlog round listens for the phone.
-const FORGET_BROWSE_WINDOW_MS: u64 = 1_500;
 
 /// Shown while the phone's PIN prompt is on screen.
 const CONSENT_SHOWN_STATUS: &str = "Enter the PIN on your phone.";
@@ -298,17 +293,11 @@ pub unsafe extern "C" fn refineid_rapp_string_free(json: *mut c_char) {
     drop(unsafe { CString::from_raw(json) });
 }
 
-/// Forget every stored pairing (RAPP v26.11.2 section 4.6 item 6).
+/// Forget every stored pairing (RAPP v26.11.8 section 4.6).
 ///
 /// This is the holder's local forget action: turning remote use off, which
-/// forgets the pairing this computer holds. Each pairing serves nothing from
-/// now on; on a thread of its own, its phone is told with the
-/// `pairing_revoked` close as the first message of a session each time the
-/// phone appears for the pairing, and the keys are destroyed and the record
-/// cleared once the phone echoes the close. A phone that never appears
-/// again leaves the pairing to its idle expiry, 30 days after its last
-/// established session, and forgets this computer by its own idle expiry.
-/// Forgetting an empty store succeeds, so the action is idempotent.
+/// removes every pairing record and its keys immediately. Forgetting an
+/// empty store succeeds, so the action is idempotent.
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_rapp_forget_pairings() -> *mut c_char {
     reply_json(|| {
@@ -318,8 +307,7 @@ pub extern "C" fn refineid_rapp_forget_pairings() -> *mut c_char {
     })
 }
 
-/// Forgets every stored pairing and tells their phones on a thread of its
-/// own.
+/// Forgets every stored pairing and deletes the stored set.
 fn forget_every_pairing() -> Result<(), ApiFailure> {
     let store = ProtectedPairingStore::load()
         .map_err(|error| ApiFailure::new("forget_failed", format!("{error}")))?;
@@ -329,72 +317,8 @@ fn forget_every_pairing() -> Result<(), ApiFailure> {
             .forget_pairing(pair_id)
             .map_err(|error| ApiFailure::new("forget_failed", format!("{error}")))?;
     }
-    if requester.store().pair_ids().is_empty() {
-        delete_pairing_set()
-            .map_err(|error| ApiFailure::new("forget_failed", format!("{error}")))?;
-        return Ok(());
-    }
-    std::thread::spawn(move || {
-        tell_forgotten_phones(&mut requester);
-        clear_revoked(&mut requester);
-    });
+    delete_pairing_set().map_err(|error| ApiFailure::new("forget_failed", format!("{error}")))?;
     Ok(())
-}
-
-/// Clears what is left of the pairings whose phones were told, and
-/// deletes the stored set once nothing is left. A cleared pairing keeps no
-/// sightings either.
-fn clear_revoked(requester: &mut StreamRequester) {
-    for pair_id in requester.store().pair_ids() {
-        let revoked = requester
-            .store()
-            .get(pair_id)
-            .is_ok_and(|record| matches!(record.state(), PairingState::Revoked { .. }));
-        if revoked {
-            let _ = requester.forget_pairing(pair_id);
-            refineid_rapp_core::backlog::shared().remove_pairing(pair_id);
-        }
-    }
-    if requester.store().pair_ids().is_empty() {
-        let _ = delete_pairing_set();
-    }
-}
-
-/// One round of the revocation backlog over the stream transport, on a
-/// freshly loaded store, so phones forgotten meanwhile are told without
-/// disturbing the handle's own pairing and session (section 4.6 item 6).
-/// Only an appearance dials, at most once per appearance: the process's
-/// appearance memory is passed in, so a phone that stays in sight across
-/// rounds spaced further apart than the loss hold still dials only once.
-fn run_backlog_round() {
-    if let Ok(store) = ProtectedPairingStore::load() {
-        deliver_backlog_notices(
-            &mut background_requester(store),
-            std::time::Duration::from_millis(FORGET_BROWSE_WINDOW_MS),
-            &mut refineid_rapp_core::backlog::shared(),
-        );
-    }
-}
-
-/// Delivers the `pairing_revoked` close of every pairing forgotten here
-/// whose phone appears in one browse (section 4.6 item 6), over the stream
-/// transport: one round of the revocation backlog.
-fn tell_forgotten_phones(requester: &mut StreamRequester) {
-    deliver_backlog_notices(
-        requester,
-        std::time::Duration::from_millis(FORGET_BROWSE_WINDOW_MS),
-        &mut refineid_rapp_core::backlog::shared(),
-    );
-}
-
-/// Tells forgotten phones on a thread of its own, so the caller does not
-/// wait for the network.
-fn tell_forgotten_phones_in_background() {
-    std::thread::spawn(|| {
-        if let Ok(store) = ProtectedPairingStore::load() {
-            tell_forgotten_phones(&mut background_requester(store));
-        }
-    });
 }
 
 /// A requester for work no user started from this handle.
@@ -621,9 +545,6 @@ fn begin_pairing(code: String) -> Result<BeginPairingDto, ApiFailure> {
 fn open_pairing() -> Result<BeginPairingDto, ApiFailure> {
     let pairing_store = ProtectedPairingStore::load()
         .map_err(|error| ApiFailure::new("pairing_store_unavailable", format!("{error}")))?;
-    if pairing_store.forgotten_pairings().next().is_some() {
-        tell_forgotten_phones_in_background();
-    }
     let pair_id = pairing_store
         .usable_pairing()
         .map(PairingRecord::pair_id)
@@ -711,7 +632,6 @@ fn finish_pairing(handle_id: u64, mut requester: StreamRequester, pair_id: PairI
         for stored in stale {
             let _ = requester.forget_pairing(stored);
         }
-        tell_forgotten_phones_in_background();
     }
     if !requester
         .store()
@@ -871,16 +791,10 @@ fn offering_watch(handle_id: u64) {
                 // 4.5 item 6).
                 requester.store_mut().drop_card_sighting(pair_id);
                 sync_offer(&requester, pair_id, &mut offer);
-                // The active pairing's phone is not in reach: the backlog
-                // runs its discovery alongside, without touching it.
-                run_backlog_round();
                 wait_watching(handle_id, retry_pause_ms(&requester, pair_id, &offer));
                 continue;
             }
             Err(_) => {
-                // The active pairing's phone is not in reach: the backlog
-                // runs its discovery alongside, without touching it.
-                run_backlog_round();
                 wait_watching(handle_id, retry_pause_ms(&requester, pair_id, &offer));
                 continue;
             }
@@ -1064,9 +978,6 @@ fn hold_offering_session(
         if store_checked.elapsed() >= std::time::Duration::from_millis(STORE_CHECK_INTERVAL_MS) {
             store_checked = std::time::Instant::now();
             close_if_forgotten(requester, session);
-            // While the offering session stands, the backlog still tells a
-            // forgotten phone that appears; the session is untouched.
-            run_backlog_round();
         }
         sync_offer(requester, pair_id, offer);
     }
@@ -1111,11 +1022,10 @@ fn learns_confirmed_certificate(
     true
 }
 
-/// Closes the session when its pairing no longer serves: one the user
-/// forgot gets the `pairing_revoked` close now and loses its keys on the
-/// phone's echo, else stays forgotten in the revocation backlog (RAPP
-/// v26.11.2 section 4.6 items 1 and 6); one already revoked or removed is
-/// closed. A store that cannot be read changes nothing.
+/// Closes the session when its pairing no longer serves: one removed by the
+/// user gets a best-effort `pairing_revoked` close now (RAPP v26.11.8
+/// section 4.6); one already revoked by the phone is closed normally. A
+/// store that cannot be read changes nothing.
 fn close_if_forgotten(requester: &mut StreamRequester, session: &mut Session<TcpFrameTransport>) {
     if requester.store_mut().refresh().is_err() {
         return;
@@ -1124,7 +1034,7 @@ fn close_if_forgotten(requester: &mut StreamRequester, session: &mut Session<Tcp
     if record.is_some_and(PairingRecord::serves) {
         return;
     }
-    if record.is_some_and(PairingRecord::owes_revocation_notice) {
+    if record.is_none() {
         let _ = requester.forget_pairing_in_session(session);
     } else {
         requester.disconnect(session, CloseReason::UserDisconnect);

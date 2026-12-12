@@ -219,7 +219,7 @@ pub fn ble_pair(arguments: &[String]) -> Result<(), String> {
         crate::profile_list(record.granted_profiles())
     );
     println!("the pairing is stored, protected to this Windows user");
-    crate::forget_replaced_pairings_and_tell(&mut requester, pair_id);
+    crate::forget_replaced_pairings_and_log(&mut requester, pair_id);
     Ok(())
 }
 

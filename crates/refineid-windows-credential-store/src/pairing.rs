@@ -59,9 +59,7 @@
 //! [`ProtectedPairingStore`] keeps the decoded records in memory so it can
 //! satisfy the borrowing [`PairingStore`] contract, and writes the set through
 //! on every change, after re-reading it: a change is never written over a set
-//! that could not be read. An idle-expiry check (RAPP v26.11.2 section 4.6
-//! item 5) writes the set first and changes the record held here only once
-//! the write succeeded.
+//! that could not be read.
 //!
 //! Stored pairings are not migrated: a record the codec refuses, written
 //! for an earlier protocol version or holding an engine record of an
@@ -89,8 +87,8 @@ use refineid_rapp_core::persistence::{
 };
 use refineid_rapp_core::presence::{CardSighting, decode_sighting, encode_sighting};
 use refineid_rapp_core::store::{
-    PairingRecord, PairingStore, RecordStoreError, StoreError, SweepOutcome,
-    drop_outlived_revocations, expire_revocation_notices, remove_unconfirmed, revoke_pairing,
+    PairingRecord, PairingStore, StoreError, drop_outlived_revocations, remove_unconfirmed,
+    revoke_pairing,
 };
 use zeroize::Zeroizing;
 
@@ -140,10 +138,8 @@ impl ProtectedPairingStore {
     ///
     /// A record whose peer never confirmed its storage was written inside a
     /// pairing this computer did not complete; it is removed with its keys
-    /// here, at the first load after that pairing (RAPP v26.11.2 section
-    /// 4.3 item 4). A forgotten pairing whose `pairing_revoked` close was
-    /// not delivered within 30 days loses its keys untold (section 4.6
-    /// item 3). A record the codec refuses is left out, and the set is
+    /// here, at the first load after that pairing (RAPP v26.11.8 section
+    /// 4.3 item 4). A record the codec refuses is left out, and the set is
     /// written back without it. A set this build cannot decode, and that no
     /// later build wrote, is deleted with its card sightings. Either way the
     /// user is told to pair again ([`Self::earlier_pairing_removed`]).
@@ -218,9 +214,8 @@ impl ProtectedPairingStore {
         // without its refused records.
         let removed = remove_unconfirmed(&mut store);
         let now_ms = clock();
-        let expired = expire_revocation_notices(&mut store, now_ms);
         let bounded = drop_outlived_revocations(&mut store.records, now_ms);
-        let rewritten = !removed.is_empty() || !expired.is_empty() || set.refused > 0;
+        let rewritten = !removed.is_empty() || set.refused > 0;
         if rewritten {
             store.persist()?;
         } else if bounded {
@@ -257,22 +252,13 @@ impl ProtectedPairingStore {
     }
 
     /// The most recently stored usable pairing, if any: one that serves
-    /// (neither revoked, nor forgotten, nor awaiting the peer's storage
-    /// confirmation).
+    /// (neither revoked nor awaiting the peer's storage confirmation).
     ///
     /// A caller that reconnects to a stored pairing needs its `pair_id` and
     /// keys without having kept them from the pairing ceremony.
     #[must_use]
     pub fn usable_pairing(&self) -> Option<&PairingRecord> {
         self.records.iter().rfind(|record| record.serves())
-    }
-
-    /// The pairings forgotten here whose `pairing_revoked` close is still
-    /// owed to the phone (RAPP v26.11.2 section 4.6 item 2).
-    pub fn forgotten_pairings(&self) -> impl Iterator<Item = &PairingRecord> {
-        self.records
-            .iter()
-            .filter(|record| record.owes_revocation_notice())
     }
 
     /// All stored pairing records.
@@ -558,52 +544,6 @@ impl PairingStore for ProtectedPairingStore {
     fn drop_card_sighting(&mut self, pair_id: PairId) {
         remove_sighting(&self.directory, pair_id);
         self.sightings.retain(|(sighted, _)| *sighted != pair_id);
-    }
-
-    /// Re-reads the stored set and checks the pairing as it is stored now;
-    /// a change is written as the whole set, with the checked record in its
-    /// place, before the record held here changes. A pairing that expired
-    /// has nobody to tell, so nothing of it is written.
-    fn sweep(
-        &mut self,
-        pair_id: PairId,
-        now_ms: u64,
-        session_established: bool,
-    ) -> Result<SweepOutcome, RecordStoreError<StoreError>> {
-        let outcome = {
-            let _lock = lock_set(&self.directory).map_err(RecordStoreError::Store)?;
-            let _ = self.reread().map_err(RecordStoreError::Store)?;
-            let index = self
-                .records
-                .iter()
-                .position(|entry| entry.pair_id() == pair_id)
-                .ok_or(RecordStoreError::Store(StoreError::Unknown))?;
-            let (before, from) = self.records.split_at_mut(index);
-            let Some((record, after)) = from.split_first_mut() else {
-                return Err(RecordStoreError::Store(StoreError::Unknown));
-            };
-            let directory = &self.directory;
-            let outcome = record.sweep(now_ms, session_established, |checked| {
-                let mut set: Vec<&PairingRecord> = before.iter().collect();
-                if !checked.revoked_record_outlived(now_ms) {
-                    set.push(checked);
-                }
-                set.extend(after.iter());
-                let blob = encode_pairing_records(set.iter().copied())
-                    .map_err(|_error| StoreError::WriteRefused)?;
-                write_pairing_set(directory, &blob).map_err(|_error| StoreError::WriteRefused)
-            })?;
-            // A write left the set as held here, so following it reads nothing.
-            self.followed = Some(set_stamp(&self.directory));
-            if outcome == SweepOutcome::Expired {
-                drop_outlived_revocations(&mut self.records, now_ms);
-            }
-            outcome
-        };
-        if outcome == SweepOutcome::Expired {
-            self.judge_what_lies_beside();
-        }
-        Ok(outcome)
     }
 }
 
@@ -1392,12 +1332,11 @@ mod sighting_tests {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use refineid_rapp::{CertificateFingerprint, PAIRING_IDLE_EXPIRY_MS};
+    use refineid_rapp::CertificateFingerprint;
     use refineid_rapp_core::ids::PairId;
     use refineid_rapp_core::presence::CardSighting;
     use refineid_rapp_core::store::{
-        PairingRecord, PairingState, PairingStore, RecordStoreError, StoreError, SweepOutcome,
-        forget_pairing, revoke_pairing,
+        PairingRecord, PairingState, PairingStore, StoreError, forget_pairing, revoke_pairing,
     };
 
     use super::test_records::{
@@ -1463,9 +1402,6 @@ mod tests {
             heard_at_ms,
         )
     }
-    /// The moment the fixtures' pairing has had no session for the idle
-    /// limit, counted from its creation.
-    const IDLE_EXPIRED_AT_MS: u64 = CREATED_AT_MS + PAIRING_IDLE_EXPIRY_MS;
     /// Several stored pairings.
     const STORED_PAIRS: [PairId; 4] = [
         FIRST_PAIR,
@@ -1665,28 +1601,6 @@ mod tests {
     }
 
     #[test]
-    fn an_expiry_is_stored_with_the_whole_record() {
-        // The pairing expires now, so the reload finds it inside the notice
-        // window of section 4.6 item 3.
-        let expired_at_ms = refineid_rapp_core::clock::unix_time_ms();
-        let directory = TestDirectory::new("expiry");
-        let mut store = load_from(directory.0.clone()).expect("load");
-        store
-            .insert(record_created_at(
-                FIRST_PAIR,
-                expired_at_ms - PAIRING_IDLE_EXPIRY_MS,
-            ))
-            .expect("insert");
-        assert_eq!(
-            store.sweep(FIRST_PAIR, expired_at_ms, false),
-            Ok(SweepOutcome::Expired)
-        );
-        assert!(store.get(FIRST_PAIR).is_err());
-        let reloaded = load_from(directory.0.clone()).expect("reload");
-        assert!(reloaded.get(FIRST_PAIR).is_err());
-    }
-
-    #[test]
     fn the_stored_bytes_hold_no_certificate() {
         let directory = TestDirectory::new("no-certificate");
         let mut store = load_at(&directory.0, at_creation);
@@ -1750,7 +1664,7 @@ mod tests {
         store
             .record_card_sighting(PAIR, sighting(CREATED_AT_MS))
             .expect("sighted");
-        forget_pairing(&mut store, PAIR, CREATED_AT_MS).expect("forget");
+        forget_pairing(&mut store, PAIR).expect("forget");
         assert!(!file.exists(), "a forgotten pairing keeps no sighting");
     }
 
@@ -1772,58 +1686,11 @@ mod tests {
         let stamp = follower.followed;
         follower.follow().expect("an unchanged set");
         assert_eq!(follower.followed, stamp);
-        forget_pairing(&mut writer, PAIR, CREATED_AT_MS).expect("forget");
+        forget_pairing(&mut writer, PAIR).expect("forget");
         follower.follow().expect("followed");
         assert!(
             follower.usable_pairing().is_none(),
             "a pairing forgotten elsewhere"
-        );
-    }
-
-    #[test]
-    fn a_session_record_keeps_every_other_record_in_its_place() {
-        let directory = TestDirectory::new("session-record");
-        let mut store = load_from(directory.0.clone()).expect("load");
-        store.insert(record(FIRST_PAIR)).expect("insert");
-        store.insert(record(SECOND_PAIR)).expect("insert");
-        assert_eq!(
-            store.sweep(FIRST_PAIR, IDLE_EXPIRED_AT_MS, true),
-            Ok(SweepOutcome::Recorded)
-        );
-        let reloaded = load_from(directory.0.clone()).expect("reload");
-        assert_eq!(reloaded.pair_ids(), vec![SECOND_PAIR, FIRST_PAIR]);
-        let last_session = |pair_id| {
-            reloaded
-                .get(pair_id)
-                .expect("stored")
-                .pair_record()
-                .expect("keys")
-                .last_session_at_ms()
-        };
-        assert_eq!(last_session(FIRST_PAIR), Some(IDLE_EXPIRED_AT_MS));
-        assert_eq!(last_session(SECOND_PAIR), None);
-    }
-
-    #[test]
-    fn a_sweep_over_a_set_that_cannot_be_read_changes_nothing_and_is_repeated() {
-        let directory = TestDirectory::new("sweep-unreadable");
-        let mut store = load_from(directory.0.clone()).expect("load");
-        store.insert(record(FIRST_PAIR)).expect("insert");
-        let stored = directory.0.join(PAIRING_SET_FILE);
-        let before = std::fs::read(&stored).expect("stored");
-        std::fs::write(&stored, NOT_PROTECTED).expect("corrupt");
-
-        assert_eq!(
-            store.sweep(FIRST_PAIR, IDLE_EXPIRED_AT_MS, false),
-            Err(RecordStoreError::Store(StoreError::Unreadable))
-        );
-        assert!(store.get(FIRST_PAIR).expect("held").serves());
-        assert_eq!(std::fs::read(&stored).expect("still there"), NOT_PROTECTED);
-
-        std::fs::write(&stored, before).expect("restore");
-        assert_eq!(
-            store.sweep(FIRST_PAIR, IDLE_EXPIRED_AT_MS, false),
-            Ok(SweepOutcome::Expired)
         );
     }
 

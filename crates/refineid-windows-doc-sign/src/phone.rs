@@ -458,7 +458,6 @@ const fn pairing_tells(error: SessionError) -> bool {
         error,
         SessionError::UnknownPairing
             | SessionError::NotPaired
-            | SessionError::Forgotten
             | SessionError::StorageUnconfirmed
             | SessionError::ClosedByPeer(_)
             | SessionError::Withdrawn

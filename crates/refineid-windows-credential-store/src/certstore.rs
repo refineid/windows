@@ -348,7 +348,7 @@ mod tests {
     use refineid_rapp_core::ids::PairId;
     use refineid_rapp_core::message::CertificateFingerprint;
     use refineid_rapp_core::presence::CardSighting;
-    use refineid_rapp_core::store::{MemoryPairingStore, PairingStore as _, forget_pairing};
+    use refineid_rapp_core::store::{MemoryPairingStore, PairingStore as _, revoke_pairing};
 
     /// A key name the provider does not serve.
     const FOREIGN_KEY_NAME: &str = "rapp:zz";
@@ -447,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_goes_when_its_record_is_gone_or_forgotten_and_a_foreign_name_goes_too() {
+    fn an_entry_goes_when_its_record_is_gone_or_revoked_and_a_foreign_name_goes_too() {
         let gone = vec![entry(browser_key_name(PAIR))];
         assert_eq!(
             stale_browser_entries(&gone, &[], &|_| Some(heard_sighting()), HEARD_AT_MS),
@@ -455,16 +455,16 @@ mod tests {
         );
         let mut store = MemoryPairingStore::new();
         store.insert(paired_record()).expect("inserted");
-        forget_pairing(&mut store, PAIR, HEARD_AT_MS).expect("forgotten");
+        revoke_pairing(&mut store, PAIR, true, HEARD_AT_MS).expect("revoked");
         let entries = vec![
             entry(browser_key_name(PAIR)),
             entry(FOREIGN_KEY_NAME.to_owned()),
         ];
-        let forgotten = store.get(PAIR).expect("held");
+        let revoked = store.get(PAIR).expect("held");
         assert_eq!(
             stale_browser_entries(
                 &entries,
-                &[forgotten],
+                &[revoked],
                 &|_| Some(heard_sighting()),
                 HEARD_AT_MS
             ),

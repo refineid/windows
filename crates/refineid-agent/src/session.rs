@@ -15,7 +15,7 @@ use refineid_agent_pipe::{
 use refineid_cms::x509::OwnedCert;
 use refineid_rapp::{RequesterSessionEnd, RoutingKey};
 use refineid_rapp_ble::gatt::BleLink;
-use refineid_rapp_ble::reach::{ReachError, reach_revocation_notice, reach_session};
+use refineid_rapp_ble::reach::{ReachError, reach_session};
 use refineid_rapp_core::clock::unix_time_ms;
 use refineid_rapp_core::engine::{
     OperationOutcome, Requester, RequesterConfig, Session, SessionError, TRANSPORT_LABEL_BLUETOOTH,
@@ -26,9 +26,7 @@ use refineid_rapp_core::message::{
     CardPresence, CardStatusMessage, CertificateFingerprint, CloseReason, ResultError,
 };
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult, CertificateKind};
-use refineid_rapp_core::store::{
-    PairingRecord, PairingStore, expire_revocation_notices, offer_stands, sweep_pairings,
-};
+use refineid_rapp_core::store::{PairingRecord, PairingStore, offer_stands};
 use refineid_rapp_core::stream::DialCause;
 use refineid_windows_credential_store::{
     ProtectedPairingStore, install_browser_certificate, remove_browser_certificates,
@@ -45,28 +43,19 @@ const SEARCH_PAUSE: Duration = Duration::from_secs(5);
 const STORE_PAUSE: Duration = Duration::from_secs(10);
 /// How long a failed pipe waits before it is served again.
 const PIPE_PAUSE: Duration = Duration::from_secs(1);
-/// How long one backlog pass looks for the phone of each forgotten pairing
-/// to give it the `pairing_revoked` close.
-const NOTICE_REACH_WINDOW: Duration = Duration::from_secs(5);
 /// How often an open session reads the pairing store again, so a pairing
 /// the user forgot meanwhile is closed with its `pairing_revoked` close.
 const STORE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 /// The operation lifetime sent on the wire, in milliseconds.
 const OPERATION_LIFETIME_MS: u64 = OPERATION_LIFETIME.as_secs() * 1_000;
 /// How long a fresh session waits for the phone's first card report before
-/// a waiting request runs (RAPP v26.11.2 section 8.4 item 1): the phone
+/// a waiting request runs (RAPP v26.11.8 section 8.4 item 1): the phone
 /// sends it right after `session.ready`.
 const FIRST_CARD_REPORT_WAIT: Duration = Duration::from_secs(5);
 /// How long a quitting agent waits for its `service_withdrawn` closes to be
-/// written before it exits (RAPP v26.11.2 section 4.5 item 8).
+/// written before it exits (RAPP v26.11.8 section 4.5 item 8).
 const QUIT_WITHDRAWAL_BOUND: Duration =
     Duration::from_millis(refineid_rapp::QUIT_WITHDRAWAL_BOUND_MS);
-/// How often the agent checks every pairing for idle expiry while it holds
-/// a session: one day, the least often RAPP v26.11.2 section 4.6 item 5
-/// allows. Between sessions it checks each time it reads the pairing store.
-const IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(
-    refineid_rapp::PAIRING_IDLE_EXPIRY_MS / refineid_rapp::PAIRING_IDLE_EXPIRY_DAYS,
-);
 
 /// The gate every change to the browsers' offer passes through, closed by
 /// the agent's quit.
@@ -257,9 +246,9 @@ fn requester_over(store: ProtectedPairingStore, withdrawal: &Withdrawal) -> Agen
     Requester::new(RequesterConfig::this_computer(), store).following(withdrawal.clone())
 }
 
-/// Loads the pairing store over a fresh requester and expires what is due;
-/// `None` when the store cannot be read.
-fn load_requester(withdrawal: &Withdrawal, offered: &mut Offer) -> Option<AgentRequester> {
+/// Loads the pairing store over a fresh requester; `None` when the store
+/// cannot be read.
+fn load_requester(withdrawal: &Withdrawal) -> Option<AgentRequester> {
     let store = match ProtectedPairingStore::load() {
         Ok(store) => store,
         Err(error) => {
@@ -267,15 +256,11 @@ fn load_requester(withdrawal: &Withdrawal, offered: &mut Offer) -> Option<AgentR
             return None;
         }
     };
-    let mut requester = requester_over(store, withdrawal);
-    check_idle_expiry(&mut requester, None, offered);
-    Some(requester)
+    Some(requester_over(store, withdrawal))
 }
 
 /// The usable pairing's identifier and routing key, with the requester it
-/// was read from. Runs no discovery: the caller runs the revocation
-/// backlog alongside the active pairing's own, in every phase, on the
-/// requester that comes back.
+/// was read from.
 fn load_pairing(
     requester: AgentRequester,
     offered: &mut Offer,
@@ -290,63 +275,6 @@ fn load_pairing(
     };
     sync_offer(&requester, pair_id, offered);
     (requester, Some((pair_id, key)))
-}
-
-/// Checks every stored pairing for idle expiry (RAPP v26.11.2 section 4.6
-/// item 5), `held` being the pairing whose session the agent holds, if any.
-/// A pairing that expired is forgotten and its identity is offered no
-/// longer, so the browsers' offer of it is withdrawn; nothing is sent to its
-/// phone and nothing is shown. A check the store refused is repeated on the
-/// next one.
-fn check_idle_expiry(requester: &mut AgentRequester, held: Option<PairId>, offered: &mut Offer) {
-    let expired = sweep_pairings(requester.store_mut(), unix_time_ms(), |pair_id| {
-        Some(pair_id) == held
-    });
-    let held = offered
-        .learned
-        .as_ref()
-        .map(|learned| learned.pair_id)
-        .or_else(|| offered.offered.map(|offer| offer.pair_id));
-    if held.is_some_and(|pair_id| expired.contains(&pair_id)) {
-        withdraw_certificates(offered);
-    }
-}
-
-/// Gives the phone of each forgotten pairing its `pairing_revoked` close:
-/// one pass of the requester's revocation backlog over Bluetooth (RAPP
-/// v26.11.2 section 4.6 item 6). Only an appearance dials: an advertiser
-/// first seen, or seen again after absence for the loss hold. At most one
-/// connection opens per appearance, carrying the close as its first
-/// message. The keys and the record go only on the phone's echo; anything
-/// else keeps the pairing until its next appearance, and a phone that never
-/// appears again leaves it to its idle expiry, 30 days after its last
-/// established session. A forgotten pairing that outlived that expiry is
-/// revoked untold instead.
-fn deliver_revocation_notices(requester: &mut AgentRequester) {
-    expire_revocation_notices(requester.store_mut(), unix_time_ms());
-    let owed: Vec<(PairId, RoutingKey)> = requester
-        .store()
-        .forgotten_pairings()
-        .filter_map(|record| {
-            let key = RoutingKey::derive(record.pair_record()?).ok()?;
-            Some((record.pair_id(), key))
-        })
-        .collect();
-    // The process's appearance memory goes to every pass, so a phone that
-    // stays in sight across passes spaced further apart than the loss hold
-    // still dials only once.
-    let mut sightings = refineid_rapp_core::backlog::shared();
-    for (pair_id, key) in owed {
-        // The scan and the session report their own failures.
-        let _ = reach_revocation_notice(
-            requester,
-            pair_id,
-            &key,
-            NOTICE_REACH_WINDOW,
-            &mut sightings,
-            |_| {},
-        );
-    }
 }
 
 /// W-R-8: brings the browsers' offer in line with the certificate the
@@ -444,7 +372,7 @@ fn serve_phone(inbox: &Receiver<Job>, withdrawal: &Withdrawal) {
     withdraw_certificates(&mut offered);
     let mut pending: Option<Waiting> = None;
     while !withdrawal.is_raised() {
-        let Some(requester) = load_requester(withdrawal, &mut offered) else {
+        let Some(requester) = load_requester(withdrawal) else {
             if let Some(waiting) = pending.take() {
                 waiting.job.answer(SignAnswer::Failed);
             }
@@ -455,17 +383,15 @@ fn serve_phone(inbox: &Receiver<Job>, withdrawal: &Withdrawal) {
             }
             continue;
         };
-        let (mut requester, usable) = load_pairing(requester, &mut offered);
+        let (requester, usable) = load_pairing(requester, &mut offered);
         let Some((pair_id, key)) = usable else {
-            // W-R-8: no usable pairing, so nothing stays offered. The
-            // revocation backlog is the only remote activity.
+            // W-R-8: no usable pairing, so nothing stays offered.
             if offered.is_offered() || offered.learned.is_some() {
                 withdraw_certificates(&mut offered);
             }
             if let Some(waiting) = pending.take() {
                 waiting.job.answer(SignAnswer::Failed);
             }
-            deliver_revocation_notices(&mut requester);
             match inbox.recv_timeout(STORE_PAUSE) {
                 Ok(job) => job.answer(SignAnswer::Failed),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -504,10 +430,6 @@ fn serve_phone(inbox: &Receiver<Job>, withdrawal: &Withdrawal) {
             Ok(session) => session,
             Err(_) if pairing.requester.withdrawn() => break,
             Err(error) => {
-                // The active pairing's phone is not in reach: the backlog
-                // runs its discovery alongside, without touching the active
-                // pairing.
-                deliver_revocation_notices(&mut pairing.requester);
                 match after_failed_search(&error, &pairing, &mut offered, &mut pending, inbox) {
                     AfterSearch::Again => continue,
                     AfterSearch::Stop => return,
@@ -651,13 +573,12 @@ fn follow_card(
 }
 
 /// Holds an open session: runs every job that arrives, keeps the session
-/// alive in between (RAPP v26.11.2 section 8.3), reads the certificate
+/// alive in between (RAPP v26.11.8 section 8.3), reads the certificate
 /// when the phone reports a card on the session
 /// (section 8.4 item 2), keeps the offer in line with what the session
-/// hears (section 8.4 item 3), closes with `pairing_revoked` when the user
-/// forgot the pairing meanwhile (section 4.6 item 1), and checks every
-/// pairing for idle expiry once a day, the held one as in session (section
-/// 4.6 item 5). Returns false when the pipe is gone and the agent stops.
+/// hears (section 8.4 item 3), and closes with `pairing_revoked` when the
+/// user forgot the pairing meanwhile (section 4.6). Returns false when the
+/// pipe is gone and the agent stops.
 fn hold_session(
     pairing: &mut Pairing,
     session: &mut Session<BleLink>,
@@ -666,12 +587,11 @@ fn hold_session(
     mut card_checked: Option<CertificateFingerprint>,
 ) -> bool {
     let mut store_checked = Instant::now();
-    let mut idle_checked = Instant::now();
     while session.end().is_none() {
         match inbox.try_recv() {
             Ok(job) => {
                 // A pairing the user forgot meanwhile signs nothing (RAPP
-                // v26.11.2 section 4.6).
+                // v26.11.8 section 4.6).
                 store_checked = Instant::now();
                 close_if_forgotten(pairing, session, offered);
                 if session.end().is_some() {
@@ -694,13 +614,6 @@ fn hold_session(
         if store_checked.elapsed() >= STORE_CHECK_INTERVAL {
             store_checked = Instant::now();
             close_if_forgotten(pairing, session, offered);
-            // While the active session stands, the backlog still tells a
-            // forgotten phone that appears; the active session is untouched.
-            deliver_revocation_notices(&mut pairing.requester);
-        }
-        if idle_checked.elapsed() >= IDLE_CHECK_INTERVAL && session.end().is_none() {
-            idle_checked = Instant::now();
-            check_idle_expiry(&mut pairing.requester, Some(pairing.pair_id), offered);
         }
         follow_card(pairing, session, offered, &mut card_checked);
     }
@@ -708,10 +621,9 @@ fn hold_session(
 }
 
 /// Closes the session when its pairing no longer serves: one the user
-/// forgot gets the `pairing_revoked` close now and loses its keys on the
-/// phone's echo, else stays forgotten in the revocation backlog (RAPP
-/// v26.11.2 section 4.6 items 1 and 6); one already revoked or removed is
-/// closed. A store that cannot be read changes nothing.
+/// removed gets a best-effort `pairing_revoked` close now (RAPP v26.11.8
+/// section 4.6); one already revoked by the phone is closed normally. A
+/// store that cannot be read changes nothing.
 fn close_if_forgotten(pairing: &mut Pairing, session: &mut Session<BleLink>, offered: &mut Offer) {
     if pairing.requester.store_mut().refresh().is_err() {
         return;
@@ -720,7 +632,7 @@ fn close_if_forgotten(pairing: &mut Pairing, session: &mut Session<BleLink>, off
     if record.is_some_and(PairingRecord::serves) {
         return;
     }
-    if record.is_some_and(PairingRecord::owes_revocation_notice) {
+    if record.is_none() {
         if let Err(error) = pairing.requester.forget_pairing_in_session(session) {
             refineid_dev_errors::report!(Agent, "forgotten pairing not recorded", error);
         }

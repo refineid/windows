@@ -809,7 +809,7 @@ fn serve_one_session(
     let mut session = CustodianSession {
         transport,
         runtime: EstablishedSessionRuntime::new(endpoint, continuous_ms()),
-        operations: ProxyOperationEngine::new(pairing.record.serving_profiles().to_vec()),
+        operations: ProxyOperationEngine::new(pairing.record.profiles().to_vec()),
     };
     session.send(&ProxyOperationEngine::report_card_status(
         options.card_status(),

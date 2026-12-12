@@ -37,12 +37,12 @@ use crate::store::{PairingRecord, PairingState};
 const PAIRING_BLOB_MAGIC: &[u8] = b"RAPP-pair-record";
 
 /// The pairing-record encoding revision.
-const PAIRING_BLOB_VERSION: u8 = 11;
+const PAIRING_BLOB_VERSION: u8 = 12;
 
 /// The highest superseded revision. Those records were written for an earlier
 /// RAPP protocol version, or hold certificates a record may no longer hold,
 /// so they are not loaded.
-const LAST_SUPERSEDED_BLOB_VERSION: u8 = 10;
+const LAST_SUPERSEDED_BLOB_VERSION: u8 = 11;
 
 /// The lowest revision ever written.
 const FIRST_BLOB_VERSION: u8 = 1;
@@ -416,12 +416,9 @@ mod tests {
         CREATED_AT_MS, FIRST_PAIR, SECOND_PAIR, record, unconfirmed_record,
     };
     use crate::store::{
-        MemoryPairingStore, PairingRecord, PairingState, PairingStore, forget_pairing,
-        revoke_pairing,
+        MemoryPairingStore, PairingRecord, PairingState, PairingStore, revoke_pairing,
     };
 
-    /// The wall-clock time the user forgets a pairing in these tests.
-    const FORGOTTEN_AT_MS: u64 = 1_800_000_000_000;
     /// A revision newer than any this build writes.
     const FUTURE_BLOB_VERSION: u8 = u8::MAX;
     /// The field of the engine's record encoding that holds its format.
@@ -499,20 +496,6 @@ mod tests {
         let decoded = round_trip(&record);
         assert_eq!(decoded.state(), PairingState::Unconfirmed);
         assert_same(&record, &decoded);
-    }
-
-    #[test]
-    fn round_trips_a_forgotten_record() {
-        let decoded = stored(sample(), |store| {
-            forget_pairing(store, FIRST_PAIR, FORGOTTEN_AT_MS).unwrap();
-        });
-        assert_eq!(decoded.state(), PairingState::Forgotten);
-        assert_eq!(
-            decoded
-                .pair_record()
-                .and_then(refineid_rapp::PairRecord::forgotten_at_ms),
-            Some(FORGOTTEN_AT_MS)
-        );
     }
 
     #[test]

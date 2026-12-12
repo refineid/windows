@@ -15,9 +15,7 @@
 //! its deadline, so a session that hears nothing still sends its ping after
 //! 5 seconds of silence and ends after 30, and an engine that follows a
 //! raised [`Withdrawal`] closes each open session with `service_withdrawn`
-//! within one tick (section 4.5 item 8). Each session records on its
-//! pairing that it is established, so no idle-expiry check expires a
-//! pairing in session (section 4.6 item 5).
+//! within one tick (section 4.5 item 8).
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -67,12 +65,6 @@ const BUSY_WAIT_TICK: Duration = SESSION_RECEIVE_TICK;
 const SESSION_SILENCE_LIMIT: Duration =
     Duration::from_millis(refineid_rapp::SESSION_SILENCE_LIMIT_MS);
 
-/// How often an established session records its time on its pairing
-/// again: one day, the least often an endpoint checks for idle expiry
-/// (RAPP v26.11.2 section 4.6 item 5).
-const SESSION_RECORD_INTERVAL_MS: u64 =
-    refineid_rapp::PAIRING_IDLE_EXPIRY_MS / refineid_rapp::PAIRING_IDLE_EXPIRY_DAYS;
-
 /// The transport label a failed session's log line carries for the
 /// Bluetooth link.
 pub const TRANSPORT_LABEL_BLUETOOTH: &str = "Bluetooth";
@@ -119,8 +111,7 @@ use crate::offer::{BootstrapAnswer, OfferError, PairingBusy, PairingOffer};
 use crate::operations::{CardOperation, CardOperationError, CardOperationResult};
 use crate::presence::{CardSighting, SIGHTING_REFRESH_MS};
 use crate::store::{
-    PairingRecord, PairingState, PairingStore, StoreError, expire_revocation_notices,
-    forget_pairing, revoke_pairing,
+    PairingRecord, PairingState, PairingStore, StoreError, forget_pairing, revoke_pairing,
 };
 use crate::transport::{BinaryFrame, FrameTransport, TransportError};
 use refineid_rapp::{
@@ -128,9 +119,9 @@ use refineid_rapp::{
     EstablishedSessionRuntime, ExplicitUserIntent, NextCandidate, NextEndpoint, OperationRequest,
     OperationViolation, PairRecord, PairingCandidates, PairingCode, PairingHandshake,
     PairingSecret, PairingStorage, PingChallenge, ProfileName, ProgressEvent, ReadyOutcome,
-    RecordStoreError, RequesterDispatch, RequesterEngineError, RequesterOperationEngine,
-    RequesterSessionEnd, RuntimePoll, RuntimeReceive, SessionAuthentication, SessionHandshake,
-    TransportProfile, TypedMessage, generate_pair_key_material,
+    RequesterDispatch, RequesterEngineError, RequesterOperationEngine, RequesterSessionEnd,
+    RuntimePoll, RuntimeReceive, SessionAuthentication, SessionHandshake, TransportProfile,
+    TypedMessage, generate_pair_key_material,
 };
 
 /// How long an endpoint that sent a close waits for the peer's echo of it
@@ -407,14 +398,6 @@ pub enum SessionError {
     UnknownPairing,
     /// The pairing is revoked; its keys are gone.
     NotPaired,
-    /// The user forgot the pairing: it serves nothing, and the revocation
-    /// backlog carries only its `pairing_revoked` close (section 4.6 item 6).
-    Forgotten,
-    /// The pairing owes no revocation notice: it was not forgotten here.
-    NotForgotten,
-    /// The `pairing_revoked` close was sent but the phone never echoed it;
-    /// the pairing stays in the revocation backlog (section 4.6 item 6).
-    Unacknowledged,
     /// The peer never confirmed that it stored the pairing; the record
     /// opens no session (section 4.3 item 4).
     StorageUnconfirmed,
@@ -448,9 +431,6 @@ impl core::fmt::Display for SessionError {
         match self {
             Self::UnknownPairing => f.write_str("unknown pairing"),
             Self::NotPaired => f.write_str("the pairing is revoked"),
-            Self::Forgotten => f.write_str("the pairing was forgotten on this computer"),
-            Self::NotForgotten => f.write_str("the pairing owes no revocation notice"),
-            Self::Unacknowledged => f.write_str("the phone did not answer the revocation close"),
             Self::StorageUnconfirmed => f.write_str("the phone did not confirm the pairing"),
             Self::HandshakeFailed => f.write_str("handshake failed"),
             Self::Transport(e) => write!(f, "transport error: {e:?}"),
@@ -570,12 +550,6 @@ pub struct Session<Transport: FrameTransport> {
     /// When, on the continuous clock, this session last recorded the card
     /// it hears present; `None` until it records the present status.
     sighted_at_ms: Option<u64>,
-    /// When, on the continuous clock, this session last recorded on its
-    /// pairing that it is established (section 4.6 item 5); `None` until
-    /// the store accepted a record.
-    recorded_at_ms: Option<u64>,
-    /// Whether the store accepted the record of the session's end.
-    end_recorded: bool,
     /// The session's place among the open sessions of the withdrawal its
     /// engine follows, held until the session ends.
     open: Option<OpenSession>,
@@ -654,25 +628,26 @@ impl<Transport: FrameTransport> Session<Transport> {
 
     /// Waits until `deadline` for the peer's echo of the close this
     /// session sent (section 7.1 item 7), ignoring every other message.
-    fn await_close_echo(&mut self, deadline: Instant) -> EchoOutcome {
+    /// Returns any close reason that crossed this endpoint's close.
+    fn await_close_echo(&mut self, deadline: Instant) -> Option<CloseReason> {
         while Instant::now() < deadline {
             let bytes = match self.transport.receive_frame() {
                 Ok(bytes) => bytes,
                 Err(TransportError::TimedOut) => continue,
-                Err(_) => return EchoOutcome::unanswered(),
+                Err(_) => return None,
             };
             let Ok(frame) = BinaryFrame::reconstruct(bytes) else {
-                return EchoOutcome::unanswered();
+                return None;
             };
             match self.runtime.receive(&frame, current_time_ms()) {
                 Ok(RuntimeReceive::CloseAcknowledged { reason, crossing }) => {
-                    return EchoOutcome::acknowledged(crossing.then_some(reason));
+                    return crossing.then_some(reason);
                 }
                 Ok(RuntimeReceive::IgnoredWhileClosing) => {}
-                Ok(_) | Err(_) => return EchoOutcome::unanswered(),
+                Ok(_) | Err(_) => return None,
             }
         }
-        EchoOutcome::unanswered()
+        None
     }
 
     /// Sends one sealed frame; a transport that fails ends the session.
@@ -1339,10 +1314,9 @@ impl<Store: PairingStore> Requester<Store> {
             .serving_record()
             .ok_or_else(|| match record.state() {
                 PairingState::Unconfirmed => SessionError::StorageUnconfirmed,
-                PairingState::Forgotten => SessionError::Forgotten,
                 PairingState::Revoked { .. } | PairingState::Serving => SessionError::NotPaired,
             })?;
-        let granted_profiles = keys.serving_profiles().to_vec();
+        let granted_profiles = keys.profiles().to_vec();
         let mut authentication = Self::authenticate(keys, &mut transport)
             .inspect_err(|_| crate::view::dial_failed(pair_id, current_time_ms()))?;
         let session_id = authentication.session_id();
@@ -1414,11 +1388,8 @@ impl<Store: PairingStore> Requester<Store> {
             end: None,
             card: None,
             sighted_at_ms: None,
-            recorded_at_ms: None,
-            end_recorded: false,
             open: self.withdrawal.as_ref().map(Withdrawal::session_opened),
         };
-        self.record_session(&mut session);
         if self.withdrawn() {
             self.disconnect(&mut session, CloseReason::ServiceWithdrawn);
             return Err(SessionError::Withdrawn);
@@ -1444,7 +1415,6 @@ impl<Store: PairingStore> Requester<Store> {
             && transport.send_frame(notice.as_bytes()).is_ok()
             && let Some(crossing) =
                 await_handshake_echo(authentication, transport, Instant::now() + CLOSE_ECHO_WAIT)
-                    .crossing
         {
             self.apply_peer_close(pair_id, crossing);
             crate::view::session_ended(
@@ -1462,155 +1432,45 @@ impl<Store: PairingStore> Requester<Store> {
         SessionError::Violation(violation)
     }
 
-    /// Delivers the `pairing_revoked` close of a pairing forgotten while no
-    /// session was open, over a connected transport already past its
-    /// `"session"` routing preamble: the `Noise_KK` handshake, then the close
-    /// as the session's first and only message, then the wait for the
-    /// phone's echo of it (RAPP v26.11.2 section 4.6 items 2 and 6, section
-    /// 7.1 item 7). The keys and the record go only once the echo arrives;
-    /// a close the phone did not echo keeps the pairing in the revocation
-    /// backlog for its next appearance (item 6). A pairing whose notice
-    /// expired at `now_ms` sends nothing: the caller revokes it untold
-    /// (item 3). No card session starts. After the engine withdrew, nothing
-    /// is sent.
-    ///
-    /// # Errors
-    /// [`SessionError::NotForgotten`] when the pairing owes no notice, or
-    /// owes it no longer at `now_ms`, [`SessionError::Unacknowledged`] when
-    /// the close went out but its echo never arrived,
-    /// [`SessionError::Withdrawn`] after the engine withdrew, and the
-    /// handshake and transport errors of [`Self::connect`].
-    pub fn deliver_revocation_notice<Transport: FrameTransport>(
-        &mut self,
-        pair_id: PairId,
-        now_ms: u64,
-        transport: Transport,
-    ) -> Result<(), SessionError> {
-        let peer = stored_peer_label(&self.store, pair_id);
-        let transport_label = transport_label(transport.profile());
-        self.revocation_notice(pair_id, now_ms, transport)
-            .inspect_err(|error| {
-                if !matches!(
-                    error,
-                    SessionError::Withdrawn | SessionError::Unacknowledged
-                ) {
-                    refineid_dev_errors::report!(
-                        Rapp,
-                        "revocation notice not delivered",
-                        error,
-                        peer.as_str(),
-                        transport_label
-                    );
-                }
-            })
-    }
-
-    /// [`Self::deliver_revocation_notice`], unreported.
-    fn revocation_notice<Transport: FrameTransport>(
-        &mut self,
-        pair_id: PairId,
-        now_ms: u64,
-        mut transport: Transport,
-    ) -> Result<(), SessionError> {
-        if self.withdrawn() {
-            return Err(SessionError::Withdrawn);
-        }
-        expire_revocation_notices(&mut self.store, now_ms);
-        let record = self
-            .store
-            .get(pair_id)
-            .map_err(|_| SessionError::UnknownPairing)?;
-        let keys = record
-            .pair_record()
-            .filter(|_| record.owes_revocation_notice())
-            .ok_or(SessionError::NotForgotten)?;
-        if keys.revocation_notice_expired(now_ms) {
-            // An appearance before the sweep ran sends no close with an
-            // expired key: the expiry above revokes it, unless the store
-            // refused, and the refusal below revokes nothing, so the caller
-            // revokes it untold.
-            return Err(SessionError::NotForgotten);
-        }
-        let mut authentication = Self::authenticate(keys, &mut transport)?;
-        let notice = authentication
-            .send_revocation_notice()
-            .map_err(|_| SessionError::EngineFault)?;
-        transport
-            .send_frame(notice.as_bytes())
-            .map_err(SessionError::Transport)?;
-        // The echo, or a close that crossed this one, ends the wait within
-        // the second section 7.1 item 7 allows; the keys go only on the
-        // echo, so a close sent without one stays in the backlog.
-        let echo = await_handshake_echo(
-            &mut authentication,
-            &mut transport,
-            Instant::now() + CLOSE_ECHO_WAIT,
-        );
-        if let Some(crossing) = echo.crossing {
-            self.apply_peer_close(pair_id, crossing);
-        }
-        if !echo.acknowledged {
-            return Err(SessionError::Unacknowledged);
-        }
-        revoke_pairing(&mut self.store, pair_id, false, now_ms).map_err(SessionError::Store)
-    }
-
-    /// The user forgets a pairing that has no open session here (RAPP
-    /// v26.11.2 section 4.6 item 6): it serves nothing from now on and keeps
-    /// its keys only for the `pairing_revoked` close of the revocation
-    /// backlog ([`Self::deliver_revocation_notice`]). One
-    /// the peer never confirmed, and a revoked one, are removed.
+    /// The user forgets a pairing (RAPP v26.11.8 section 4.6): its record
+    /// and keys are removed immediately.
     ///
     /// # Errors
     /// [`SessionError::UnknownPairing`] when no record exists, and
     /// [`SessionError::Store`] when the change is refused.
     pub fn forget_pairing(&mut self, pair_id: PairId) -> Result<(), SessionError> {
-        forget_pairing(&mut self.store, pair_id, crate::clock::unix_time_ms()).map_err(|error| {
-            match error {
-                StoreError::Unknown => SessionError::UnknownPairing,
-                other => SessionError::Store(other),
-            }
-        })
+        forget_pairing(&mut self.store, pair_id).map_err(|error| match error {
+            StoreError::Unknown => SessionError::UnknownPairing,
+            other => SessionError::Store(other),
+        })?;
+        crate::view::pairing_left(pair_id);
+        Ok(())
     }
 
-    /// The user forgets the pairing of an open session (RAPP v26.11.2
-    /// section 4.6 items 1 and 6): the `pairing_revoked` close goes out at
-    /// once and the requester waits at most 1 second for the phone's echo of
-    /// it (section 7.1 item 7). The keys go on the echo; a close that cannot
-    /// be sent, or one the phone did not echo, leaves the pairing forgotten
-    /// in the revocation backlog.
+    /// The user forgets the pairing of an open session (RAPP v26.11.8
+    /// section 4.6): sends a best-effort `pairing_revoked` close on the
+    /// open session, closes it locally, and destroys the local record.
     ///
     /// # Errors
-    /// [`SessionError::Store`] when the change is refused.
+    /// [`SessionError::Store`] when removing an existing record is refused.
     pub fn forget_pairing_in_session<Transport: FrameTransport>(
         &mut self,
         session: &mut Session<Transport>,
     ) -> Result<(), SessionError> {
-        let delivered = session.end.is_none()
-            && session
+        if session.end.is_none() {
+            if let Ok(notice) = session
                 .runtime
                 .close_with_reason(CloseReason::PairingRevoked)
-                .is_ok_and(|notice| session.transport.send_frame(notice.as_bytes()).is_ok());
-        // A crossing close ends the wait; the pairing is forgotten
-        // whatever the phone said.
-        let acknowledged = delivered
-            && session
-                .await_close_echo(Instant::now() + CLOSE_ECHO_WAIT)
-                .acknowledged;
-        if session.end.is_none() {
+                && session.transport.send_frame(notice.as_bytes()).is_ok()
+            {
+                let _ = session.await_close_echo(Instant::now() + CLOSE_ECHO_WAIT);
+            }
             session.finish(SessionEnd::LocalClose);
         }
-        if acknowledged {
-            crate::view::pairing_left(session.pair_id);
-            revoke_pairing(
-                &mut self.store,
-                session.pair_id,
-                false,
-                crate::clock::unix_time_ms(),
-            )
-            .map_err(SessionError::Store)
-        } else {
-            self.forget_pairing(session.pair_id)
+        crate::view::pairing_left(session.pair_id);
+        match self.store.remove(session.pair_id) {
+            Ok(()) | Err(StoreError::Unknown) => Ok(()),
+            Err(error) => Err(SessionError::Store(error)),
         }
     }
 
@@ -1643,9 +1503,7 @@ impl<Store: PairingStore> Requester<Store> {
         if session.end.is_none() {
             let crossing = match session.runtime.close_with_reason(reason) {
                 Ok(notice) if session.transport.send_frame(notice.as_bytes()).is_ok() => {
-                    session
-                        .await_close_echo(Instant::now() + CLOSE_ECHO_WAIT)
-                        .crossing
+                    session.await_close_echo(Instant::now() + CLOSE_ECHO_WAIT)
                 }
                 Ok(_) | Err(_) => None,
             };
@@ -1657,7 +1515,6 @@ impl<Store: PairingStore> Requester<Store> {
                 None => session.finish(SessionEnd::LocalClose),
             }
         }
-        self.record_session(session);
     }
 
     /// Closes an open session with `service_withdrawn` once the engine
@@ -1698,7 +1555,6 @@ impl<Store: PairingStore> Requester<Store> {
         observe: &mut dyn FnMut(ProgressEvent),
     ) -> Result<OperationOutcome, AdmissionError> {
         let outcome = self.run_operation(session, operation, expires_after_ms, observe);
-        self.record_session(session);
         match &outcome {
             Ok(OperationOutcome::Completed(_)) => {}
             Ok(ended) => {
@@ -1848,40 +1704,7 @@ impl<Store: PairingStore> Requester<Store> {
     fn next_event<Transport: FrameTransport>(&mut self, session: &mut Session<Transport>) -> Event {
         let event = self.receive_event(session);
         self.record_sighting(session);
-        self.record_session(session);
         event
-    }
-
-    /// Records on the session's pairing that a session to it is established
-    /// (section 4.6 item 5): when the session is established, again every
-    /// [`SESSION_RECORD_INTERVAL_MS`] while it lasts, and when it ends, so
-    /// no idle-expiry check, in this process or another, expires a pairing
-    /// in session. A refused record changes nothing and is tried again on
-    /// the next event; development builds report it. A pairing removed
-    /// meanwhile has nothing to record.
-    fn record_session<Transport: FrameTransport>(&mut self, session: &mut Session<Transport>) {
-        if session.end_recorded {
-            return;
-        }
-        let now = current_time_ms();
-        let ended = session.end.is_some();
-        if !ended
-            && session
-                .recorded_at_ms
-                .is_some_and(|at| now.saturating_sub(at) < SESSION_RECORD_INTERVAL_MS)
-        {
-            return;
-        }
-        match self
-            .store
-            .sweep(session.pair_id, crate::clock::unix_time_ms(), true)
-        {
-            Ok(_) | Err(RecordStoreError::Store(StoreError::Unknown)) => {
-                session.recorded_at_ms = Some(now);
-                session.end_recorded = ended;
-            }
-            Err(error) => refineid_dev_errors::report!(Rapp, "session time not recorded", error),
-        }
     }
 
     /// Records the card the session hears present in the pairing store, at
@@ -2018,9 +1841,7 @@ impl<Store: PairingStore> Requester<Store> {
     ) -> Event {
         if let Some(notice) = notice
             && session.transport.send_frame(notice.as_bytes()).is_ok()
-            && let Some(crossing) = session
-                .await_close_echo(Instant::now() + CLOSE_ECHO_WAIT)
-                .crossing
+            && let Some(crossing) = session.await_close_echo(Instant::now() + CLOSE_ECHO_WAIT)
         {
             // A close that crossed the notice is the phone's own end of the
             // session, treated as received.
@@ -2098,63 +1919,33 @@ fn dispatch<Transport: FrameTransport>(
     })
 }
 
-/// What waiting for a close's echo found (RAPP v26.11.2 section 7.1 item
-/// 7): whether the echo arrived, and a close that crossed this endpoint's,
-/// to be acted on.
-#[derive(Clone, Copy, Debug)]
-struct EchoOutcome {
-    /// Whether the echo, or a close that crossed this endpoint's, arrived
-    /// within the wait.
-    acknowledged: bool,
-    /// A close that crossed this endpoint's, to be acted on; `None` for the
-    /// echo itself and for no answer.
-    crossing: Option<CloseReason>,
-}
-
-impl EchoOutcome {
-    /// The wait ended with no answer and no crossing close.
-    const fn unanswered() -> Self {
-        Self {
-            acknowledged: false,
-            crossing: None,
-        }
-    }
-
-    /// The echo, or a crossing close, arrived.
-    const fn acknowledged(crossing: Option<CloseReason>) -> Self {
-        Self {
-            acknowledged: true,
-            crossing,
-        }
-    }
-}
-
 /// Waits until `deadline` for the phone's echo of the close this endpoint
-/// sent in place of `session.ready` or `session.hello` (RAPP v26.11.2
-/// section 7.1 item 7), ignoring every other message.
+/// sent in place of `session.ready` or `session.hello` (RAPP v26.11.8
+/// section 7.1 item 7), ignoring every other message. Returns any close
+/// reason that crossed this endpoint's close.
 fn await_handshake_echo<Transport: FrameTransport>(
     authentication: &mut SessionAuthentication,
     transport: &mut Transport,
     deadline: Instant,
-) -> EchoOutcome {
+) -> Option<CloseReason> {
     while Instant::now() < deadline {
         let bytes = match transport.receive_frame() {
             Ok(bytes) => bytes,
             Err(TransportError::TimedOut) => continue,
-            Err(_) => return EchoOutcome::unanswered(),
+            Err(_) => return None,
         };
         let Ok(frame) = BinaryFrame::reconstruct(bytes) else {
-            return EchoOutcome::unanswered();
+            return None;
         };
         match authentication.receive_close_echo(&frame, current_time_ms()) {
             Ok(CloseEcho::Acknowledged { reason, crossing }) => {
-                return EchoOutcome::acknowledged(crossing.then_some(reason));
+                return crossing.then_some(reason);
             }
             Ok(CloseEcho::Ignored) => {}
-            Ok(CloseEcho::Closed) | Err(_) => return EchoOutcome::unanswered(),
+            Ok(CloseEcho::Closed) | Err(_) => return None,
         }
     }
-    EchoOutcome::unanswered()
+    None
 }
 
 /// Receives one handshake frame, waiting through the transport's receive
