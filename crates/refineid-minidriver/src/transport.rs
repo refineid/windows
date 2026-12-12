@@ -235,6 +235,9 @@ pub(crate) enum CardSessionTransport {
         atr: Vec<u8>,
         /// Active PC/SC transmission protocol.
         protocol: ScardProtocol,
+        /// Physical card chip serial once read inside PACE, used to look up
+        /// the card's personal CAN by physical card rather than ATR family.
+        chip_serial: Option<Vec<u8>>,
     },
 }
 
@@ -257,6 +260,22 @@ impl CardSessionTransport {
             h_card,
             atr,
             protocol,
+            chip_serial: None,
+        }
+    }
+
+    /// Record the physical card's chip serial read inside PACE.
+    pub(crate) fn set_chip_serial(&mut self, serial: Vec<u8>) {
+        if let Self::Protected { chip_serial, .. } = self {
+            *chip_serial = Some(serial);
+        }
+    }
+
+    /// Physical card chip serial when known on a protected contactless transport.
+    pub(crate) fn chip_serial(&self) -> Option<&[u8]> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Protected { chip_serial, .. } => chip_serial.as_deref(),
         }
     }
 
@@ -291,16 +310,27 @@ impl CardSessionTransport {
         live_h_card: SCARDHANDLE,
         open_pace: impl FnOnce(&mut WinScardTransport) -> Result<PaceSession<OpenedByCan>, E>,
     ) -> Result<(), E> {
-        let Self::Protected { atr, protocol, .. } = self else {
+        let Self::Protected {
+            atr,
+            protocol,
+            chip_serial,
+            ..
+        } = self
+        else {
             return Ok(());
         };
+        let preserved_serial = chip_serial.clone();
         let mut raw = WinScardTransport {
             h_card: live_h_card,
             atr: atr.clone(),
             protocol: *protocol,
         };
         let session = open_pace(&mut raw)?;
-        *self = Self::protected(raw, session);
+        let mut refreshed = Self::protected(raw, session);
+        if let Some(serial) = preserved_serial {
+            refreshed.set_chip_serial(serial);
+        }
+        *self = refreshed;
         Ok(())
     }
 

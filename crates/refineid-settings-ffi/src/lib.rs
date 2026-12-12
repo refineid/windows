@@ -46,9 +46,11 @@ use refineid_doc_sign::document::Format;
 use refineid_doc_sign::pades::StampLanguage;
 use refineid_doc_sign::service::reader::ReaderSignError;
 use refineid_doc_sign::service::{LocalVerifyOutcome, SignReport};
-use refineid_pace::{CAN_DIGITS, Can, UnvalidatedCan};
+use refineid_pace::{CAN_DIGITS, Can, CanCardType, UnvalidatedCan};
 use refineid_pkcs15::ChipSerial;
-use refineid_windows_credential_store::{read_can, save_can};
+use refineid_windows_credential_store::{
+    delete_can, read_can, read_can_for_serial, save_can_for_card,
+};
 use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, current_source};
 use refineid_windows_doc_sign::sign::{DocumentSignError, DocumentSignRequest, sign};
 use refineid_windows_doc_sign::verify::{DocumentVerdict, VerifiedDocument, render, verify_file};
@@ -680,11 +682,18 @@ unsafe fn sign_documents_inner(
     };
     let can = match source {
         SigningSource::Reader => {
-            let filter = reader_filter.clone().map(service::reader_filter);
-            service::contactless_lookup_atr(filter.as_ref())
-                .ok()
-                .flatten()
-                .and_then(|atr| read_can(&atr).ok().flatten())
+            let by_serial = expected_serial.as_ref().and_then(|serial| {
+                read_can_for_serial(serial.as_str().as_bytes())
+                    .ok()
+                    .flatten()
+            });
+            by_serial.or_else(|| {
+                let filter = reader_filter.clone().map(service::reader_filter);
+                service::contactless_lookup_atr(filter.as_ref())
+                    .ok()
+                    .flatten()
+                    .and_then(|atr| read_can(&atr).ok().flatten())
+            })
         }
         SigningSource::Phone(_) => None,
     };
@@ -855,8 +864,24 @@ pub unsafe extern "C" fn refineid_settings_prime_contactless(
         let filter = service::reader_filter(reader);
         let snapshot = service::inspect_contactless(Some(&filter), &pace_can)
             .map_err(|error| ApiFailure::new("contactless_inspection_failed", error.to_string()))?;
-        save_can(&snapshot.lookup_atr, &can_digits)
+        let card_type = match snapshot.numbering {
+            PinReferenceScheme::Organizational => CanCardType::Organisation,
+            PinReferenceScheme::Citizen | PinReferenceScheme::Estonian => CanCardType::Personal,
+        };
+        if let Some(personal_can) = pace_can.classify_for_storage(card_type) {
+            save_can_for_card(
+                &snapshot.lookup_atr,
+                snapshot.serial.as_str().as_bytes(),
+                &can_digits,
+                &personal_can,
+            )
             .map_err(|error| ApiFailure::new("contactless_storage_failed", error.to_string()))?;
+        } else {
+            // Organisation card CANs are PIN-grade and must never be persisted.
+            // Purge any legacy ATR-keyed entry for this ATR so future contactless
+            // taps cannot send a stale CAN against an organisation card.
+            let _ = delete_can(&snapshot.lookup_atr);
+        }
         Ok(ContactlessSnapshotDto::from(snapshot))
     })
 }

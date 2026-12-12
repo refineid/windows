@@ -33,7 +33,6 @@
   "crates/refineid-windows-credential-store/src/card_certificates.rs": 4,
   "crates/refineid-windows-credential-store/src/card_reading.rs": 1,
   "crates/refineid-windows-credential-store/src/certstore.rs": 5,
-  "crates/refineid-windows-credential-store/src/lib.rs": 4,
   "crates/refineid-windows-credential-store/src/pairing.rs": 1,
   "crates/refineid-windows-credential-store/src/win_store.rs": 1,
   "crates/refineid-windows-doc-sign/src/http.rs": 29,

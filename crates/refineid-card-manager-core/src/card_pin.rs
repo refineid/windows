@@ -546,6 +546,9 @@ pub(crate) fn auth_to_card_pin(e: AuthError<impl fmt::Display>) -> CardPinError 
         AuthError::UnsupportedSlot { scheme, slot } => {
             CardPinError::Transport(format!("{slot:?} is not supported under {scheme:?}"))
         }
+        AuthError::PinNotAwaitingActivation(slot) => {
+            CardPinError::Transport(format!("{slot:?} is not awaiting activation"))
+        }
     }
 }
 

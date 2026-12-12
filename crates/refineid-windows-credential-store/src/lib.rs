@@ -14,11 +14,16 @@
 
 //! Narrow Windows Credential Manager boundary for contactless card access.
 //!
-//! Only the six-digit CAN is stored. PIN1, PIN2, recovery codes, certificate
-//! private material, and PACE session keys never enter this store. A credential
-//! is keyed by the complete PC/SC contactless ATR, matching the Apple port's
-//! pre-PACE lookup model: an ATR identifies a card family, while the protected
-//! card serial becomes available only after the CAN has established PACE.
+//! Only the six-digit CAN of a **personal** card (`Can<Personal>`) may ever be
+//! stored (`Documentation/security/can-custody.md` in `core`). Finnish
+//! organisation card CANs are PIN-grade and must never enter this store.
+//! PIN1, PIN2, recovery codes, certificate private material, and PACE session
+//! keys never enter this store.
+//!
+//! Once PACE establishes the physical card's chip serial, the personal CAN is
+//! stored under both the chip-serial key (`RefineID_NFC_SERIAL_<hex>`) for
+//! exact physical-card lookup on subsequent operations and the pre-PACE ATR
+//! bootstrap key (`RefineID_NFC_ATR_<hex>`) for initial contactless opening.
 
 #![cfg_attr(
     windows,
@@ -32,7 +37,7 @@ use core::fmt;
 
 #[cfg(windows)]
 use refineid_pace::UnvalidatedCan;
-use refineid_pace::{CAN_DIGITS, Can};
+use refineid_pace::{CAN_DIGITS, Can, Personal};
 
 #[cfg(windows)]
 use zeroize::Zeroize as _;
@@ -65,9 +70,21 @@ pub use pairing::{ProtectedPairingStore, delete_pairing_set};
 #[cfg(any(windows, test))]
 const MAX_ATR_BYTES: usize = 64;
 
-/// Prefix reserved for `RefineID` generic credentials.
+/// Prefix reserved for `RefineID` generic ATR bootstrap credentials.
 #[cfg(any(windows, test))]
 const TARGET_PREFIX: &str = "RefineID_NFC_ATR_";
+
+/// Maximum chip-serial byte length accepted for physical-card credential keys.
+#[cfg(any(windows, test))]
+const MAX_SERIAL_BYTES: usize = 64;
+
+/// Prefix reserved for `RefineID` physical-card (chip-serial) credentials.
+#[cfg(any(windows, test))]
+const TARGET_SERIAL_PREFIX: &str = "RefineID_NFC_SERIAL_";
+
+/// Number of ASCII hex characters emitted for each input byte.
+#[cfg(any(windows, test))]
+const HEX_CHARS_PER_BYTE: usize = 2;
 
 /// A Windows Credential Manager failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +94,13 @@ pub enum CredentialStoreError {
     /// The ATR exceeded the bounded credential-key input.
     AtrTooLong {
         /// Actual ATR length.
+        got: usize,
+    },
+    /// An empty chip serial cannot identify a physical card.
+    EmptySerial,
+    /// The chip serial exceeded the bounded credential-key input.
+    SerialTooLong {
+        /// Actual serial byte length.
         got: usize,
     },
     /// Windows rejected a Credential Manager operation.
@@ -133,6 +157,13 @@ impl fmt::Display for CredentialStoreError {
             Self::EmptyAtr => formatter.write_str("contactless ATR cannot be empty"),
             Self::AtrTooLong { got } => {
                 write!(formatter, "contactless ATR is too long: {got} bytes")
+            }
+            Self::EmptySerial => formatter.write_str("contactless chip serial cannot be empty"),
+            Self::SerialTooLong { got } => {
+                write!(
+                    formatter,
+                    "contactless chip serial is too long: {got} bytes"
+                )
             }
             Self::Windows { code } => {
                 write!(
@@ -198,16 +229,62 @@ impl Drop for CredentialGuard {
     }
 }
 
-/// Save a validated six-digit CAN for the PC/SC contactless ATR.
+/// Save a validated six-digit personal CAN for the PC/SC contactless ATR.
 ///
 /// The generic credential is scoped to the current Windows user's credential
-/// set and persists across that user's logon sessions. It is written only
-/// after the caller has proved the CAN against the card with PACE.
+/// set and persists across that user's logon sessions. Requiring
+/// [`Can<Personal>`] enforces at compile time that organisation-card CANs are
+/// never persisted.
 ///
 /// # Errors
 /// Invalid ATR or CAN input, or a Windows Credential Manager failure.
 #[cfg(windows)]
-pub fn save_can(atr: &[u8], can_digits: &[u8; CAN_DIGITS]) -> Result<(), CredentialStoreError> {
+pub fn save_can(
+    atr: &[u8],
+    can_digits: &[u8; CAN_DIGITS],
+    _personal: &Can<Personal>,
+) -> Result<(), CredentialStoreError> {
+    let target = target_name_wide(atr)?;
+    save_can_to_target(target, can_digits)
+}
+
+/// Save a validated six-digit personal CAN keyed by the physical card's chip
+/// serial.
+///
+/// # Errors
+/// Invalid chip serial or CAN input, or a Windows Credential Manager failure.
+#[cfg(windows)]
+pub fn save_can_for_serial(
+    serial: &[u8],
+    can_digits: &[u8; CAN_DIGITS],
+    _personal: &Can<Personal>,
+) -> Result<(), CredentialStoreError> {
+    let target = serial_target_name_wide(serial)?;
+    save_can_to_target(target, can_digits)
+}
+
+/// Save a validated six-digit personal CAN under both the physical card's
+/// chip serial and its pre-PACE ATR bootstrap key.
+///
+/// # Errors
+/// Invalid ATR, chip serial, or CAN input, or a Windows Credential Manager
+/// failure.
+#[cfg(windows)]
+pub fn save_can_for_card(
+    atr: &[u8],
+    serial: &[u8],
+    can_digits: &[u8; CAN_DIGITS],
+    personal: &Can<Personal>,
+) -> Result<(), CredentialStoreError> {
+    save_can_for_serial(serial, can_digits, personal)?;
+    save_can(atr, can_digits, personal)
+}
+
+#[cfg(windows)]
+fn save_can_to_target(
+    target_wide: Vec<u16>,
+    can_digits: &[u8; CAN_DIGITS],
+) -> Result<(), CredentialStoreError> {
     use core::ptr;
 
     use windows_sys::Win32::Foundation::GetLastError;
@@ -218,7 +295,7 @@ pub fn save_can(atr: &[u8], can_digits: &[u8; CAN_DIGITS]) -> Result<(), Credent
     if !can_digits.iter().all(u8::is_ascii_digit) {
         return Err(CredentialStoreError::InvalidStoredCan);
     }
-    let mut target = zeroize::Zeroizing::new(target_name_wide(atr)?);
+    let mut target = zeroize::Zeroizing::new(target_wide);
     let mut blob = zeroize::Zeroizing::new(can_digits.to_vec());
     let blob_size =
         u32::try_from(blob.len()).map_err(|_error| CredentialStoreError::InvalidStoredCan)?;
@@ -251,7 +328,7 @@ pub fn save_can(atr: &[u8], can_digits: &[u8; CAN_DIGITS]) -> Result<(), Credent
     Ok(())
 }
 
-/// Read the CAN stored for the PC/SC contactless ATR.
+/// Read the personal CAN stored for the PC/SC contactless ATR.
 ///
 /// `Ok(None)` means the card family has not been primed for this Windows user.
 ///
@@ -260,12 +337,28 @@ pub fn save_can(atr: &[u8], can_digits: &[u8; CAN_DIGITS]) -> Result<(), Credent
 /// failure other than "not found".
 #[cfg(windows)]
 pub fn read_can(atr: &[u8]) -> Result<Option<Can>, CredentialStoreError> {
+    let target = target_name_wide(atr)?;
+    read_can_from_target(target)
+}
+
+/// Read the personal CAN stored for a physical card's chip serial.
+///
+/// # Errors
+/// Invalid serial input, a malformed stored blob, or a Windows Credential
+/// Manager failure other than "not found".
+#[cfg(windows)]
+pub fn read_can_for_serial(serial: &[u8]) -> Result<Option<Can>, CredentialStoreError> {
+    let target = serial_target_name_wide(serial)?;
+    read_can_from_target(target)
+}
+
+#[cfg(windows)]
+fn read_can_from_target(mut target: Vec<u16>) -> Result<Option<Can>, CredentialStoreError> {
     use core::ptr;
 
     use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CREDENTIALW, CredReadW};
 
-    let mut target = target_name_wide(atr)?;
     let mut raw_credential = ptr::null_mut::<CREDENTIALW>();
     // SAFETY: `target` is NUL-terminated and `raw_credential` is a valid out
     // pointer. A successful allocation is released by `CredentialGuard`.
@@ -325,10 +418,28 @@ pub fn read_can(atr: &[u8]) -> Result<Option<Can>, CredentialStoreError> {
 /// "not found".
 #[cfg(windows)]
 pub fn delete_can(atr: &[u8]) -> Result<(), CredentialStoreError> {
+    let target = target_name_wide(atr)?;
+    delete_can_target(target)
+}
+
+/// Delete the CAN stored for a physical card's chip serial.
+///
+/// Deleting an absent item succeeds, making revocation idempotent.
+///
+/// # Errors
+/// Invalid chip serial input or a Windows Credential Manager failure other
+/// than "not found".
+#[cfg(windows)]
+pub fn delete_can_for_serial(serial: &[u8]) -> Result<(), CredentialStoreError> {
+    let target = serial_target_name_wide(serial)?;
+    delete_can_target(target)
+}
+
+#[cfg(windows)]
+fn delete_can_target(mut target: Vec<u16>) -> Result<(), CredentialStoreError> {
     use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
 
-    let mut target = target_name_wide(atr)?;
     // SAFETY: `target` is a valid NUL-terminated UTF-16 string for the call.
     let deleted = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
     // SAFETY: `GetLastError` must be captured before any other Windows call.
@@ -356,6 +467,34 @@ pub fn delete_can(atr: &[u8]) -> Result<(), CredentialStoreError> {
 pub const fn save_can(
     _atr: &[u8],
     _can_digits: &[u8; CAN_DIGITS],
+    _personal: &Can<Personal>,
+) -> Result<(), CredentialStoreError> {
+    Err(CredentialStoreError::UnsupportedPlatform)
+}
+
+#[cfg(not(windows))]
+/// Non-Windows builds expose the same API for workspace type checking.
+///
+/// # Errors
+/// Always fails: the Windows Credential Manager is unavailable off Windows.
+pub const fn save_can_for_serial(
+    _serial: &[u8],
+    _can_digits: &[u8; CAN_DIGITS],
+    _personal: &Can<Personal>,
+) -> Result<(), CredentialStoreError> {
+    Err(CredentialStoreError::UnsupportedPlatform)
+}
+
+#[cfg(not(windows))]
+/// Non-Windows builds expose the same API for workspace type checking.
+///
+/// # Errors
+/// Always fails: the Windows Credential Manager is unavailable off Windows.
+pub const fn save_can_for_card(
+    _atr: &[u8],
+    _serial: &[u8],
+    _can_digits: &[u8; CAN_DIGITS],
+    _personal: &Can<Personal>,
 ) -> Result<(), CredentialStoreError> {
     Err(CredentialStoreError::UnsupportedPlatform)
 }
@@ -374,7 +513,25 @@ pub const fn read_can(_atr: &[u8]) -> Result<Option<Can>, CredentialStoreError> 
 ///
 /// # Errors
 /// Always fails: the Windows Credential Manager is unavailable off Windows.
+pub const fn read_can_for_serial(_serial: &[u8]) -> Result<Option<Can>, CredentialStoreError> {
+    Err(CredentialStoreError::UnsupportedPlatform)
+}
+
+#[cfg(not(windows))]
+/// Non-Windows builds expose the same API for workspace type checking.
+///
+/// # Errors
+/// Always fails: the Windows Credential Manager is unavailable off Windows.
 pub const fn delete_can(_atr: &[u8]) -> Result<(), CredentialStoreError> {
+    Err(CredentialStoreError::UnsupportedPlatform)
+}
+
+#[cfg(not(windows))]
+/// Non-Windows builds expose the same API for workspace type checking.
+///
+/// # Errors
+/// Always fails: the Windows Credential Manager is unavailable off Windows.
+pub const fn delete_can_for_serial(_serial: &[u8]) -> Result<(), CredentialStoreError> {
     Err(CredentialStoreError::UnsupportedPlatform)
 }
 
@@ -382,6 +539,33 @@ pub const fn delete_can(_atr: &[u8]) -> Result<(), CredentialStoreError> {
 fn target_name_wide(atr: &[u8]) -> Result<Vec<u16>, CredentialStoreError> {
     let target = target_name(atr)?;
     Ok(target.encode_utf16().chain(core::iter::once(0)).collect())
+}
+
+#[cfg(windows)]
+fn serial_target_name_wide(serial: &[u8]) -> Result<Vec<u16>, CredentialStoreError> {
+    let target = serial_target_name(serial)?;
+    Ok(target.encode_utf16().chain(core::iter::once(0)).collect())
+}
+
+#[cfg(any(windows, test))]
+fn serial_target_name(serial: &[u8]) -> Result<String, CredentialStoreError> {
+    if serial.is_empty() {
+        return Err(CredentialStoreError::EmptySerial);
+    }
+    if serial.len() > MAX_SERIAL_BYTES {
+        return Err(CredentialStoreError::SerialTooLong { got: serial.len() });
+    }
+    let mut target = String::with_capacity(
+        TARGET_SERIAL_PREFIX.len() + serial.len().saturating_mul(HEX_CHARS_PER_BYTE),
+    );
+    target.push_str(TARGET_SERIAL_PREFIX);
+    for byte in serial {
+        use core::fmt::Write as _;
+
+        write!(&mut target, "{byte:02X}")
+            .map_err(|_error| CredentialStoreError::SerialTooLong { got: serial.len() })?;
+    }
+    Ok(target)
 }
 
 #[cfg(any(windows, test))]
@@ -392,7 +576,8 @@ fn target_name(atr: &[u8]) -> Result<String, CredentialStoreError> {
     if atr.len() > MAX_ATR_BYTES {
         return Err(CredentialStoreError::AtrTooLong { got: atr.len() });
     }
-    let mut target = String::with_capacity(TARGET_PREFIX.len() + atr.len().saturating_mul(2));
+    let mut target =
+        String::with_capacity(TARGET_PREFIX.len() + atr.len().saturating_mul(HEX_CHARS_PER_BYTE));
     target.push_str(TARGET_PREFIX);
     for byte in atr {
         use core::fmt::Write as _;
@@ -405,14 +590,63 @@ fn target_name(atr: &[u8]) -> Result<String, CredentialStoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CredentialStoreError, MAX_ATR_BYTES, TARGET_PREFIX, target_name};
+    use super::{
+        CredentialStoreError, MAX_ATR_BYTES, MAX_SERIAL_BYTES, TARGET_PREFIX, TARGET_SERIAL_PREFIX,
+        serial_target_name, target_name,
+    };
+
+    const SAMPLE_ATR: &[u8] = &[0x3B, 0x80, 0x01];
 
     #[test]
     fn target_name_is_bounded_uppercase_hex() {
         assert_eq!(
-            target_name(&[0x3B, 0x80, 0x01]).expect("valid ATR"),
+            target_name(SAMPLE_ATR).expect("valid ATR"),
             format!("{TARGET_PREFIX}3B8001")
         );
+    }
+
+    #[test]
+    fn serial_target_name_is_bounded_uppercase_hex() {
+        assert_eq!(
+            serial_target_name(b"0102").expect("valid serial"),
+            format!("{TARGET_SERIAL_PREFIX}30313032")
+        );
+        assert_eq!(
+            serial_target_name(&[]),
+            Err(CredentialStoreError::EmptySerial)
+        );
+        let oversize = vec![0_u8; MAX_SERIAL_BYTES + 1];
+        assert_eq!(
+            serial_target_name(&oversize),
+            Err(CredentialStoreError::SerialTooLong {
+                got: MAX_SERIAL_BYTES + 1
+            })
+        );
+    }
+
+    #[test]
+    fn only_personal_can_qualifies_for_credential_store() {
+        use refineid_pace::{Can, CanCardType, UnvalidatedCan};
+
+        let raw_org = Can::reconstruct(UnvalidatedCan::from_owned_text("135790".to_owned()))
+            .expect("valid CAN");
+        assert!(
+            raw_org
+                .classify_for_storage(CanCardType::Organisation)
+                .is_none()
+        );
+        let raw_personal = Can::reconstruct(UnvalidatedCan::from_owned_text("135790".to_owned()))
+            .expect("valid CAN");
+        let personal = raw_personal
+            .classify_for_storage(CanCardType::Personal)
+            .expect("personal CAN qualifies for storage");
+        #[cfg(not(windows))]
+        assert_eq!(
+            super::save_can_for_card(SAMPLE_ATR, b"0102", b"135790", &personal),
+            Err(CredentialStoreError::UnsupportedPlatform)
+        );
+        #[cfg(windows)]
+        let _ = personal;
     }
 
     #[test]
@@ -452,7 +686,13 @@ mod tests {
 
         delete_can(&SYNTHETIC_ATR).expect("synthetic credential cleanup before test");
         let _cleanup = Cleanup;
-        save_can(&SYNTHETIC_ATR, &SYNTHETIC_CAN).expect("save synthetic credential");
+        let personal = refineid_pace::Can::reconstruct(
+            refineid_pace::UnvalidatedCan::from_owned_text("135790".to_owned()),
+        )
+        .expect("valid synthetic CAN")
+        .classify_for_storage(refineid_pace::CanCardType::Personal)
+        .expect("personal synthetic CAN");
+        save_can(&SYNTHETIC_ATR, &SYNTHETIC_CAN, &personal).expect("save synthetic credential");
         assert!(
             read_can(&SYNTHETIC_ATR)
                 .expect("read synthetic credential")

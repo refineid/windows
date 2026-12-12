@@ -164,7 +164,7 @@ use refineid_sign::{
 #[cfg(windows)]
 use refineid_windows_credential_store::card_certificates::CardId;
 #[cfg(windows)]
-use refineid_windows_credential_store::read_can;
+use refineid_windows_credential_store::{read_can, read_can_for_serial};
 #[cfg(windows)]
 use sign_dispatch::{LocalSignRequest, SigningKeyProfile, execute_local_sign};
 #[cfg(windows)]
@@ -285,9 +285,10 @@ fn manage_error_answer<TE>(error: &AuthError<TE>) -> DWORD {
         AuthError::UnsupportedSlot { .. } => SCARD_E_UNSUPPORTED_FEATURE,
         AuthError::Pin2ChangeRequired => SCARD_E_NO_ACCESS,
         AuthError::RetryFloor(refusal) => retry_floor_refusal_status(*refusal),
-        AuthError::Transport(_) | AuthError::Outcome(_) | AuthError::Command(_) => {
-            SCARD_F_INTERNAL_ERROR
-        }
+        AuthError::Transport(_)
+        | AuthError::Outcome(_)
+        | AuthError::Command(_)
+        | AuthError::PinNotAwaitingActivation(_) => SCARD_F_INTERNAL_ERROR,
     }
 }
 
@@ -432,6 +433,13 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
                     }
                 };
                 let mut protected = CardSessionTransport::protected(raw_transport, pace_session);
+                if protected.select_pkcs15_application().is_ok()
+                    && let Ok(token) = protected.read_token_info()
+                    && let Some(serial_hex) = token.serial_number_hex().cloned()
+                {
+                    let serial = render_chip_serial(serial_hex);
+                    protected.set_chip_serial(serial.as_str().as_bytes().to_vec());
+                }
                 let cert = match protected.read_certificate(CertSlot::Authentication) {
                     Ok(cert) => cert.as_bytes().to_vec(),
                     Err(error) => {
@@ -765,9 +773,9 @@ const INVALID_SCARD_HANDLE: SCARDHANDLE = 0;
 /// Select the Master File, read `EF.CardAccess`, and establish a PACE session
 /// using the stored Card Access Number.
 #[cfg(windows)]
-fn open_minidriver_pace(
+fn open_minidriver_pace<K>(
     raw: &mut WinScardTransport,
-    can: &Can,
+    can: &Can<K>,
 ) -> Result<PaceSession<OpenedByCan>, PaceError<transport::TransportError>> {
     let _master_file_selection = raw.select_mf();
     let card_access = read_card_access(raw)?;
@@ -799,19 +807,37 @@ fn sync_transport_handle(
     let tx = slot.disarm_qualified()?;
 
     if tx.is_protected() {
-        let can = match read_can(tx.atr_bytes()) {
-            Ok(Some(can)) => can,
-            Ok(None) => {
-                refineid_dev_errors::report!(
-                    CardModule,
-                    "card handle refresh failed",
-                    "no card access number is saved"
-                );
-                return Err(SCARD_F_INTERNAL_ERROR);
-            }
-            Err(error) => {
-                refineid_dev_errors::report!(CardModule, "card access number not read", error);
-                return Err(SCARD_F_INTERNAL_ERROR);
+        let serial_lookup = match tx.chip_serial() {
+            Some(serial) => match read_can_for_serial(serial) {
+                Ok(found) => found,
+                Err(error) => {
+                    refineid_dev_errors::report!(
+                        CardModule,
+                        "card access number not read by serial",
+                        error
+                    );
+                    return Err(SCARD_F_INTERNAL_ERROR);
+                }
+            },
+            None => None,
+        };
+        let can = if let Some(can) = serial_lookup {
+            can
+        } else {
+            match read_can(tx.atr_bytes()) {
+                Ok(Some(can)) => can,
+                Ok(None) => {
+                    refineid_dev_errors::report!(
+                        CardModule,
+                        "card handle refresh failed",
+                        "no card access number is saved"
+                    );
+                    return Err(SCARD_F_INTERNAL_ERROR);
+                }
+                Err(error) => {
+                    refineid_dev_errors::report!(CardModule, "card access number not read", error);
+                    return Err(SCARD_F_INTERNAL_ERROR);
+                }
             }
         };
         tx.refresh_protected(live_h_card, |raw| open_minidriver_pace(raw, &can))
