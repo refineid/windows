@@ -499,7 +499,9 @@ fn inspected_contactless<K>(
         })
     })();
 
-    let mut raw_transport = transport.into_inner();
+    let mut raw_transport = transport
+        .into_inner()
+        .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset);
     let reset_result = raw_transport.reset().map_err(|error| {
         CardPinError::Transport(format!("contactless cleanup power reset failed: {error}"))
     });
