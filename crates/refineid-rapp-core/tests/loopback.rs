@@ -11,6 +11,7 @@
 //! `protocol_violation` close that leaves the pairing in place.
 
 #![allow(
+    clippy::expect_used,
     clippy::unwrap_used,
     reason = "test scaffolding is constructed to be infallible"
 )]

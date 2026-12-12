@@ -1,5 +1,10 @@
 //! Integration test for RAPP mock proxy pairing and operation exchange.
 
+#![allow(
+    clippy::expect_used,
+    reason = "integration test helpers panic on setup failure"
+)]
+
 use p384::ecdsa::signature::hazmat::PrehashVerifier as _;
 use refineid_rapp::{
     CPACE_ATTEMPT_WINDOW_MS, CertificateFingerprint, CpaceKc2Initiator,

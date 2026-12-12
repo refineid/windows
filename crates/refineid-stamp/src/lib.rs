@@ -22,6 +22,8 @@
 //! input changes, so a plain incremental build keeps its first stamp. Build
 //! scripts call [`Stamp::from_build_environment`].
 
+use std::env::VarError;
+use std::error::Error;
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,6 +35,31 @@ const MONTHS: std::ops::RangeInclusive<u8> = 1..=12;
 
 /// The days of a month a stamp may name.
 const DAYS: std::ops::RangeInclusive<u8> = 1..=31;
+
+/// Failure to obtain or parse a build [`Stamp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StampError {
+    /// `REFINEID_VERSION` was set to a string that is not `YY.M.D.HHMM`.
+    InvalidFormat(String),
+    /// `REFINEID_VERSION` was set to non-Unicode bytes.
+    NonUnicodeEnv,
+    /// The system clock fell outside the representable calendar range (2000..=2255).
+    ClockOutOfRange,
+}
+
+impl fmt::Display for StampError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidFormat(text) => write!(f, "{ENV} must be YY.M.D.HHMM, found {text:?}"),
+            Self::NonUnicodeEnv => write!(f, "{ENV} must be valid UTF-8"),
+            Self::ClockOutOfRange => {
+                write!(f, "system clock is outside the 2000..=2255 stamp range")
+            }
+        }
+    }
+}
+
+impl Error for StampError {}
 
 /// One build instant as calendar version components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,19 +90,19 @@ impl Stamp {
     /// variable is absent. Tells Cargo to rerun the build script when the
     /// variable changes.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// When `REFINEID_VERSION` is set but is not `YY.M.D.HHMM`.
-    #[must_use]
-    pub fn from_build_environment() -> Self {
+    /// Returns [`StampError::InvalidFormat`] when `REFINEID_VERSION` is set
+    /// to a string that is not `YY.M.D.HHMM`, [`StampError::NonUnicodeEnv`]
+    /// when it is not valid UTF-8, or [`StampError::ClockOutOfRange`] when
+    /// the fallback UTC clock is outside 2000..=2255.
+    pub fn from_build_environment() -> Result<Self, StampError> {
         println!("cargo:rerun-if-env-changed={ENV}");
-        std::env::var(ENV).map_or_else(
-            |_| Self::now(),
-            |text| {
-                Self::parse(&text)
-                    .unwrap_or_else(|| panic!("{ENV} must be YY.M.D.HHMM, found {text:?}"))
-            },
-        )
+        match std::env::var(ENV) {
+            Ok(text) => Self::parse(&text).ok_or(StampError::InvalidFormat(text)),
+            Err(VarError::NotPresent) => Self::now(),
+            Err(VarError::NotUnicode(_)) => Err(StampError::NonUnicodeEnv),
+        }
     }
 
     /// Parses `YY.M.D.HHMM`; the time may be written with or without its
@@ -126,30 +153,32 @@ impl Stamp {
 
     /// The stamp of the UTC clock now.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// When the system clock is before 2000 or after 2255.
-    #[must_use]
-    pub fn now() -> Self {
+    /// Returns [`StampError::ClockOutOfRange`] when the system clock is
+    /// before 2000 or after 2255.
+    pub fn now() -> Result<Self, StampError> {
         let seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .expect("the clock is after 1970")
+            .map_err(|_| StampError::ClockOutOfRange)?
             .as_secs();
         Self::from_unix_seconds(seconds)
     }
 
-    fn from_unix_seconds(seconds: u64) -> Self {
-        let days = i64::try_from(seconds / 86_400).expect("day count fits");
+    fn from_unix_seconds(seconds: u64) -> Result<Self, StampError> {
+        let days = i64::try_from(seconds / 86_400).map_err(|_| StampError::ClockOutOfRange)?;
         let (year, month, day) = civil_from_days(days);
         let second_of_day = seconds % 86_400;
         let minute_of_day = second_of_day / u64::from(MINUTES_PER_HOUR);
-        Self {
-            year: u8::try_from(year - 2000).expect("year between 2000 and 2255"),
-            month: u8::try_from(month).expect("month fits"),
-            day: u8::try_from(day).expect("day fits"),
-            hour: u8::try_from(minute_of_day / u64::from(MINUTES_PER_HOUR)).expect("hour fits"),
-            minute: u8::try_from(minute_of_day % u64::from(MINUTES_PER_HOUR)).expect("minute fits"),
-        }
+        Ok(Self {
+            year: u8::try_from(year - 2000).map_err(|_| StampError::ClockOutOfRange)?,
+            month: u8::try_from(month).map_err(|_| StampError::ClockOutOfRange)?,
+            day: u8::try_from(day).map_err(|_| StampError::ClockOutOfRange)?,
+            hour: u8::try_from(minute_of_day / u64::from(MINUTES_PER_HOUR))
+                .map_err(|_| StampError::ClockOutOfRange)?,
+            minute: u8::try_from(minute_of_day % u64::from(MINUTES_PER_HOUR))
+                .map_err(|_| StampError::ClockOutOfRange)?,
+        })
     }
 }
 
@@ -189,21 +218,35 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::Stamp;
+    use super::{Stamp, StampError};
 
     #[test]
     fn unix_seconds_give_calver_components() {
         assert_eq!(
-            Stamp::from_unix_seconds(951_782_400).to_string(),
+            Stamp::from_unix_seconds(951_782_400)
+                .expect("2000-02-29")
+                .to_string(),
             "0.2.29.0"
         );
         assert_eq!(
-            Stamp::from_unix_seconds(1_791_672_678).to_string(),
+            Stamp::from_unix_seconds(1_791_672_678)
+                .expect("2026-10-10")
+                .to_string(),
             "26.10.10.2251"
         );
         assert_eq!(
-            Stamp::from_unix_seconds(4_102_444_799).to_string(),
+            Stamp::from_unix_seconds(4_102_444_799)
+                .expect("2099-12-31")
+                .to_string(),
             "99.12.31.2359"
+        );
+        assert_eq!(
+            Stamp::from_unix_seconds(0),
+            Err(StampError::ClockOutOfRange)
+        );
+        assert_eq!(
+            Stamp::from_unix_seconds(u64::MAX),
+            Err(StampError::ClockOutOfRange)
         );
     }
 

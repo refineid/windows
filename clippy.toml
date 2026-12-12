@@ -1,0 +1,2 @@
+# Workspace-level clippy configuration.
+allow-expect-in-tests = true

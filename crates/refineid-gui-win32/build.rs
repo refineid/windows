@@ -15,9 +15,10 @@
 //! Expose the build stamp to the GUI as `REFINEID_FULL_VERSION`; parsing
 //! lives in `src/version.rs`.
 
-use refineid_stamp::Stamp;
+use refineid_stamp::{Stamp, StampError};
 
-fn main() {
-    let stamp = Stamp::from_build_environment();
+fn main() -> Result<(), StampError> {
+    let stamp = Stamp::from_build_environment()?;
     println!("cargo:rustc-env=REFINEID_FULL_VERSION={stamp}");
+    Ok(())
 }

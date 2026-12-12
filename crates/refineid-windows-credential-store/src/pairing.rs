@@ -1331,6 +1331,10 @@ mod sighting_tests {
 }
 
 #[cfg(all(test, windows))]
+#[allow(
+    clippy::expect_used,
+    reason = "Windows-only test module helpers panic on fixture setup failure"
+)]
 mod tests {
     use refineid_rapp::CertificateFingerprint;
     use refineid_rapp_core::ids::PairId;
