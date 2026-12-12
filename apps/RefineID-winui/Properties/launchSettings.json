@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "RefineID (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "RefineID (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

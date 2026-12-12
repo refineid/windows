@@ -1,0 +1,149 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/refineid-agent",
+    "crates/refineid-agent-pipe",
+    "crates/refineid-card-manager-core",
+    "crates/refineid-dev-errors",
+    "crates/refineid-windows-driver-probe",
+    "crates/refineid-gui-win32",
+    "crates/refineid-minidriver",
+    "crates/refineid-msi",
+    "crates/refineid-pkcs11",
+    "crates/refineid-rapp-ble",
+    "crates/refineid-rapp-cli",
+    "crates/refineid-rapp-core",
+    "crates/refineid-rapp-ffi",
+    "crates/refineid-settings-ffi",
+    "crates/refineid-stamp",
+    "crates/refineid-windows-credential-store",
+    "crates/refineid-windows-doc-sign",
+    "tools/xtask",
+]
+exclude = ["core"]
+
+[workspace.package]
+version = "26.12.12"
+edition = "2024"
+license = "Apache-2.0"
+authors = ["Petri Koistinen"]
+repository = "https://github.com/refineid/windows"
+
+
+[workspace.dependencies]
+refineid-agent-pipe = { path = "crates/refineid-agent-pipe", version = "26" }
+refineid-card-manager-core = { path = "crates/refineid-card-manager-core", version = "26" }
+refineid-dev-errors = { path = "crates/refineid-dev-errors", version = "26" }
+refineid-rapp-core = { path = "crates/refineid-rapp-core", version = "26" }
+refineid-rapp-ble = { path = "crates/refineid-rapp-ble", version = "26" }
+refineid-stamp = { path = "crates/refineid-stamp", version = "26" }
+refineid-windows-credential-store = { path = "crates/refineid-windows-credential-store", version = "26" }
+refineid-windows-doc-sign = { path = "crates/refineid-windows-doc-sign", version = "26" }
+refineid-windows-driver-probe = { path = "crates/refineid-windows-driver-probe", version = "26" }
+
+refineid-apdu = { path = "core/crates/apdu" }
+refineid-atr = { path = "core/crates/atr" }
+refineid-auth = { path = "core/crates/auth" }
+refineid-ber = { path = "core/crates/ber" }
+refineid-cms = { path = "core/crates/cms" }
+refineid-digest = { path = "core/crates/digest" }
+refineid-doc-sign = { path = "core/crates/doc-sign" }
+refineid-emrtd = { path = "core/crates/emrtd" }
+refineid-pace = { path = "core/crates/pace" }
+refineid-pcsc = { path = "core/crates/pcsc" }
+refineid-pkcs11 = { path = "core/crates/pkcs11", default-features = false }
+refineid-pkcs15 = { path = "core/crates/pkcs15" }
+refineid-rapp = { path = "core/crates/rapp" }
+refineid-remote = { path = "core/crates/remote" }
+refineid-sign = { path = "core/crates/sign" }
+
+const-oid = { version = "0.10", default-features = false }
+getrandom = "0.4"
+hex = "0.4"
+pcsc = "2.9"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+rustc_lexer = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+socket2 = "0.6"
+# Lists the interfaces an mDNS browse asks on. Pure Rust over
+# GetAdaptersAddresses and getifaddrs; the link-local feature stays off.
+if-addrs = "0.15"
+syn = { version = "3", features = ["full", "visit"] }
+walkdir = "2"
+# No default features: the `std` feature pulls `windows-future`,
+# which does not compile for non-Windows hosts and would break
+# host-side `cargo check` of the GUI crate.
+windows = { version = "0.101.0", default-features = false }
+zeroize = { version = "1", features = ["zeroize_derive"] }
+windows-sys = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_Security_Credentials",
+] }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+unused_workspace_dependencies = "deny"
+
+[workspace.lints.rust]
+meta_variable_misuse = "warn"
+missing_copy_implementations = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+single_use_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+unsafe_code = "deny"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+variant_size_differences = "warn"
+
+[workspace.lints.rustdoc]
+bare_urls = "deny"
+broken_intra_doc_links = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_html_tags = "deny"
+invalid_rust_codeblocks = "deny"
+missing_crate_level_docs = "deny"
+private_intra_doc_links = "deny"
+redundant_explicit_links = "deny"
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "deny"
+assert_is_empty = { level = "allow", priority = 1 }
+enum_glob_use = "deny"
+nursery = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+suboptimal_flops = { level = "allow", priority = 1 }
+unwrap_used = "deny"
+
+# Bounded debug info: keeps line tables for panic/test backtraces while
+# eliminating heavy type and variable debug info. Inherited by [profile.test].
+# See doc/process/agent-worktrees.md.
+[profile.dev]
+debug = 1
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+overflow-checks = true
+# DLLs loaded into lsass.exe, browsers, and WinUI must catch panics at ABI
+# boundaries and return error codes rather than aborting the host process.
+panic = "unwind"
+debug = false
+
+# `pcsc` panics on a PC/SC status it has no variant for when it is built
+# with debug assertions, and returns `pcsc::Error::UnknownError` without
+# them. Development and test builds build it without, so an unmapped
+# status reaches the caller as an error in every profile.
+[profile.dev.package.pcsc]
+debug-assertions = false
+
+
+

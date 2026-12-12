@@ -1,0 +1,28 @@
+[package]
+name = "refineid-rapp-core"
+description = "Remote Authorization Proxy Protocol (RAPP) requester core for Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+refineid-cms.workspace = true
+refineid-dev-errors.workspace = true
+refineid-rapp.workspace = true
+getrandom.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+socket2.workspace = true
+if-addrs.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_SystemInformation"] }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json.workspace = true
+
+[lints]
+workspace = true

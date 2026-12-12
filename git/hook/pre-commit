@@ -1,0 +1,52 @@
+#!/bin/sh
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
+# Keep this script 100% POSIX sh compatible.
+#
+# Mandatory pre-commit gate (git config core.hooksPath git/hook).
+# Bypassing this hook (--no-verify) is prohibited.
+
+set -eu
+
+expected_ident="Petri Koistinen <petri.koistinen@refineid.fi>"
+author_ident=$(git var GIT_AUTHOR_IDENT | sed 's/ [0-9]* [+-][0-9]*$//')
+committer_ident=$(git var GIT_COMMITTER_IDENT | sed 's/ [0-9]* [+-][0-9]*$//')
+if [ "$author_ident" != "$expected_ident" ] || [ "$committer_ident" != "$expected_ident" ]; then
+    echo "pre-commit: Author and Committer must be '$expected_ident'." >&2
+    echo "  got author:    $author_ident" >&2
+    echo "  got committer: $committer_ident" >&2
+    exit 1
+fi
+
+root=$(git rev-parse --show-toplevel)
+
+# Only an entirely prose-only staged change takes the documentation lane.
+if git rev-parse --verify HEAD > /dev/null 2>&1; then
+    if PYTHONDONTWRITEBYTECODE=1 python3 "$root/scripts/DocumentationGate.py" commit; then
+        exit 0
+    else
+        status=$?
+        [ "$status" -eq 1 ] || exit "$status"
+    fi
+fi
+
+# Non-Rust script/hook/workflow edits never advance Cargo.lock, bump the
+# workspace version, or invoke cargo fmt / xtask.
+if ! git diff --cached --name-only | grep -q -E '\.rs$|^Cargo\.(toml|lock)$|/Cargo\.toml$|^crates/|^core$|^tools/xtask/'; then
+    sh "$root/tools/run-source-checks.sh" --meta-only
+    echo "pre-commit gates passed (meta-only)"
+    exit 0
+fi
+
+# Refresh core submodule and lockfile only on Rust/Cargo commits.
+if [ -f "$root/Cargo.lock" ] && [ "${REFINEID_SKIP_CORE_UPDATE:-}" != "1" ]; then
+    "$root/tools/update-core.sh"
+    git add "$root/core" "$root/Cargo.lock"
+fi
+stamped=$("$root/scripts/version-stamp.sh")
+if [ -n "$stamped" ]; then
+    echo "$stamped"
+    git add "$root/Cargo.toml" "$root/Cargo.lock"
+fi
+
+exec "$root/tools/verify-commit.sh"

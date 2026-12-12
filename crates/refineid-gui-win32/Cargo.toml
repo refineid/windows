@@ -1,0 +1,43 @@
+[package]
+name = "refineid-gui-win32"
+description = "Native Win32 companion GUI: card status, PIN codes, document signing and verification"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "refineid-gui-win32"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+pcsc.workspace = true
+zeroize.workspace = true
+refineid-apdu.workspace = true
+refineid-auth.workspace = true
+refineid-card-manager-core.workspace = true
+refineid-doc-sign.workspace = true
+refineid-emrtd.workspace = true
+refineid-pace.workspace = true
+refineid-pcsc.workspace = true
+refineid-pkcs15.workspace = true
+refineid-windows-doc-sign.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_GdiPlus",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+refineid-stamp.workspace = true
+
+[lints]
+workspace = true

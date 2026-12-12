@@ -1,0 +1,32 @@
+[package]
+name = "refineid-windows-credential-store"
+description = "Windows Credential Manager boundary for card-bound RefineID NFC access numbers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+refineid-cms.workspace = true
+refineid-digest.workspace = true
+refineid-dev-errors.workspace = true
+refineid-pace.workspace = true
+refineid-rapp-core.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+refineid-doc-sign = { workspace = true, features = ["testkit"] }
+refineid-rapp.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+] }

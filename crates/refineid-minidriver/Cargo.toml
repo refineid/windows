@@ -1,0 +1,53 @@
+[package]
+name = "refineid-minidriver"
+description = "Windows smart-card minidriver for FINEID -- a Card Module hooking the card into the Microsoft Base CSP/KSP, so Edge / Chrome / Schannel / .NET / VPN / RDP / Wi-Fi EAP-TLS reach it via the OS smart-card stack. Sibling to the PKCS#11 adapter. Windows-only; empty on other targets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+name = "refineid_minidriver"
+
+# All real code is `#[cfg(windows)]`; on other targets the crate is
+# intentionally empty (keeps the cross-platform workspace build green).
+# Dependencies are gated to windows so a non-windows build declares
+# none (satisfies `unused_crate_dependencies`).
+[target.'cfg(not(windows))'.dev-dependencies]
+getrandom.workspace = true
+refineid-apdu.workspace = true
+refineid-auth.workspace = true
+refineid-pkcs15.workspace = true
+refineid-sign.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+getrandom.workspace = true
+refineid-apdu.workspace = true
+refineid-agent-pipe.workspace = true
+refineid-auth.workspace = true
+refineid-cms.workspace = true
+refineid-dev-errors.workspace = true
+refineid-pace.workspace = true
+refineid-pkcs15.workspace = true
+refineid-rapp-core.workspace = true
+refineid-sign.workspace = true
+refineid-windows-credential-store.workspace = true
+zeroize.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+refineid-atr.workspace = true

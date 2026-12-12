@@ -1,0 +1,30 @@
+[package]
+name = "refineid-windows-pkcs11"
+description = "The PKCS#11 v2.40 module for FINEID on Windows: refineid-core's module, with the paired phone as its remote slot."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+name = "refineid_pkcs11"
+
+[dependencies]
+refineid-pkcs11.workspace = true
+
+[target.'cfg(not(windows))'.dev-dependencies]
+refineid-dev-errors.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+refineid-agent-pipe.workspace = true
+refineid-cms.workspace = true
+refineid-dev-errors.workspace = true
+refineid-rapp-core.workspace = true
+refineid-remote.workspace = true
+refineid-windows-credential-store.workspace = true

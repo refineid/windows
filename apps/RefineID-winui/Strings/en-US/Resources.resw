@@ -1,0 +1,387 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright 2026 Petri Koistinen
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      https://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="ForgetIdentityButton.AutomationProperties.Name" xml:space="preserve">
+    <value>Forget</value>
+  </data>
+  <data name="ForgetIdentityButton.ToolTipService.ToolTip" xml:space="preserve">
+    <value>Forget</value>
+  </data>
+  <data name="StatusOkButton.Content" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="OkAction" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="PinCodesButton.AutomationProperties.Name" xml:space="preserve">
+    <value>PIN Codes</value>
+  </data>
+  <data name="PinCodesButton.ToolTipService.ToolTip" xml:space="preserve">
+    <value>PIN Codes</value>
+  </data>
+  <data name="PinCodesTitle" xml:space="preserve">
+    <value>PIN Codes</value>
+  </data>
+  <data name="PinNeedsReset" xml:space="preserve">
+    <value>A PIN code needs a reset</value>
+  </data>
+  <data name="RemoteAccessButton.AutomationProperties.Name" xml:space="preserve">
+    <value>Remote Access</value>
+  </data>
+  <data name="RemoteAccessButton.ToolTipService.ToolTip" xml:space="preserve">
+    <value>Remote Access</value>
+  </data>
+  <data name="Pin2ChangeRequiredNotice.Text" xml:space="preserve">
+    <value>Change PIN 2 so you can sign documents.</value>
+  </data>
+  <data name="CardPagePin2Notice.Text" xml:space="preserve">
+    <value>Change PIN 2 so you can sign documents.</value>
+  </data>
+  <data name="Pin2ChangeRequiredText" xml:space="preserve">
+    <value>Change PIN 2 so you can sign documents.</value>
+  </data>
+  <data name="ChooseDocumentsButton.Content" xml:space="preserve">
+    <value>Choose…</value>
+  </data>
+  <data name="AddDocumentsButton.Content" xml:space="preserve">
+    <value>Add…</value>
+  </data>
+  <data name="ClearDocumentsButton.Content" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="FormatPdfRadio.Content" xml:space="preserve">
+    <value>PDF</value>
+  </data>
+  <data name="FormatAsicERadio.Content" xml:space="preserve">
+    <value>ASiC-E</value>
+  </data>
+  <data name="VerifyActionButton.Content" xml:space="preserve">
+    <value>Verify…</value>
+  </data>
+  <data name="SignActionButton.Content" xml:space="preserve">
+    <value>Sign…</value>
+  </data>
+  <data name="SignActionPlain" xml:space="preserve">
+    <value>Sign</value>
+  </data>
+  <data name="CancelAction" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="EnterSignaturePin2" xml:space="preserve">
+    <value>Enter Signature PIN 2</value>
+  </data>
+  <data name="DropDocumentsSignOrVerify" xml:space="preserve">
+    <value>Drop documents here to sign or verify them.</value>
+  </data>
+  <data name="DropDocumentsVerifyOnly" xml:space="preserve">
+    <value>Drop documents here to verify them.</value>
+  </data>
+  <data name="RemoveDocumentFormat" xml:space="preserve">
+    <value>Remove {0}</value>
+  </data>
+  <data name="VerifyingDocuments" xml:space="preserve">
+    <value>Verifying…</value>
+  </data>
+  <data name="SigningDocumentProgress" xml:space="preserve">
+    <value>Signing document…</value>
+  </data>
+  <data name="DocumentSignedNamed" xml:space="preserve">
+    <value>{0} signed</value>
+  </data>
+  <data name="DocumentsSignedCount" xml:space="preserve">
+    <value>{0} documents signed</value>
+  </data>
+  <data name="CardChangedDuringPrompt" xml:space="preserve">
+    <value>The card changed. Try again.</value>
+  </data>
+  <data name="BatchChangedDuringPrompt" xml:space="preserve">
+    <value>The selected documents changed. Try again.</value>
+  </data>
+  <data name="MainPageBusyRing.AutomationProperties.Name" xml:space="preserve">
+    <value>Loading identity card data</value>
+  </data>
+  <data name="DriverLaneHint" xml:space="preserve">
+    <value>Local-card functions need the FINEID drivers. Phone-powered signing via Remote Reader still works.</value>
+  </data>
+  <data name="GetDriversAction" xml:space="preserve">
+    <value>Get drivers</value>
+  </data>
+  <data name="PairingDialog.Title" xml:space="preserve">
+    <value>Remote Card</value>
+  </data>
+  <data name="PairingDialog.CloseButtonText" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="CodeBox.AutomationProperties.Name" xml:space="preserve">
+    <value>Pairing code</value>
+  </data>
+  <data name="WaitRing.AutomationProperties.Name" xml:space="preserve">
+    <value>Pairing</value>
+  </data>
+  <data name="PairingDenied" xml:space="preserve">
+    <value>The phone denied the pairing.</value>
+  </data>
+  <data name="PairingCancelled" xml:space="preserve">
+    <value>The pairing was cancelled.</value>
+  </data>
+  <data name="PairingFailed" xml:space="preserve">
+    <value>The pairing attempt failed.</value>
+  </data>
+  <data name="ReaderComboBox.Header" xml:space="preserve">
+    <value>Card reader</value>
+  </data>
+  <data name="ReaderComboBox.AutomationProperties.Name" xml:space="preserve">
+    <value>Card reader</value>
+  </data>
+  <data name="ChangePin1Tab.Content" xml:space="preserve">
+    <value>Change PIN 1</value>
+  </data>
+  <data name="ChangePin1Tab.AutomationProperties.Name" xml:space="preserve">
+    <value>Change PIN 1</value>
+  </data>
+  <data name="ChangePin2Tab.Content" xml:space="preserve">
+    <value>Change PIN 2</value>
+  </data>
+  <data name="ChangePin2Tab.AutomationProperties.Name" xml:space="preserve">
+    <value>Change PIN 2</value>
+  </data>
+  <data name="ResetPin1Tab.Content" xml:space="preserve">
+    <value>Reset PIN 1</value>
+  </data>
+  <data name="ResetPin1Tab.AutomationProperties.Name" xml:space="preserve">
+    <value>Reset PIN 1</value>
+  </data>
+  <data name="ResetPin2Tab.Content" xml:space="preserve">
+    <value>Reset PIN 2</value>
+  </data>
+  <data name="ResetPin2Tab.AutomationProperties.Name" xml:space="preserve">
+    <value>Reset PIN 2</value>
+  </data>
+  <data name="AttemptsLeftLabel.Text" xml:space="preserve">
+    <value>Attempts left:</value>
+  </data>
+  <data name="AttemptsBlocked" xml:space="preserve">
+    <value>blocked</value>
+  </data>
+  <data name="AttemptsUnknown" xml:space="preserve">
+    <value>unknown</value>
+  </data>
+  <data name="Pin1Label" xml:space="preserve">
+    <value>Basic PIN 1</value>
+  </data>
+  <data name="Pin2Label" xml:space="preserve">
+    <value>Signature PIN 2</value>
+  </data>
+  <data name="CurrentPin1Field" xml:space="preserve">
+    <value>Current Basic PIN 1</value>
+  </data>
+  <data name="CurrentPin2Field" xml:space="preserve">
+    <value>Current Signature PIN 2</value>
+  </data>
+  <data name="PukField" xml:space="preserve">
+    <value>PUK</value>
+  </data>
+  <data name="NewPin1Field" xml:space="preserve">
+    <value>New Basic PIN 1</value>
+  </data>
+  <data name="NewPin2Field" xml:space="preserve">
+    <value>New Signature PIN 2</value>
+  </data>
+  <data name="RepeatPin1Field" xml:space="preserve">
+    <value>Basic PIN 1 again</value>
+  </data>
+  <data name="RepeatPin2Field" xml:space="preserve">
+    <value>Signature PIN 2 again</value>
+  </data>
+  <data name="ChangePin1Action" xml:space="preserve">
+    <value>Change Basic PIN 1</value>
+  </data>
+  <data name="ChangePin2Action" xml:space="preserve">
+    <value>Change Signature PIN 2</value>
+  </data>
+  <data name="ResetPin1Action" xml:space="preserve">
+    <value>Reset Basic PIN 1</value>
+  </data>
+  <data name="ResetPin2Action" xml:space="preserve">
+    <value>Reset Signature PIN 2</value>
+  </data>
+  <data name="RecoveryPin1Line1" xml:space="preserve">
+    <value>RefineID does not use Basic PIN 1 on the last attempt.</value>
+  </data>
+  <data name="RecoveryPin1Line2" xml:space="preserve">
+    <value>Reset Basic PIN 1 with the PUK, or use other software.</value>
+  </data>
+  <data name="RecoveryPin2Line1" xml:space="preserve">
+    <value>RefineID does not use Signature PIN 2 on the last attempt.</value>
+  </data>
+  <data name="RecoveryPin2Line2" xml:space="preserve">
+    <value>Reset Signature PIN 2 with the PUK, or use other software.</value>
+  </data>
+  <data name="RecoveryPukLine1" xml:space="preserve">
+    <value>Use other software to recover the card.</value>
+  </data>
+  <data name="RecoveryPukLine2" xml:space="preserve">
+    <value>RefineID does not use the last PUK attempt.</value>
+  </data>
+  <data name="ActivationPanel.AutomationProperties.Name" xml:space="preserve">
+    <value>Identity card activation</value>
+  </data>
+  <data name="ActivationHeading.Text" xml:space="preserve">
+    <value>Identity card activation</value>
+  </data>
+  <data name="IdentityCardActivationHeading" xml:space="preserve">
+    <value>Identity card activation</value>
+  </data>
+  <data name="OrganisationCardActivationHeading" xml:space="preserve">
+    <value>Organisation card activation</value>
+  </data>
+  <data name="ActivationCodeBox.Header" xml:space="preserve">
+    <value>Activation PIN from letter</value>
+  </data>
+  <data name="ActivationCodeBox.AutomationProperties.Name" xml:space="preserve">
+    <value>Activation PIN from letter</value>
+  </data>
+  <data name="ActivationPin1Box.Header" xml:space="preserve">
+    <value>New Basic PIN 1</value>
+  </data>
+  <data name="ActivationPin1Box.AutomationProperties.Name" xml:space="preserve">
+    <value>New Basic PIN 1</value>
+  </data>
+  <data name="ActivationPin1ConfirmationBox.Header" xml:space="preserve">
+    <value>Basic PIN 1 again</value>
+  </data>
+  <data name="ActivationPin1ConfirmationBox.AutomationProperties.Name" xml:space="preserve">
+    <value>Basic PIN 1 again</value>
+  </data>
+  <data name="ActivationPin2Box.Header" xml:space="preserve">
+    <value>New Signature PIN 2</value>
+  </data>
+  <data name="ActivationPin2Box.AutomationProperties.Name" xml:space="preserve">
+    <value>New Signature PIN 2</value>
+  </data>
+  <data name="ActivationPin2ConfirmationBox.Header" xml:space="preserve">
+    <value>Signature PIN 2 again</value>
+  </data>
+  <data name="ActivationPin2ConfirmationBox.AutomationProperties.Name" xml:space="preserve">
+    <value>Signature PIN 2 again</value>
+  </data>
+  <data name="ActivateButton.Content" xml:space="preserve">
+    <value>Activate identity card</value>
+  </data>
+  <data name="ActivateButton.AutomationProperties.Name" xml:space="preserve">
+    <value>Activate identity card</value>
+  </data>
+  <data name="CardPageBusyRing.AutomationProperties.Name" xml:space="preserve">
+    <value>Working with the card</value>
+  </data>
+  <data name="CardServiceResponseUnreadable" xml:space="preserve">
+    <value>The card service response could not be read.</value>
+  </data>
+  <data name="InsertCardInContactReaderFirst" xml:space="preserve">
+    <value>Insert the card in a contact reader first.</value>
+  </data>
+  <data name="DocumentVerifyTitle" xml:space="preserve">
+    <value>Verify</value>
+  </data>
+  <data name="FileChooserNotOpened" xml:space="preserve">
+    <value>The file chooser could not be opened.</value>
+  </data>
+  <data name="SignatureValid" xml:space="preserve">
+    <value>Valid</value>
+  </data>
+  <data name="SignatureIndeterminate" xml:space="preserve">
+    <value>Not confirmed</value>
+  </data>
+  <data name="SignatureInvalid" xml:space="preserve">
+    <value>Invalid</value>
+  </data>
+  <data name="TrustedListsStaleWarning" xml:space="preserve">
+    <value>EU trusted lists have expired and could not be refreshed.</value>
+  </data>
+  <data name="SignatureDidNotVerify" xml:space="preserve">
+    <value>{0}: the signature did not verify</value>
+  </data>
+  <data name="DocumentSignedDevelopment" xml:space="preserve">
+    <value>{0} signed (development build)</value>
+  </data>
+  <data name="DocumentsSignedCountDevelopment" xml:space="preserve">
+    <value>{0} files signed (development build)</value>
+  </data>
+  <data name="UnexpectedOperationError" xml:space="preserve">
+    <value>The operation could not be completed.</value>
+  </data>
+  <data name="NoFilesDropped" xml:space="preserve">
+    <value>Drop files rather than folders to sign or verify.</value>
+  </data>
+  <data name="PinPromptSummarySingle" xml:space="preserve">
+    <value>{0} — {1} ({2})</value>
+  </data>
+  <data name="PinPromptSummaryBatch" xml:space="preserve">
+    <value>{0} — {1} files ({2})</value>
+  </data>
+  <data name="ReaderSelectorBox.AutomationProperties.Name" xml:space="preserve">
+    <value>Card reader</value>
+  </data>
+  <data name="DocumentDropBox.AutomationProperties.Name" xml:space="preserve">
+    <value>Documents</value>
+  </data>
+  <data name="CardServiceNotInstalled" xml:space="preserve">
+    <value>The card service is not installed.</value>
+  </data>
+  <data name="EntryValid" xml:space="preserve">
+    <value>Valid entry</value>
+  </data>
+  <data name="EntryInvalid" xml:space="preserve">
+    <value>Invalid entry</value>
+  </data>
+  <data name="EntriesDiffer" xml:space="preserve">
+    <value>The new entries differ.</value>
+  </data>
+  <data name="ConnectRemoteReader" xml:space="preserve">
+    <value>Connect remote reader</value>
+  </data>
+  <data name="ContactlessAccessNumber" xml:space="preserve">
+    <value>Enable contactless use</value>
+  </data>
+  <data name="AccessNumberDialog.Title" xml:space="preserve">
+    <value>Contactless (NFC)</value>
+  </data>
+  <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="AccessNumberBox.AutomationProperties.Name" xml:space="preserve">
+    <value>Card access number (CAN)</value>
+  </data>
+  <data name="AccessNumberReveal.AutomationProperties.Name" xml:space="preserve">
+    <value>Show CAN</value>
+  </data>
+  <data name="AccessNumberWaitRing.AutomationProperties.Name" xml:space="preserve">
+    <value>Proving the access number</value>
+  </data>
+</root>
