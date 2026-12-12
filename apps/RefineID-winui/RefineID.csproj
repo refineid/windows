@@ -70,6 +70,11 @@
     <RustTarget Condition="'$(RustTarget)' == '' and '$(Platform)' == 'arm64'"
       >aarch64-pc-windows-msvc</RustTarget>
     <RustTarget Condition="'$(RustTarget)' == ''">x86_64-pc-windows-msvc</RustTarget>
+    <RustTargetDir Condition="'$(RustTargetDir)' == '' and '$(CARGO_TARGET_DIR)' != ''"
+      >$(CARGO_TARGET_DIR)</RustTargetDir>
+    <RustTargetDir Condition="'$(RustTargetDir)' == '' and '$(TEMP)' != ''"
+      >$(TEMP)\refineid-cargo-target</RustTargetDir>
+    <RustTargetDir Condition="'$(RustTargetDir)' == ''">..\..\target</RustTargetDir>
     <RustProfile Condition="'$(Configuration)' == 'Release'">release</RustProfile>
     <RustProfile Condition="'$(RustProfile)' == ''">debug</RustProfile>
     <RustReleaseArgument Condition="'$(Configuration)' == 'Release'">--release</RustReleaseArgument>
@@ -90,12 +95,12 @@
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
     <Content
-      Include="..\..\target\$(RustTarget)\$(RustProfile)\refineid_rapp_ffi.dll"
+      Include="$(RustTargetDir)\$(RustTarget)\$(RustProfile)\refineid_rapp_ffi.dll"
       Link="refineid_rapp_ffi.dll"
       CopyToOutputDirectory="PreserveNewest"
     />
     <Content
-      Include="..\..\target\$(RustTarget)\$(RustProfile)\refineid_settings_ffi.dll"
+      Include="$(RustTargetDir)\$(RustTarget)\$(RustProfile)\refineid_settings_ffi.dll"
       Link="refineid_settings_ffi.dll"
       CopyToOutputDirectory="PreserveNewest"
     />
@@ -134,7 +139,7 @@
   >
     <Exec
       Command="&quot;$(RustCargo)&quot; build --locked --target $(RustTarget) -p refineid-rapp-ffi -p refineid-settings-ffi $(RustReleaseArgument)"
-      EnvironmentVariables="REFINEID_VERSION=$(RefineIdVersion)"
+      EnvironmentVariables="REFINEID_VERSION=$(RefineIdVersion);CARGO_TARGET_DIR=$(RustTargetDir)"
       WorkingDirectory="$(MSBuildProjectDirectory)\..\.."
     />
   </Target>

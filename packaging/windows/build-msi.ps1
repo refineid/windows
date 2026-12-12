@@ -178,8 +178,15 @@ $productVersion = '{0}.{1}.{2}.{3}' -f ($now.Year - 2000), $now.Month, $now.Day,
 $env:REFINEID_VERSION = $productVersion
 
 # Cargo builds the tree this script belongs to, whatever the current directory,
-# with exactly the dependency revisions its committed Cargo.lock pins.
+# with exactly the dependency revisions its committed Cargo.lock pins. Keep
+# build artifacts in the per-user temp directory unless CARGO_TARGET_DIR is set.
 $manifest = Join-Path $repositoryRoot 'Cargo.toml'
+$cargoTargetDir = if ($env:CARGO_TARGET_DIR) {
+    $env:CARGO_TARGET_DIR
+} else {
+    Join-Path ([System.IO.Path]::GetTempPath()) 'refineid-cargo-target'
+}
+$env:CARGO_TARGET_DIR = $cargoTargetDir
 
 $rustTargets = @{
     'x64'   = 'x86_64-pc-windows-msvc'
@@ -221,12 +228,12 @@ foreach ($arch in $Architecture) {
         throw "cargo build failed for $rustTarget."
     }
 
-    $dll = Join-Path $repositoryRoot "target\$rustTarget\release\refineid_minidriver.dll"
+    $dll = Join-Path $cargoTargetDir "$rustTarget\release\refineid_minidriver.dll"
     if (-not (Test-Path -LiteralPath $dll)) {
         throw "Expected the built Card Module at '$dll'."
     }
 
-    $agent = Join-Path $repositoryRoot "target\$rustTarget\release\refineid-agent.exe"
+    $agent = Join-Path $cargoTargetDir "$rustTarget\release\refineid-agent.exe"
     if (-not (Test-Path -LiteralPath $agent)) {
         throw "Expected the built agent at '$agent'."
     }

@@ -60,6 +60,15 @@ $targets = [ordered]@{
 $profileArguments = if ($Configuration -eq 'Release') { @('--release') } else { @() }
 $profileDirectory = if ($Configuration -eq 'Release') { 'release' } else { 'debug' }
 
+# Keep Cargo build artifacts outside the git working tree in the per-user temp
+# directory unless the caller already selected CARGO_TARGET_DIR.
+$cargoTargetDir = if ($env:CARGO_TARGET_DIR) {
+    $env:CARGO_TARGET_DIR
+} else {
+    Join-Path ([System.IO.Path]::GetTempPath()) 'refineid-cargo-target'
+}
+$env:CARGO_TARGET_DIR = $cargoTargetDir
+
 # Prunes Rust build artifacts not touched in the last $Days days. Uses
 # cargo-sweep, which reads cargo's fingerprints and removes only unreferenced
 # output -- unlike deleting by modification time, which can strand an
@@ -118,7 +127,7 @@ try {
 
         $outputDirectory = Join-Path $repositoryRoot "dist\$name"
         New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-        $builtDll = Join-Path $repositoryRoot "target\$target\$profileDirectory\refineid_minidriver.dll"
+        $builtDll = Join-Path $cargoTargetDir "$target\$profileDirectory\refineid_minidriver.dll"
         Copy-Item -LiteralPath $builtDll -Destination $outputDirectory -Force
     }
 
