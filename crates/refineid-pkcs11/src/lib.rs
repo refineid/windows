@@ -36,13 +36,16 @@ use refineid_pkcs11::ck::{CkFunctionListPtrPtr, CkRv};
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn C_GetFunctionList(list: CkFunctionListPtrPtr) -> CkRv {
-    // A second call finds the source installed already; that is the same
-    // source, so the refusal carries nothing.
-    #[cfg(windows)]
-    {
-        let _ = refineid_pkcs11::remote::install_remote_source(Box::new(phone::PhoneSource::new()));
-    }
-    // SAFETY: `list` validity is the caller's PKCS#11 contract; the core
-    // entry point null-checks it before writing.
-    unsafe { refineid_pkcs11::get_function_list(list) }
+    refineid_pkcs11::catch_ffi_panic(|| {
+        // A second call finds the source installed already; that is the same
+        // source, so the refusal carries nothing.
+        #[cfg(windows)]
+        {
+            let _ =
+                refineid_pkcs11::remote::install_remote_source(Box::new(phone::PhoneSource::new()));
+        }
+        // SAFETY: `list` validity is the caller's PKCS#11 contract; the core
+        // entry point null-checks it before writing.
+        unsafe { refineid_pkcs11::get_function_list(list) }
+    })
 }
