@@ -416,14 +416,26 @@ mod tests {
     fn an_oversized_request_is_refused_at_the_border() {
         let (mut server, name) = test_pipe("oversized");
         let sender = connect(&name);
+        let (done, result) = channel();
+        let serving = std::thread::spawn(move || {
+            let mut client = server.accept().expect("accept");
+            let _receiver_gone_means_the_test_failed = done.send(client.request().map(|_| ()));
+        });
         let event = Event::new().expect("event");
         let ends = Instant::now() + CONNECT;
         let oversized = vec![0u8; MAX_MESSAGE + 1];
-        overlapped::write(sender.0, &oversized, &event, ends).expect("send");
-        let refused = within_bound(move || {
-            let mut client = server.accept().expect("accept");
-            client.request().map(|_| ())
-        });
+        // A message larger than the pipe buffer blocks WriteFile until the
+        // server starts reading; the server disconnects as soon as ReadFile
+        // reports ERROR_MORE_DATA.
+        assert_ne!(
+            overlapped::write(sender.0, &oversized, &event, ends),
+            Err(PipeError::TimedOut)
+        );
+        drop(sender);
+        let refused = result
+            .recv_timeout(BOUND)
+            .expect("an oversized request held the server past its deadline");
         assert_eq!(refused, Err(PipeError::Wire(WireError::Oversized)));
+        serving.join().expect("server thread");
     }
 }
