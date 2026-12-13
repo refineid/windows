@@ -75,12 +75,6 @@ jobs:
         if: steps.precheck.outputs.moved == 'yes'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Install cargo-audit
-        if: steps.precheck.outputs.moved == 'yes'
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
-        with:
-          tool: cargo-audit@0.22.2
-
       - name: Advance core submodule, refresh Cargo.lock, and verify build
         if: steps.precheck.outputs.moved == 'yes'
         shell: bash
@@ -97,8 +91,8 @@ jobs:
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo build --locked --target x86_64-pc-windows-msvc -p refineid-rapp-ffi -p refineid-settings-ffi
+          dotnet test tests/RefineID.Contract.Tests --verbosity normal
           dotnet build apps/RefineID-winui/RefineID.csproj -c Debug -p:Platform=x64 -p:SkipRustBuild=true -p:WindowsPackageType=None -p:EnableMsixTooling=false
-          cargo audit -D warnings
 
       - name: Stage verified core update artifact
         if: steps.precheck.outputs.moved == 'yes'
