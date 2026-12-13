@@ -58,6 +58,17 @@ class PushScopeTests(unittest.TestCase):
         self.assertFalse(scope["RUN_RUST"])
         self.assertTrue(scope["RUN_CSHARP"])
 
+    def test_contract_tests_only_runs_csharp_lane(self) -> None:
+        scope = push_scope.classify_paths(
+            ["tests/RefineID.Contract.Tests/FfiTests.cs"],
+            self.dir_to_pkg,
+            self.rev_deps,
+            self.all_pkgs,
+        )
+        self.assertEqual(scope["SCOPE_MODE"], "csharp")
+        self.assertFalse(scope["RUN_RUST"])
+        self.assertTrue(scope["RUN_CSHARP"])
+
     def test_crate_edit_propagates_to_reverse_dependents(self) -> None:
         scope = push_scope.classify_paths(
             ["crates/refineid-windows-doc-sign/src/verify.rs"],

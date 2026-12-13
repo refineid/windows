@@ -40,6 +40,9 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}\refineid-cargo-target
         run: cargo build --locked --target x86_64-pc-windows-msvc -p refineid-rapp-ffi -p refineid-settings-ffi
 
+      - name: Run contract tests
+        run: dotnet test tests/RefineID.Contract.Tests --verbosity normal
+
       # TreatWarningsAsErrors and EnforceCodeStyleInBuild are set in the
       # project, so a clean build is itself the analyzer gate.
       - name: Build requester

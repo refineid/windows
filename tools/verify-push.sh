@@ -128,7 +128,11 @@ else
 fi
 
 if [ "$RUN_CSHARP" = "1" ] && command -v dotnet > /dev/null 2>&1; then
-    run_lane "dotnet csharpier check" dotnet csharpier check apps/RefineID-winui
+    run_lane "dotnet csharpier check" dotnet csharpier check apps/RefineID-winui tests/RefineID.Contract.Tests
+fi
+
+if { [ "$RUN_CSHARP" = "1" ] || [ "$RUN_RUST" = "1" ]; } && command -v dotnet > /dev/null 2>&1; then
+    run_lane "dotnet contract tests" dotnet test tests/RefineID.Contract.Tests --verbosity quiet
 fi
 
 if ! git diff --exit-code --quiet; then

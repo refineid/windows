@@ -46,7 +46,7 @@ META_PREFIXES = (
     "scripts/",
 )
 
-CSHARP_PREFIXES = ("apps/",)
+CSHARP_PREFIXES = ("apps/", "tests/")
 
 SUPPLY_CHAIN_EXACT = {
     "Cargo.lock",
@@ -185,7 +185,7 @@ def classify_paths(
     if all(is_meta_path(p) or is_csharp_path(p) for p in paths):
         return {
             "SCOPE_MODE": "csharp",
-            "SCOPE_REASON": "WinUI C# app files only",
+            "SCOPE_REASON": "WinUI C# app or contract test files only",
             "AFFECTED_PACKAGES": [],
             "RUN_RUST": False,
             "RUN_ALL_CRATES": False,
