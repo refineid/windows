@@ -222,6 +222,13 @@ jobs:
                   f"repos/{REPO}/actions/runs/{latest['id']}/jobs?filter=latest",
                   item_key="jobs",
               )
+              failed_jobs = [
+                  (j["name"], j.get("html_url") or latest.get("html_url") or RUN_URL)
+                  for j in jobs
+                  if j.get("conclusion") in FAIL_CONCLUSIONS
+              ]
+              if failed_jobs:
+                  return "failed", latest, failed_jobs
               matching_jobs = [j for j in jobs if j.get("name") == rule["job"]]
               if not matching_jobs:
                   return "missing", latest, []
@@ -231,8 +238,6 @@ jobs:
               conclusion = job.get("conclusion")
               if conclusion == "success":
                   return "success", latest, []
-              if conclusion in FAIL_CONCLUSIONS:
-                  return "failed", latest, [(job["name"], job.get("html_url") or latest.get("html_url") or RUN_URL)]
               return "other", latest, []
 
 
