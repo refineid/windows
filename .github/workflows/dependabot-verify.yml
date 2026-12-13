@@ -15,7 +15,47 @@ permissions:
   contents: read
 
 jobs:
+  verify-supply-chain:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dependabot/cargo/') &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Confirm checked-out revision matches event SHA
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out $actual, expected $EXPECTED_SHA" >&2
+            exit 1
+          fi
+
+      - name: Install cargo-audit and cargo-vet
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-audit@0.22.2,cargo-vet@0.10.3
+
+      - name: Verify cargo-audit and cargo-vet on ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo audit -D warnings
+          cargo vet --locked
+
   verify:
+    needs: verify-supply-chain
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
