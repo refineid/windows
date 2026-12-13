@@ -23,7 +23,7 @@ members = [
 exclude = ["core"]
 
 [workspace.package]
-version = "26.12.12"
+version = "26.12.13"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Petri Koistinen"]
@@ -48,7 +48,6 @@ refineid-ber = { path = "core/crates/ber" }
 refineid-cms = { path = "core/crates/cms" }
 refineid-digest = { path = "core/crates/digest" }
 refineid-doc-sign = { path = "core/crates/doc-sign" }
-refineid-emrtd = { path = "core/crates/emrtd" }
 refineid-pace = { path = "core/crates/pace" }
 refineid-pcsc = { path = "core/crates/pcsc" }
 refineid-pkcs11 = { path = "core/crates/pkcs11", default-features = false }

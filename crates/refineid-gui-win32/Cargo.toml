@@ -18,7 +18,6 @@ refineid-apdu.workspace = true
 refineid-auth.workspace = true
 refineid-card-manager-core.workspace = true
 refineid-doc-sign.workspace = true
-refineid-emrtd.workspace = true
 refineid-pace.workspace = true
 refineid-pcsc.workspace = true
 refineid-pkcs15.workspace = true

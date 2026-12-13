@@ -434,27 +434,12 @@ fn create_main_window() -> windows::core::Result<HWND> {
     }
 }
 
-#[cfg(debug_assertions)]
-fn test_can() -> Option<String> {
-    std::env::var("REFINEID_TEST_CAN").ok()
-}
-
-#[cfg(not(debug_assertions))]
-const fn test_can() -> Option<String> {
-    None
-}
-
 fn smoke() {
     let Some(reader) = identity::first_present_reader() else {
         println!("SMOKE-NO-CARD");
         return;
     };
-    let can = test_can().and_then(|value| identity::parse_can(value.into_bytes()).ok());
-    let outcome = can.map_or_else(
-        || identity::read_identity(&reader),
-        |can| identity::read_identity_and_photo(&reader, can),
-    );
-    match outcome {
+    match identity::read_identity(&reader) {
         Ok(panel) => println!("SMOKE-OK reader={reader}\n{panel}"),
         Err(error) => println!("SMOKE-READ-FAIL reader={reader}\n{error}"),
     }
