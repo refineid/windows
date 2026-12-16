@@ -3,7 +3,8 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
+      day: friday
       time: "03:35"
       timezone: "UTC"
     cooldown:
@@ -36,7 +37,8 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
+      day: friday
       time: "03:35"
       timezone: "UTC"
     cooldown:
