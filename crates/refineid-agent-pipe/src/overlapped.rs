@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Pipe reads and writes with a deadline, used by both ends of the pipe.
 
 use std::time::Instant;

@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! How a browse reads its two sockets.
 
 use std::net::{Ipv4Addr, UdpSocket};

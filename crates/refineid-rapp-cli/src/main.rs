@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Development requester CLI for the RAPP remote-card path.
 //!
 //! `refineid-rapp pair-demo` proves the full stream-profile path against a

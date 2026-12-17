@@ -1,4 +1,5 @@
-// Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Native Win32 companion: card status, identity, PIN, documents, remote.
 //!
 //! Windows-target-only: the UI is Win32 FFI end to end, and the

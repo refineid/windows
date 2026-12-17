@@ -1,4 +1,5 @@
-// Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Identity screen backend: one-shot snapshot reads, rendered for display.
 use refineid_auth::{CardPinLengths, PinReferenceScheme, PinStatus};
 use refineid_card_manager_core::card_pin::{ActivationEvidence, PIN2_CHANGE_NOTICE};

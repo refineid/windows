@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The requester engine: the workstation side of RAPP v26.11.2.
 //!
 //! The engine drives pairing, sessions, and operations through the

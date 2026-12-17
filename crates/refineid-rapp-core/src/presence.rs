@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! What sessions on this computer heard of a pairing's card, and the identity
 //! offer it bounds (RAPP v26.11.2 section 8.4).
 //!

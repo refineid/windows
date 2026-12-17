@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Reaching a stored pairing's phone over Bluetooth (RAPP v26.11.8
 //! section 2.2.1).
 //!

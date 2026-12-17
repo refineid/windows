@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The gate every change to the browsers' offer passes through (Windows
 //! STPA W-R-8, W-R-16).
 //!

@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The `fi.refineid.stream` transport (RAPP transport and discovery
 //! hierarchy, sections 3.2 and 4).
 //!

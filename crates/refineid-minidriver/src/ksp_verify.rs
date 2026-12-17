@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The provider's own check of every remote signature (Windows STPA W-R-5).
 //!
 //! A signature the phone returns is handed to the caller only after it

@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Remote Authorization Proxy Protocol (RAPP) requester core.
 //!
 //! This crate implements the requester role of RAPP for the Windows port: a

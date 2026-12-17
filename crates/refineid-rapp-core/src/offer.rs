@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The pairing code and the offer the custodian serves.
 //!
 //! In RAPP v26.11.2 the custodian (the phone) shows a six-character code and

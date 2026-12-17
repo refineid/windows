@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The key storage provider's end of the pipe (Windows STPA W-R-4, W-R-12).
 //!
 //! The provider sends one request and waits at most the caller's deadline

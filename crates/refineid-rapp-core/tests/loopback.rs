@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Loopback conformance tests: the requester engine against a scripted
 //! custodian speaking the same wire through `refineid_rapp`.
 //!

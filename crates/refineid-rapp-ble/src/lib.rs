@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The RAPP Bluetooth Low Energy transport profile
 //! `"fi.refineid.rapp.ble"` for the Windows requester (RAPP v26.11.2
 //! sections 2.2, 4.1 and 5).

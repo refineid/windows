@@ -1,4 +1,5 @@
-// Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Native Win32 desktop UI aligned with the macOS `RefineID` design:
 //! one compact window with rounded cards, drag-and-drop document signing
 //! and verification, and an inline PIN Codes / activation view.

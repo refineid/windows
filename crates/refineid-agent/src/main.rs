@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The `RefineID` agent: one per Windows user, started at every sign-in by
 //! the machine's `Run` value the installer writes and removes, and running
 //! until the user signs out. No Windows service runs.

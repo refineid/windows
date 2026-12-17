@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The BLE commands over `"fi.refineid.rapp.ble"`: `ble-scan` lists RAPP
 //! advertisers, `ble-pair` pairs with the phone showing a code, stores
 //! the pairing, and forgets the pairing held before, and `ble-session`

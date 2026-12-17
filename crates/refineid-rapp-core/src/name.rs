@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The name this computer gives itself to its phone (RAPP v26.11.2 section
 //! 4.3 item 3).
 //!

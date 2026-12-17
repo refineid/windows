@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The agent's card watch (Windows STPA W-R-22): a FINEID card's propagated
 //! entries stand in `CurrentUser\My` only while the card is in a reader of
 //! this computer. At the agent's start and whenever a card arrives or leaves,

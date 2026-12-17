@@ -1,4 +1,5 @@
-// Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The Windows HTTP stack (`WinHTTP`) as the transport of
 //! `refineid_doc_sign`: timestamp requests, chain and revocation fetches
 //! while signing, and the live revocation lookup of a verification.

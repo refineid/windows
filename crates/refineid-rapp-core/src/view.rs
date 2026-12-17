@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The requester's view of its custodian, one per stored pairing in this
 //! process (RAPP v26.11.2 section 4.7, the `requester_view_of_custodian`
 //! machine of `rapp-state-machine-v26.11.2.yaml`).

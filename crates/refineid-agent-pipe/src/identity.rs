@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Who is at the other end of the pipe (Windows STPA W-R-3, W-R-4).
 //!
 //! The token user, the Windows session and the image of a process are read

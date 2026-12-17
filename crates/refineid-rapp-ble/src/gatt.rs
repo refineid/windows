@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The GATT central link of `"fi.refineid.rapp.ble"` over the Windows Runtime
 //! (RAPP v26.11.2 sections 4.2, 5.1 to 5.3).
 //!

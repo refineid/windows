@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The messages on the agent's pipe: one request from the key storage
 //! provider, one answer from the agent (Windows STPA W-R-1, W-R-6, W-R-14).
 //!

@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The values a BLE link reports, each refined at the border it crosses.
 //!
 //! The Windows Runtime hands the requester an advertiser address as a `u64`, a signal

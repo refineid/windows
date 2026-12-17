@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The scan for RAPP advertisers (RAPP v26.11.2 section 4.1).
 //!
 //! The advertisement carries the RAPP Service UUID and nothing else, so a

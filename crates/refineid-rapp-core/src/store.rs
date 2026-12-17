@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Durable pairing records.
 //!
 //! A pairing record is the atomic result of pairing (RAPP v26.11.8 section

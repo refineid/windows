@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Mock RAPP custodian for automated verification and testing.
 //!
 //! Listens like a phone does (RAPP v26.11.2 section 2.2.2), shows a pairing

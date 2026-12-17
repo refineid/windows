@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The transport-profile contract of RAPP v26.11.2 section 2.2.
 //!
 //! A transport delivers bounded binary frames in order, reports EOF, the

@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The agent's console: an agent started from a console attaches to it, and
 //! Ctrl+C, Ctrl+Break and closing that console are its user quitting it
 //! (RAPP v26.11.2 section 4.5 item 8). An agent Windows started at sign-in

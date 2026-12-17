@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
 """Usage: DocumentationGate.py commit|push [remote-name].
 
 Exit 0: documentation validated; 1: engineering gate required; 2: invalid docs.

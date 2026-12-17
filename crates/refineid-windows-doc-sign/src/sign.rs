@@ -1,4 +1,5 @@
-// Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Signing one document: with the card in a reader attached to this
 //! computer under the PIN 2 the user typed, or, when no reader holds a
 //! card, on the paired phone, which asks for PIN 2 itself.

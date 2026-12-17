@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Device-local serialization of a pairing record.
 //!
 //! A durable [`PairingStore`](crate::store::PairingStore) — on Windows, the

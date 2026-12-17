@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Typed RAPP wire messages re-exported from `refineid_rapp`.
 
 pub use refineid_rapp::CloseReason;

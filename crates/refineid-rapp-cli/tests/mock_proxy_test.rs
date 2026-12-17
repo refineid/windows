@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Integration test for RAPP mock proxy pairing and operation exchange.
 
 #![allow(

@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The agent's end of the pipe (Windows STPA W-R-3, W-R-15).
 //!
 //! One pipe instance serves one client at a time, so a second provider

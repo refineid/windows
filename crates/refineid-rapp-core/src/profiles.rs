@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The credential-profile registry (RAPP v26.11.2 section 9).
 //!
 //! The names come from `refineid_rapp`; this module names them for callers

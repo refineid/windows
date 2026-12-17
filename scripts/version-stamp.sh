@@ -1,5 +1,6 @@
 #!/bin/sh
-# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
 #
 # Stamps the workspace version with the UTC day when it differs, refreshes
 # the lock file to match, and prints the change; prints nothing when the

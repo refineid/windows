@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The agent's two threads: the pipe server and the phone session.
 
 use std::process::ExitCode;

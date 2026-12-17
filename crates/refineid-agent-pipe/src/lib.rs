@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The named pipe between the `RefineID` key storage provider and the
 //! per-user agent that holds the phone's Bluetooth session (Windows STPA
 //! W-R-1, W-R-3, W-R-4, W-R-15).

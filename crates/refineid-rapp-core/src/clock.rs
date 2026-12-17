@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! The clocks the requester reads.
 //!
 //! Protocol deadlines run on the continuous clock (RAPP v26.11.2 section

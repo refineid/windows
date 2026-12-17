@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Protocol identifiers re-exported and extended from `refineid_rapp`.
 
 use getrandom::fill;
