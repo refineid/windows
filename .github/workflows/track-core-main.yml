@@ -183,11 +183,26 @@ jobs:
           fi
           head_sha="$(git rev-parse HEAD)"
           pr_num="${pr_url##*/}"
-          gh api -X PUT "repos/${GH_REPO}/pulls/${pr_num}/merge" \
-            -f merge_method=squash \
-            -f sha="$head_sha" \
-            -f commit_title="${title} (#${pr_num})" \
-            -f commit_message=""
+          merged=no
+          for attempt in 1 2 3; do
+            if gh api -X PUT "repos/${GH_REPO}/pulls/${pr_num}/merge" \
+              -f merge_method=squash \
+              -f sha="$head_sha" \
+              -f commit_title="${title} (#${pr_num})" \
+              -f commit_message=""; then
+              merged=yes
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::PR #${pr_num} merge failed (attempt ${attempt}/3); retrying in 5s" >&2
+              sleep 5
+            fi
+          done
+          if [ "$merged" != "yes" ]; then
+            echo "::error::Failed to squash-merge PR #${pr_num} after 3 attempts" >&2
+            exit 1
+          fi
+          gh api -X DELETE "repos/${GH_REPO}/git/refs/heads/${branch}" >/dev/null 2>&1 || true
           number="$(gh issue list --label core-tracking --state open --json number --jq '.[0].number')"
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "Resolved by ${pr_url} (core updated to \`${SHORT_SHA}\`)."
