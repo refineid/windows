@@ -1,6 +1,7 @@
 # RefineID for Windows
 
-Public, native Windows middleware for Finnish FINEID citizen cards.
+Public, native Windows middleware for Finnish FINEID (citizen and
+organizational) and Estonian eID cards.
 
 The first component is a Rust smart-card minidriver. It implements the
 Microsoft Card Module ABI and connects the Windows Base Smart Card CSP/KSP
