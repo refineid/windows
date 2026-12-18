@@ -4,7 +4,7 @@
 - **Protocol Version**: `26.11.2`
 - **Status**: Normative Architecture & Migration Plan
 - **Applies To**: `RefineID-Windows` (`RefineID-winui`, `refineid-minidriver`, `refineid-pkcs11`, `refineid-rapp-core`)
-- **Companion Specification**: [RAPP Transport and Discovery Hierarchy Specification](https://github.com/refineid/refineid-core/blob/main/doc/protocols/rapp-transport-and-discovery-hierarchy.md)
+- **Companion Specification**: [RAPP Transport and Discovery Hierarchy Specification](https://github.com/refineid/core/blob/main/Documentation/protocols/rapp-transport-and-discovery-hierarchy.md)
 
 ---
 

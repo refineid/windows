@@ -30,8 +30,8 @@ Shared workflow for the five active RefineID repositories
 - Feedback comes from real-device testing, dev-build error logs
   (release builds log nothing), commit/push hooks (CI reports after
   merge; never bypass hooks), review, and STPA
-  ([stpa.md](https://github.com/refineid/refineid-core/blob/main/doc/stpa.md),
-  [stpa-rapp.md](https://github.com/refineid/refineid-core/blob/main/doc/security/stpa-rapp.md)).
+  ([stpa.md](https://github.com/refineid/core/blob/main/Documentation/policy/stpa.md),
+  [stpa-rapp.md](https://github.com/refineid/core/blob/main/Documentation/security/stpa-rapp.md)).
 - **Issues are a judgment call, not a reflex.** Never file issues for
   the current branch's own unmerged changes (fix them in the branch) or
   speculative ideas. Search open issues first. Discuss ambiguous

@@ -9,7 +9,7 @@ national electronic identity cards.
   under `/tmp`; use `../wt/refineid-windows-<topic>` ([agent-worktrees.md](doc/process/agent-worktrees.md)).
 - **No credential transport:** PIN1, PIN2, PUK, and CAN never travel over
   any network (including RAPP). Personal card CAN lives only in the
-  DPAPI-protected store ([credential-custody.md](https://github.com/refineid/refineid-core/blob/main/doc/security/credential-custody.md)).
+  DPAPI-protected store ([credential-custody.md](https://github.com/refineid/core/blob/main/Documentation/security/credential-custody.md)).
 - **Zero credential logging:** never log or format PIN1, PIN2, PUK, CAN,
   candidate lengths, or offsets anywhere. Debug builds (`debug_assertions`
   / `DEBUG`) report typed failures via `refineid_dev_errors::report!` /
@@ -32,7 +32,7 @@ national electronic identity cards.
   `unsafe` inside the Windows Card Module / PC/SC boundary and validate
   every Windows ABI pointer's nullability and length before dereferencing.
 - **Types, STPA & no backwards compat:** follow `refineid-core`
-  [refinement-types.md](https://github.com/refineid/refineid-core/blob/main/doc/architecture/refinement-types.md)
+  [refinement-types.md](https://github.com/refineid/core/blob/main/Documentation/policy/refinement-types.md)
   (no magic numbers), size STPA to the change, and delete replaced
   code/APIs in the same change.
 - **Toolchain & style:** on Windows run `scripts/setup-dev-tools.ps1`

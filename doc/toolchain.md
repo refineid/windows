@@ -28,8 +28,8 @@ no Visual Studio. Run every step at the machine's desktop in a normal
 2. Get the repository and enter it:
 
    ```powershell
-   git clone https://github.com/refineid/refineid-windows.git
-   cd refineid-windows
+   git clone --recurse-submodules https://github.com/refineid/windows.git
+   cd windows
    ```
 
 3. Install and update everything else, from the repository root:
