@@ -391,6 +391,7 @@ mod tests {
         ReaderInfo {
             id: ReaderId::new(name.to_owned()),
             card_present: true,
+            card_mute: false,
             card_events: INITIAL_CARD_EVENTS,
         }
     }
@@ -434,27 +435,27 @@ mod tests {
             tag_byte(<Oid as BerTag>::TAG),
             PACE_ECDH_GM_AES_256_OID.as_bytes(),
         );
-        let _ = pace_info.push_tlv(tag_byte(<Integer as BerTag>::TAG), [PACE_INFO_VERSION_TWO]);
+        let _ = pace_info.push_tlv(tag_byte(<Integer as BerTag>::TAG), &[PACE_INFO_VERSION_TWO]);
         let _ = pace_info.push_tlv(
             tag_byte(<Integer as BerTag>::TAG),
-            [PaceDomain::BrainpoolP384r1.parameter_id()],
+            &[PaceDomain::BrainpoolP384r1.parameter_id()],
         );
         let mut seq = BerEncoder::default();
-        let _ = seq.push_tlv(tag_byte(<Sequence as BerTag>::TAG), pace_info.finish());
+        let _ = seq.push_tlv(tag_byte(<Sequence as BerTag>::TAG), &pace_info.finish());
         let mut set = BerEncoder::default();
-        let _ = set.push_tlv(tag_byte(<Set as BerTag>::TAG), seq.finish());
+        let _ = set.push_tlv(tag_byte(<Set as BerTag>::TAG), &seq.finish());
         set.finish()
     }
 
     fn encoded_token_info() -> Vec<u8> {
         let mut fields = BerEncoder::default();
-        let _ = fields.push_tlv(tag_byte(<Integer as BerTag>::TAG), [TOKEN_INFO_VERSION]);
+        let _ = fields.push_tlv(tag_byte(<Integer as BerTag>::TAG), &[TOKEN_INFO_VERSION]);
         let _ = fields.push_tlv(
             tag_byte(<OctetString as BerTag>::TAG),
             TEST_TOKEN_SERIAL_BYTES,
         );
         let mut seq = BerEncoder::default();
-        let _ = seq.push_tlv(tag_byte(<Sequence as BerTag>::TAG), fields.finish());
+        let _ = seq.push_tlv(tag_byte(<Sequence as BerTag>::TAG), &fields.finish());
         seq.finish()
     }
 

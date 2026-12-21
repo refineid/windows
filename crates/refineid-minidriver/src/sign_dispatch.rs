@@ -10,6 +10,7 @@
 //! `QualifiedSignSession` dispatch).
 
 use refineid_apdu::CardTransport;
+use refineid_digest::{Sha256, Sha384, Sha512};
 use refineid_sign::commands::{SHA1_LEN, SHA256_LEN, SHA384_LEN, SHA512_LEN};
 use refineid_sign::{SignError, Signature, SigningKey};
 
@@ -66,15 +67,15 @@ pub enum SigningKeyProfile {
 /// Validated card-side signing request ready to run on a [`SigningKey`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalSignRequest {
-    RsaPssSha256([u8; SHA256_LEN]),
-    RsaPssSha384([u8; SHA384_LEN]),
-    RsaPssSha512([u8; SHA512_LEN]),
-    RsaPkcs1Sha256([u8; SHA256_LEN]),
-    RsaPkcs1Sha384([u8; SHA384_LEN]),
-    RsaPkcs1Sha512([u8; SHA512_LEN]),
-    EcdsaP256Sha256([u8; SHA256_LEN]),
-    EcdsaP384Sha256([u8; SHA256_LEN]),
-    EcdsaP384Sha384([u8; SHA384_LEN]),
+    RsaPssSha256(Sha256),
+    RsaPssSha384(Sha384),
+    RsaPssSha512(Sha512),
+    RsaPkcs1Sha256(Sha256),
+    RsaPkcs1Sha384(Sha384),
+    RsaPkcs1Sha512(Sha512),
+    EcdsaP256Sha256(Sha256),
+    EcdsaP384Sha256(Sha256),
+    EcdsaP384Sha384(Sha384),
 }
 
 impl LocalSignRequest {
@@ -141,7 +142,7 @@ impl LocalSignRequest {
                 }
                 digest
                     .try_into()
-                    .map(Self::RsaPssSha256)
+                    .map(|bytes| Self::RsaPssSha256(Sha256::from_bytes(bytes)))
                     .map_err(|_| SCARD_E_INVALID_PARAMETER)
             }
             "SHA384" => {
@@ -150,7 +151,7 @@ impl LocalSignRequest {
                 }
                 digest
                     .try_into()
-                    .map(Self::RsaPssSha384)
+                    .map(|bytes| Self::RsaPssSha384(Sha384::from_bytes(bytes)))
                     .map_err(|_| SCARD_E_INVALID_PARAMETER)
             }
             "SHA512" => {
@@ -159,7 +160,7 @@ impl LocalSignRequest {
                 }
                 digest
                     .try_into()
-                    .map(Self::RsaPssSha512)
+                    .map(|bytes| Self::RsaPssSha512(Sha512::from_bytes(bytes)))
                     .map_err(|_| SCARD_E_INVALID_PARAMETER)
             }
             _ => Err(SCARD_E_INVALID_PARAMETER),
@@ -172,15 +173,15 @@ impl LocalSignRequest {
                 "SHA1" => Err(SCARD_E_UNSUPPORTED_FEATURE),
                 "SHA256" => digest
                     .try_into()
-                    .map(Self::RsaPkcs1Sha256)
+                    .map(|bytes| Self::RsaPkcs1Sha256(Sha256::from_bytes(bytes)))
                     .map_err(|_| SCARD_E_INVALID_PARAMETER),
                 "SHA384" => digest
                     .try_into()
-                    .map(Self::RsaPkcs1Sha384)
+                    .map(|bytes| Self::RsaPkcs1Sha384(Sha384::from_bytes(bytes)))
                     .map_err(|_| SCARD_E_INVALID_PARAMETER),
                 "SHA512" => digest
                     .try_into()
-                    .map(Self::RsaPkcs1Sha512)
+                    .map(|bytes| Self::RsaPkcs1Sha512(Sha512::from_bytes(bytes)))
                     .map_err(|_| SCARD_E_INVALID_PARAMETER),
                 _ => Err(SCARD_E_INVALID_PARAMETER),
             };
@@ -189,15 +190,15 @@ impl LocalSignRequest {
             SHA1_LEN => Err(SCARD_E_UNSUPPORTED_FEATURE),
             SHA256_LEN => digest
                 .try_into()
-                .map(Self::RsaPkcs1Sha256)
+                .map(|bytes| Self::RsaPkcs1Sha256(Sha256::from_bytes(bytes)))
                 .map_err(|_| SCARD_E_INVALID_PARAMETER),
             SHA384_LEN => digest
                 .try_into()
-                .map(Self::RsaPkcs1Sha384)
+                .map(|bytes| Self::RsaPkcs1Sha384(Sha384::from_bytes(bytes)))
                 .map_err(|_| SCARD_E_INVALID_PARAMETER),
             SHA512_LEN => digest
                 .try_into()
-                .map(Self::RsaPkcs1Sha512)
+                .map(|bytes| Self::RsaPkcs1Sha512(Sha512::from_bytes(bytes)))
                 .map_err(|_| SCARD_E_INVALID_PARAMETER),
             _ => Err(SCARD_E_INVALID_PARAMETER),
         }
@@ -216,7 +217,7 @@ impl LocalSignRequest {
         }
         digest
             .try_into()
-            .map(Self::EcdsaP256Sha256)
+            .map(|bytes| Self::EcdsaP256Sha256(Sha256::from_bytes(bytes)))
             .map_err(|_| SCARD_E_INVALID_PARAMETER)
     }
 
@@ -226,11 +227,11 @@ impl LocalSignRequest {
                 "SHA1" => Err(SCARD_E_UNSUPPORTED_FEATURE),
                 "SHA256" => digest
                     .try_into()
-                    .map(Self::EcdsaP384Sha256)
+                    .map(|bytes| Self::EcdsaP384Sha256(Sha256::from_bytes(bytes)))
                     .map_err(|_| SCARD_E_INVALID_PARAMETER),
                 "SHA384" => digest
                     .try_into()
-                    .map(Self::EcdsaP384Sha384)
+                    .map(|bytes| Self::EcdsaP384Sha384(Sha384::from_bytes(bytes)))
                     .map_err(|_| SCARD_E_INVALID_PARAMETER),
                 _ => Err(SCARD_E_INVALID_PARAMETER),
             };
@@ -239,11 +240,11 @@ impl LocalSignRequest {
             SHA1_LEN => Err(SCARD_E_UNSUPPORTED_FEATURE),
             SHA256_LEN => digest
                 .try_into()
-                .map(Self::EcdsaP384Sha256)
+                .map(|bytes| Self::EcdsaP384Sha256(Sha256::from_bytes(bytes)))
                 .map_err(|_| SCARD_E_INVALID_PARAMETER),
             SHA384_LEN => digest
                 .try_into()
-                .map(Self::EcdsaP384Sha384)
+                .map(|bytes| Self::EcdsaP384Sha384(Sha384::from_bytes(bytes)))
                 .map_err(|_| SCARD_E_INVALID_PARAMETER),
             _ => Err(SCARD_E_INVALID_PARAMETER),
         }
@@ -313,6 +314,7 @@ mod tests {
     };
     use refineid_auth::verify::{VERIFY_INS, VERIFY_P1};
     use refineid_auth::{Pin2, PinReferenceScheme, PinSlot, UnvalidatedSecret};
+    use refineid_digest::{Sha256, Sha384};
     use refineid_pkcs15::ESIGN_AID;
     use refineid_sign::commands::{
         ExternalHashValue, MseSet, PsoComputeDigitalSignature, PsoHashExternal, SHA1_LEN,
@@ -487,7 +489,9 @@ mod tests {
                 ALG_ID_NONE,
                 &sha256,
             ),
-            Ok(LocalSignRequest::EcdsaP384Sha256(sha256))
+            Ok(LocalSignRequest::EcdsaP384Sha256(Sha256::from_bytes(
+                sha256
+            )))
         );
         assert_eq!(
             LocalSignRequest::parse(
@@ -541,7 +545,7 @@ mod tests {
                 CALG_SHA_384,
                 &sha384,
             ),
-            Ok(LocalSignRequest::RsaPkcs1Sha384(sha384))
+            Ok(LocalSignRequest::RsaPkcs1Sha384(Sha384::from_bytes(sha384)))
         );
         assert_eq!(
             LocalSignRequest::parse(
@@ -583,7 +587,7 @@ mod tests {
         .to_vec();
         let inline_cds = PsoComputeDigitalSignature
             .into_apdu_with_digest(
-                ExternalHashValue::Sha256(digest),
+                ExternalHashValue::Sha256(Sha256::from_bytes(digest)),
                 expected_length_le(RSA_3072_SIG_BYTES),
             )
             .expect("inline PSO:CDS encodes")
@@ -625,7 +629,7 @@ mod tests {
         .as_bytes()
         .to_vec();
         let pso_hash = PsoHashExternal {
-            hash: ExternalHashValue::Sha256(digest),
+            hash: ExternalHashValue::Sha256(Sha256::from_bytes(digest)),
         }
         .into_apdu()
         .expect("PSO:HASH encodes")
@@ -695,7 +699,7 @@ mod tests {
         assert_eq!(mse.last().copied(), Some(ORG_QUALIFIED_KEY_REF));
         let inline_cds = PsoComputeDigitalSignature
             .into_apdu_with_digest(
-                ExternalHashValue::Sha256(digest),
+                ExternalHashValue::Sha256(Sha256::from_bytes(digest)),
                 expected_length_le(ECDSA_P256_SIG_BYTES),
             )
             .expect("inline PSO:CDS encodes")

@@ -928,14 +928,14 @@ fn serve_operation(
         .map_err(|e| format!("prerequisites refused: {e:?}"))?;
     let dispatch = match prerequisites {
         ProxyDispatch::ExecuteSafeRead { read, .. } if options.card_absent => {
-            println!("no card for {:?}", read.operation);
+            println!("no card for {:?}", read.operation());
             session
                 .operations
                 .finish_failure(operation_id, ProxyFailure::CardError)
         }
         ProxyDispatch::ExecuteSafeRead { read, .. } => {
-            println!("serving {:?}", read.operation);
-            let result = perform(&read.operation, options)?;
+            println!("serving {:?}", read.operation());
+            let result = perform(read.operation(), options)?;
             session.operations.finish_completed(
                 operation_id,
                 OperationResultMessage::completed(operation_id, &result),
@@ -960,7 +960,7 @@ fn serve_operation(
             {
                 ProxyDispatch::ExecuteCardCommand { command, .. } => {
                     command.execute(|command| {
-                        execute(session, operation_id, &command.operation, options)
+                        execute(session, operation_id, command.operation(), options)
                     })?
                 }
                 expired => Ok(expired),

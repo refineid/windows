@@ -42,7 +42,8 @@ use refineid_rapp_core::operations::{
 use refineid_rapp_core::store::{PairingRecord, PairingStore as _, offer_stands};
 use refineid_rapp_core::stream::{DialCause, dial_session};
 use refineid_remote::{
-    DigestHash, DigestLength, DisplayText, RemoteKeyProfile, SignatureRequest, SignatureScheme,
+    DigestLength, DisplayText, RemoteKeyProfile, RsaPkcs1Hash, Sha2Alg, SignatureRequest,
+    SignatureScheme,
 };
 use refineid_windows_credential_store::{ProtectedPairingStore, offered_phone_certificate};
 
@@ -153,11 +154,25 @@ impl RemoteTokenSource for PhoneSource {
             (pair_id, certificate) = self.standing()?;
         }
         let slot = RemoteSlotId::parse(&hex_of(pair_id)).ok()?;
+        let session_certificate =
+            certificate.and_then(|certificate| {
+                match SessionCertificate::new(certificate.as_der()) {
+                    Ok(cert) => Some(cert),
+                    Err(error) => {
+                        refineid_dev_errors::report!(
+                            Pkcs11,
+                            "session certificate not decoded",
+                            error
+                        );
+                        None
+                    }
+                }
+            });
         Some(RemoteOffer::new(
             slot,
             TOKEN_LABEL.to_owned(),
             computer_context()?,
-            certificate.map(|certificate| SessionCertificate::new(certificate.as_der().to_vec())),
+            session_certificate,
         ))
     }
 
@@ -297,7 +312,7 @@ fn run_signature(
     if !request.scheme().supports_key_profile(profile) {
         return Err(RemoteSignError::Unsupported);
     }
-    let algorithm = signature_algorithm(request.scheme()).ok_or(RemoteSignError::Unsupported)?;
+    let algorithm = signature_algorithm(request.scheme());
     let program = calling_program().ok_or(RemoteSignError::Unsupported)?;
     let operation = in_process_operation(
         RemoteKey::Authentication,
@@ -355,24 +370,20 @@ const fn key_profile(profile: RemoteKeyProfile) -> CardKeyProfile {
     }
 }
 
-const fn signature_algorithm(scheme: SignatureScheme) -> Option<SignatureAlgorithm> {
+const fn signature_algorithm(scheme: SignatureScheme) -> SignatureAlgorithm {
     match scheme {
-        SignatureScheme::RsaPkcs1(DigestHash::Sha256) => Some(SignatureAlgorithm::RsaPkcs1Sha256),
-        SignatureScheme::RsaPkcs1(DigestHash::Sha384) => Some(SignatureAlgorithm::RsaPkcs1Sha384),
-        SignatureScheme::RsaPkcs1(DigestHash::Sha512) => Some(SignatureAlgorithm::RsaPkcs1Sha512),
-        SignatureScheme::RsaPss(DigestHash::Sha256) => Some(SignatureAlgorithm::RsaPssSha256),
-        SignatureScheme::EcdsaHashed(DigestHash::Sha224)
-        | SignatureScheme::EcdsaRaw(DigestLength::Bytes28) => Some(SignatureAlgorithm::EcdsaSha224),
-        SignatureScheme::EcdsaHashed(DigestHash::Sha256)
-        | SignatureScheme::EcdsaRaw(DigestLength::Bytes32) => Some(SignatureAlgorithm::EcdsaSha256),
-        SignatureScheme::EcdsaHashed(DigestHash::Sha384)
-        | SignatureScheme::EcdsaRaw(DigestLength::Bytes48) => Some(SignatureAlgorithm::EcdsaSha384),
-        SignatureScheme::EcdsaHashed(DigestHash::Sha512)
-        | SignatureScheme::EcdsaRaw(DigestLength::Bytes64) => Some(SignatureAlgorithm::EcdsaSha512),
-        SignatureScheme::RsaPkcs1(DigestHash::Sha224)
-        | SignatureScheme::RsaPss(DigestHash::Sha224 | DigestHash::Sha384 | DigestHash::Sha512) => {
-            None
-        }
+        SignatureScheme::RsaPkcs1(RsaPkcs1Hash::Sha256) => SignatureAlgorithm::RsaPkcs1Sha256,
+        SignatureScheme::RsaPkcs1(RsaPkcs1Hash::Sha384) => SignatureAlgorithm::RsaPkcs1Sha384,
+        SignatureScheme::RsaPkcs1(RsaPkcs1Hash::Sha512) => SignatureAlgorithm::RsaPkcs1Sha512,
+        SignatureScheme::RsaPssSha256 => SignatureAlgorithm::RsaPssSha256,
+        SignatureScheme::EcdsaHashed(Sha2Alg::Sha224)
+        | SignatureScheme::EcdsaRaw(DigestLength::Bytes28) => SignatureAlgorithm::EcdsaSha224,
+        SignatureScheme::EcdsaHashed(Sha2Alg::Sha256)
+        | SignatureScheme::EcdsaRaw(DigestLength::Bytes32) => SignatureAlgorithm::EcdsaSha256,
+        SignatureScheme::EcdsaHashed(Sha2Alg::Sha384)
+        | SignatureScheme::EcdsaRaw(DigestLength::Bytes48) => SignatureAlgorithm::EcdsaSha384,
+        SignatureScheme::EcdsaHashed(Sha2Alg::Sha512)
+        | SignatureScheme::EcdsaRaw(DigestLength::Bytes64) => SignatureAlgorithm::EcdsaSha512,
     }
 }
 

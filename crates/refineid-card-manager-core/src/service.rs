@@ -361,7 +361,10 @@ fn lengths_or_scheme_bounds<E: core::fmt::Debug + core::fmt::Display>(
 pub fn inspect_contactless<K>(
     reader_filter: Option<&ReaderFilter>,
     can: &Can<K>,
-) -> Result<ContactlessSnapshot, CardPinError> {
+) -> Result<ContactlessSnapshot, CardPinError>
+where
+    Can<K>: refineid_pace::PacePassword<OpenedBy = refineid_pace::OpenedByCan>,
+{
     inspected_contactless(reader_filter, can).inspect_err(|error| {
         refineid_dev_errors::report!(CardService, "contactless inspection failed", error);
     })
@@ -398,7 +401,10 @@ fn read_protected_auth_cert(
 fn inspected_contactless<K>(
     reader_filter: Option<&ReaderFilter>,
     can: &Can<K>,
-) -> Result<ContactlessSnapshot, CardPinError> {
+) -> Result<ContactlessSnapshot, CardPinError>
+where
+    Can<K>: refineid_pace::PacePassword<OpenedBy = refineid_pace::OpenedByCan>,
+{
     let reader_id = pick_contactless_reader(&PcscBackend, reader_filter)?;
     let mut transport = PcscBackend
         .open_exclusive(&reader_id, ReaderAccessCap::Read)
@@ -504,7 +510,10 @@ fn inspected_contactless<K>(
 fn open_contactless_pace<K>(
     transport: &mut refineid_pcsc::PcscCard,
     can: &Can<K>,
-) -> Result<refineid_pace::PaceSession<refineid_pace::OpenedByCan>, CardPinError> {
+) -> Result<refineid_pace::PaceSession<refineid_pace::OpenedByCan>, CardPinError>
+where
+    Can<K>: refineid_pace::PacePassword<OpenedBy = refineid_pace::OpenedByCan>,
+{
     // RefineID-Apple deliberately attempts both proven SELECT MF variants
     // before PACE and still lets EF.CardAccess / MSE:Set AT be the authority
     // if a reader rejects the plain selection.
