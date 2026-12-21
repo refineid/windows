@@ -765,7 +765,10 @@ const INVALID_SCARD_HANDLE: SCARDHANDLE = 0;
 fn open_minidriver_pace<K>(
     raw: &mut WinScardTransport,
     can: &Can<K>,
-) -> Result<PaceSession<OpenedByCan>, PaceError<transport::TransportError>> {
+) -> Result<PaceSession<OpenedByCan>, PaceError<transport::TransportError>>
+where
+    Can<K>: refineid_pace::PacePassword<OpenedBy = OpenedByCan>,
+{
     let _master_file_selection = raw.select_mf();
     let card_access = read_card_access(raw)?;
     run_pace(raw, &card_access, can)
@@ -1516,10 +1519,6 @@ fn map_qualified_open_failure(
         QualifiedOpenFailure::SessionUnavailable => {
             reset_local_ctx_state(ctx);
             (SCARD_F_INTERNAL_ERROR, None)
-        }
-        QualifiedOpenFailure::Unlock(QualifiedUnlockError::UnsupportedScheme(_)) => {
-            reset_local_ctx_state(ctx);
-            (SCARD_E_UNSUPPORTED_FEATURE, None)
         }
         QualifiedOpenFailure::Unlock(QualifiedUnlockError::Pin2ChangeRequired) => {
             reset_local_ctx_state(ctx);

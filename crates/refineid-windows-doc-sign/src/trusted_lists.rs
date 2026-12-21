@@ -15,9 +15,7 @@ pub use refineid_doc_sign::verification::trusted_list::cache::{
     AnchorSource, FINNISH_TERRITORY, FinnishListGap, ListCache, Refresh, RunAnchors,
     certificate_issuing_ders, timestamping_ders,
 };
-use refineid_doc_sign::verification::trusted_list::cache::{
-    CacheEvent, prefetching_get, run_anchors,
-};
+use refineid_doc_sign::verification::trusted_list::cache::{CacheEvent, run_anchors_with_prefetch};
 use refineid_doc_sign::verification::trusted_list::{fetch_over_http, lotl_signers};
 use refineid_doc_sign::x509::DateTime;
 
@@ -42,7 +40,7 @@ fn directory_from(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf
     Some(local.join(APPLICATION_DIRECTORY).join(LISTS_DIRECTORY))
 }
 
-/// [`run_anchors`] over the user's cache, the Official Journal's
+/// [`run_anchors_with_prefetch`] over the user's cache, the Official Journal's
 /// list-signing certificates core ships and the `WinHTTP` transport.
 /// Diagnostics go to the document-signing log.
 #[must_use]
@@ -67,12 +65,13 @@ pub fn user_anchors(now: DateTime, refresh: Refresh) -> RunAnchors {
             );
         }
     };
-    run_anchors(
+    run_anchors_with_prefetch(
         user_cache().as_ref(),
         now,
         refresh,
         &signers,
-        prefetching_get(&signers, fetch_over_http, &|_, _| {}),
+        &fetch_over_http,
+        &|_, _| {},
         &mut report,
     )
 }

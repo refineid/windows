@@ -25,7 +25,7 @@
 
 use core::fmt::{self, Write as _};
 
-use refineid_atr::{Atr, AtrError};
+use refineid_atr::Atr;
 
 use crate::cards::CardRegistration;
 
@@ -145,13 +145,6 @@ impl fmt::Display for DriverVersion {
 /// The INF could not be derived from the card registrations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InfError {
-    /// A recorded answer to reset is not a well-formed ATR.
-    Atr {
-        /// The registration whose model records it.
-        registration: &'static str,
-        /// Why it does not parse.
-        error: AtrError,
-    },
     /// A recorded answer to reset carries no historical bytes.
     NoHistoricalBytes {
         /// The registration whose model records it.
@@ -168,13 +161,6 @@ pub enum InfError {
 impl fmt::Display for InfError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Atr {
-                registration,
-                error,
-            } => write!(
-                f,
-                "{registration}: a recorded ATR does not parse: {error:?}"
-            ),
             Self::NoHistoricalBytes { registration } => {
                 write!(f, "{registration}: a recorded ATR has no historical bytes")
             }
@@ -204,8 +190,8 @@ pub struct CardDevice {
 ///
 /// # Errors
 ///
-/// Returns an error if a recorded ATR does not parse, carries no
-/// historical bytes, or is outside its registration's mask.
+/// Returns an error if a recorded ATR carries no historical bytes or is
+/// outside its registration's mask.
 pub fn card_devices(cards: &[CardRegistration]) -> Result<Vec<CardDevice>, InfError> {
     let mut devices: Vec<CardDevice> = Vec::new();
     for card in cards {
@@ -215,16 +201,12 @@ pub fn card_devices(cards: &[CardRegistration]) -> Result<Vec<CardDevice>, InfEr
             model.fineid_specification(),
             model.fineid_specification_version()
         );
-        for bytes in model.contact_atr_byte_sets() {
-            if !card.binds(bytes) {
+        for atr in model.contact_atrs() {
+            if !card.binds(&atr.to_wire_bytes()) {
                 return Err(InfError::Unbound {
                     registration: card.name,
                 });
             }
-            let atr = Atr::new(bytes).map_err(|error| InfError::Atr {
-                registration: card.name,
-                error,
-            })?;
             let identifier = CardIdentifier::from_atr(&atr).ok_or(InfError::NoHistoricalBytes {
                 registration: card.name,
             })?;
@@ -337,7 +319,6 @@ mod tests {
         NT_EXTENSION, SMART_CARD_CLASS_GUID, UMPASS_SECTIONS, card_devices, card_inf,
     };
     use crate::cards::{CARDS, CardRegistration};
-    use refineid_atr::Atr;
     use refineid_atr::fineid::FineidCardModel;
 
     /// The hardware ID Device Manager showed for a FINEID S4-1 v4.0 card
@@ -374,8 +355,7 @@ mod tests {
             FineidCardModel::GemaltoMultiAppV4_2,
             FineidCardModel::ThalesMultiAppV5_0,
         ] {
-            for bytes in model.contact_atr_byte_sets() {
-                let atr = Atr::new(bytes).expect("recorded ATR parses");
+            for atr in model.contact_atrs() {
                 let id = CardIdentifier::from_atr(&atr)
                     .expect("historical bytes")
                     .hardware_id();
@@ -391,8 +371,7 @@ mod tests {
     #[test]
     fn a_model_the_package_does_not_register_is_not_named() {
         let text = inf();
-        for bytes in FineidCardModel::IdemiaCosmoX.contact_atr_byte_sets() {
-            let atr = Atr::new(bytes).expect("recorded ATR parses");
+        for atr in FineidCardModel::IdemiaCosmoX.contact_atrs() {
             let id = CardIdentifier::from_atr(&atr)
                 .expect("historical bytes")
                 .hardware_id();

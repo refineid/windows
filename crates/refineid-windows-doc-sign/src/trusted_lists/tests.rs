@@ -8,6 +8,7 @@
 use super::*;
 use crate::test_util::{TempDir, TestResult, check, check_true};
 use refineid_doc_sign::uri::Uri;
+use refineid_doc_sign::verification::trusted_list::cache::run_anchors;
 use refineid_doc_sign::verification::trusted_list::{
     LOTL_LOCATION, MAX_LIST_BYTES, TrustedLists, fetch_over_http, lotl_signers,
 };

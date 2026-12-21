@@ -183,8 +183,12 @@ mod tests {
     fn every_field_observed_contact_atr_is_bound_by_its_registration() {
         for card in CARDS {
             let Some(model) = card.model else { continue };
-            for atr in model.contact_atr_byte_sets() {
-                assert!(card.binds(atr), "{} binds a {model:?} ATR", card.name);
+            for atr in model.contact_atrs() {
+                assert!(
+                    card.binds(&atr.to_wire_bytes()),
+                    "{} binds a {model:?} ATR",
+                    card.name
+                );
             }
         }
     }
@@ -194,8 +198,12 @@ mod tests {
         for card in CARDS {
             for other in CARDS.iter().filter(|other| other.name != card.name) {
                 let Some(model) = other.model else { continue };
-                for atr in model.contact_atr_byte_sets() {
-                    assert!(!card.binds(atr), "{} must not bind {model:?}", card.name);
+                for atr in model.contact_atrs() {
+                    assert!(
+                        !card.binds(&atr.to_wire_bytes()),
+                        "{} must not bind {model:?}",
+                        card.name
+                    );
                 }
             }
         }
