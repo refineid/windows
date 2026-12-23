@@ -591,7 +591,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "refineid-agent"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "pcsc",
  "refineid-agent-pipe",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-agent-pipe"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-dev-errors",
  "refineid-rapp",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-apdu"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-build-number",
  "zeroize",
@@ -626,11 +626,11 @@ dependencies = [
 
 [[package]]
 name = "refineid-atr"
-version = "26.12.21"
+version = "26.12.23"
 
 [[package]]
 name = "refineid-auth"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "getrandom",
  "hmac",
@@ -644,15 +644,15 @@ dependencies = [
 
 [[package]]
 name = "refineid-ber"
-version = "26.12.21"
+version = "26.12.23"
 
 [[package]]
 name = "refineid-build-number"
-version = "26.12.21"
+version = "26.12.23"
 
 [[package]]
 name = "refineid-card-manager-core"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "const-oid",
  "refineid-apdu",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-cms"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "base64ct",
  "const-oid",
@@ -687,14 +687,14 @@ dependencies = [
 
 [[package]]
 name = "refineid-dev-errors"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "refineid-digest"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "md-5",
  "sha1",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-doc-sign"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "base64ct",
  "const-oid",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-gui-win32"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "pcsc",
  "refineid-apdu",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-minidriver"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "getrandom",
  "refineid-agent-pipe",
@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-msi"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-atr",
  "sha1",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-pace"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "aes",
  "bp384",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-pcsc"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "pcsc",
  "refineid-apdu",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-pkcs11"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "getrandom",
  "hex",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-pkcs15"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-apdu",
  "refineid-ber",
@@ -841,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -855,7 +855,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-ble"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-dev-errors",
  "refineid-rapp",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-cli"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "getrandom",
  "hex",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-core"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "getrandom",
  "if-addrs",
@@ -901,7 +901,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-ffi"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "getrandom",
  "hex",
@@ -916,14 +916,14 @@ dependencies = [
 
 [[package]]
 name = "refineid-remote"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-digest",
 ]
 
 [[package]]
 name = "refineid-settings-ffi"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-apdu",
  "refineid-auth",
@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-sign"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-apdu",
  "refineid-auth",
@@ -954,11 +954,11 @@ dependencies = [
 
 [[package]]
 name = "refineid-stamp"
-version = "26.12.21"
+version = "26.12.23"
 
 [[package]]
 name = "refineid-windows-credential-store"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-cms",
  "refineid-dev-errors",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-windows-doc-sign"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-dev-errors",
  "refineid-doc-sign",
@@ -988,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-windows-driver-probe"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "pcsc",
  "windows-sys 0.101.0",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-windows-pkcs11"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "refineid-agent-pipe",
  "refineid-cms",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-x509"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "const-oid",
  "refineid-ber",
@@ -1430,7 +1430,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "26.12.21"
+version = "26.12.23"
 dependencies = [
  "proc-macro2",
  "rustc_lexer",
