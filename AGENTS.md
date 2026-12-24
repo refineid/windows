@@ -18,8 +18,11 @@ national electronic identity cards.
   builds contain zero logging code.
 - **Public repo & releases:** never put credentials, personal data,
   private paths, or private repo names in commits, PRs, issues, logs,
-  screenshots, or fixtures. Never publish unsigned or test-signed
-  binaries as production releases.
+  screenshots, or fixtures. Unsigned nightly and beta builds, including
+  driver MSIs, may be published for public testing under the
+  [release policy](SECURITY.md#release-policy). Label them clearly as
+  unsigned test builds. Never publish unsigned or test-signed binaries
+  as production releases.
 - **No gate bypass:** `.githooks/pre-commit` and `.githooks/pre-push`
   are mandatory; never `--no-verify` or weaken checks.
 
