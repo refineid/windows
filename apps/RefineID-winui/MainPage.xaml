@@ -34,6 +34,20 @@
         >
             <StackPanel Padding="20" HorizontalAlignment="Stretch" Spacing="10">
                 <InfoBar
+                    x:Name="DriverInfoBar"
+                    AutomationProperties.AutomationId="DriverInfoBar"
+                    IsClosable="True"
+                    IsOpen="False"
+                >
+                    <InfoBar.ActionButton>
+                        <Button
+                            x:Uid="GetDriversButton"
+                            AutomationProperties.AutomationId="GetDriversButton"
+                            Click="GetDriversButton_Click"
+                        />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <InfoBar
                     x:Name="StatusInfoBar"
                     AutomationProperties.AutomationId="StatusInfoBar"
                     IsClosable="True"

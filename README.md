@@ -99,6 +99,18 @@ Nightly and beta builds are for public testing. These builds can be
 unsigned, including the ARM64 and x64 Card Driver installers (`.msi`).
 Windows may display “Unknown publisher” or block an unsigned installer.
 
+When the driver is missing, RefineID offers to download the unsigned
+nightly for your Windows architecture. Windows on Arm gets ARM64 even
+when the app runs under x64 emulation. The app checks the download
+against [SHA256SUMS](https://refineid.github.io/windows/SHA256SUMS)
+before you save it. You start the installer separately.
+
+Direct unsigned test downloads are available for
+[ARM64](https://refineid.github.io/windows/windows-drivers-nightly-arm64.msi)
+and [x64](https://refineid.github.io/windows/windows-drivers-nightly-x64.msi).
+The [build record](https://refineid.github.io/windows/nightly.json) identifies
+the source revision and GitHub Actions run.
+
 Production Windows binaries must be Authenticode-signed. See the
 [release policy](SECURITY.md#release-policy) for the checks required
 before a public end-user release.

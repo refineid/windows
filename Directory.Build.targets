@@ -1,0 +1,21 @@
+<!-- Copyright 2026 Petri Koistinen
+     SPDX-License-Identifier: Apache-2.0 -->
+<Project>
+  <!-- The .NET 10 GitHub provider expects 40-character object IDs.
+       Preserve each checkout's full SHA-256 revision, including the submodule. -->
+  <Target Name="SetRefineIdSha256SourceLinks" BeforeTargets="_InitializeGitHubSourceLinkUrl">
+    <ItemGroup>
+      <SourceRoot
+        Update="@(SourceRoot)"
+        Condition="'%(SourceRoot.SourceLinkUrl)' == '' and $([System.Text.RegularExpressions.Regex]::IsMatch('%(SourceRoot.RevisionId)', '^[0-9a-f]{64}$'))"
+      >
+        <SourceLinkUrl
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(SourceRoot.RepositoryUrl)', '^(https://github\.com/|git@github\.com:)refineid/windows(\.git)?$'))"
+          >https://raw.githubusercontent.com/refineid/windows/%(SourceRoot.RevisionId)/*</SourceLinkUrl>
+        <SourceLinkUrl
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(SourceRoot.RepositoryUrl)', '^(https://github\.com/|git@github\.com:)refineid/core(\.git)?$'))"
+          >https://raw.githubusercontent.com/refineid/core/%(SourceRoot.RevisionId)/*</SourceLinkUrl>
+      </SourceRoot>
+    </ItemGroup>
+  </Target>
+</Project>

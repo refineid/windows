@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Checks what the compilers on either side of a boundary cannot: source
-       files only, so it runs on any host with the .NET SDK. -->
+  <!-- Portable source checks and driver-download tests run on any .NET host. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RollForward>Major</RollForward>
@@ -9,6 +8,9 @@
     <IsPackable>false</IsPackable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../apps/RefineID-winui/DriverDownload.cs" Link="DriverDownload.cs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
