@@ -148,7 +148,7 @@ behaviour on an x64 machine.
 ### Windows package checks
 
 The **Windows nightly builds** workflow runs on `main` every night at
-01:17 UTC and on demand on separate x64 and ARM64 Windows hosts.
+08:00 UTC and on demand on separate x64 and ARM64 Windows hosts.
 Each runs the RAPP mock and loopback suites,
 the WinUI contract tests, the unpackaged Debug build and a Release package
 check. Every run keeps two unsigned test artifacts for seven days, one per
