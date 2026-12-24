@@ -1,16 +1,16 @@
-name: Windows portability
+name: Windows nightly builds
 
 # Local hooks run the complete source checks. These jobs exercise both Windows hosts.
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 6 * * 1"
+    - cron: "17 1 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-portability-${{ github.ref }}
+  group: windows-build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -62,8 +62,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}\refineid-cargo-target
         run: ./scripts/build-candidates.ps1 -Architecture ${{ matrix.arch }} -Destination "$env:RUNNER_TEMP\candidates"
 
-      - name: Save unsigned packages for manual inspection
-        if: github.event_name == 'workflow_dispatch'
+      - name: Save unsigned test packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: RefineID-unsigned-test-${{ matrix.arch }}

@@ -147,10 +147,11 @@ behaviour on an x64 machine.
 
 ### Windows package checks
 
-The **Windows portability** workflow runs weekly and on demand on separate
-x64 and ARM64 Windows hosts. Each runs the RAPP mock and loopback suites,
+The **Windows nightly builds** workflow runs on `main` every night at
+01:17 UTC and on demand on separate x64 and ARM64 Windows hosts.
+Each runs the RAPP mock and loopback suites,
 the WinUI contract tests, the unpackaged Debug build and a Release package
-check. Manual runs keep two unsigned test artifacts for seven days, one per
+check. Every run keeps two unsigned test artifacts for seven days, one per
 architecture. Neither job signs, installs or publishes a release.
 
 To reproduce the package check with PowerShell 7.3 or later, give each run
