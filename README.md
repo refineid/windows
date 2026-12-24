@@ -93,6 +93,16 @@ zeroized in the Rust domain types, and never enter the JSON response or event
 stream. The CAN is saved only after a live PACE proof. No PIN or recovery code
 is placed in Windows Credential Manager.
 
+## Nightly and beta builds
+
+Nightly and beta builds are for public testing. These builds can be
+unsigned, including the ARM64 and x64 Card Driver installers (`.msi`).
+Windows may display “Unknown publisher” or block an unsigned installer.
+
+Production Windows binaries must be Authenticode-signed. See the
+[release policy](SECURITY.md#release-policy) for the checks required
+before a public end-user release.
+
 ## Build
 
 Requirements:
@@ -202,8 +212,7 @@ dotnet publish apps/RefineID-winui/RefineID.csproj `
 
 ## Development install
 
-Production Windows binaries must be Authenticode-signed. Do not distribute an
-unsigned or test-signed DLL to end users.
+Keep test-signed DLLs on development machines.
 
 For an isolated development machine with Windows test-signing policy configured,
 build the matching architecture and run an elevated PowerShell. The script
