@@ -91,21 +91,34 @@ internal sealed class DriverDownload
             throw new InvalidDataException("Expected a local Windows Installer path.");
         }
 
-        // Preserve the Internet zone on the saved MSI. Fail before writing any
-        // payload bytes if the selected volume cannot store the marker.
-        using FileStream file = File.Open(
-            path,
-            FileMode.OpenOrCreate,
+        // Keep the previous installer intact until the complete replacement,
+        // including its Internet zone marker, is ready on the same volume.
+        string temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        FileStream file = File.Open(
+            temporary,
+            FileMode.CreateNew,
             FileAccess.Write,
             FileShare.None
         );
-        await File.WriteAllTextAsync(
-                path + ":Zone.Identifier",
-                $"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={this.Address.AbsoluteUri}\r\n"
-            )
-            .ConfigureAwait(false);
-        file.SetLength(0);
-        await file.WriteAsync(installer).ConfigureAwait(false);
+        try
+        {
+            using (file)
+            {
+                await File.WriteAllTextAsync(
+                        temporary + ":Zone.Identifier",
+                        $"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={this.Address.AbsoluteUri}\r\n"
+                    )
+                    .ConfigureAwait(false);
+                await file.WriteAsync(installer).ConfigureAwait(false);
+            }
+
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch
+        {
+            File.Delete(temporary);
+            throw;
+        }
     }
 
     private static async Task<byte[]> GetAsync(

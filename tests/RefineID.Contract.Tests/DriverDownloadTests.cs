@@ -150,6 +150,37 @@ public sealed class DriverDownloadTests
         }
     }
 
+    [Fact]
+    public async Task Failed_replacement_preserves_the_previous_download_and_cleans_up()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var download = DriverDownload.Select(Architecture.X64)!;
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, download.SuggestedFileName + ".msi");
+            await File.WriteAllTextAsync(path, "previous");
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Exception? failure = await Record.ExceptionAsync(() =>
+                    download.SaveAsync(path, Intel)
+                );
+                Assert.True(failure is IOException or UnauthorizedAccessException);
+            }
+            Assert.Equal("previous", await File.ReadAllTextAsync(path));
+            Assert.False(File.Exists(path + ":Zone.Identifier"));
+            Assert.Single(directory.GetFiles());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private sealed class Fixture(
         string checksums,
         Uri? address = null,

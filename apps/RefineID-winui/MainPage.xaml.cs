@@ -20,6 +20,7 @@ using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.UI;
 using WinRT.Interop;
+using AppPickers = Microsoft.Windows.Storage.Pickers;
 
 /// <summary>
 /// The macOS-aligned single-window main screen: rounded status/identity row
@@ -575,25 +576,27 @@ internal sealed partial class MainPage : Page
         {
             byte[] installer = await download.FetchAsync().ConfigureAwait(true);
             this.DriverInfoBar.Message = Strings.Get("DriverLaneHint");
-            if (
-                !this.isLoaded
-                || !this.DriverInfoBar.IsOpen
-                || this.documentBusy
-                || this.modalDialogOpen
-                || App.MainWindow is not Window window
-            )
+            if (!this.isLoaded || !this.DriverInfoBar.IsOpen)
             {
                 return;
             }
 
-            FileSavePicker picker = new()
+            if (this.documentBusy || this.modalDialogOpen || App.MainWindow is not Window window)
             {
-                SuggestedStartLocation = PickerLocationId.Downloads,
+                this.DriverInfoBar.Message = Strings.Get("DriverDownloadFailed");
+                return;
+            }
+
+            // Ask for a path only. The existing file stays intact until SaveAsync succeeds.
+            AppPickers.FileSavePicker picker = new(window.AppWindow.Id)
+            {
+                SuggestedStartLocation = AppPickers.PickerLocationId.Downloads,
                 SuggestedFileName = download.SuggestedFileName,
+                DefaultFileExtension = ".msi",
+                ShowOverwritePrompt = true,
             };
             picker.FileTypeChoices.Add("Windows Installer", new List<string> { ".msi" });
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
-            StorageFile? file;
+            AppPickers.PickFileResult? file;
             this.modalDialogOpen = true;
             try
             {
