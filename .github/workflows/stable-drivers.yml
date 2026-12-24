@@ -1,0 +1,88 @@
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
+name: Stable Windows drivers
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/stable-drivers.yml"
+      - "packaging/windows/**"
+      - "apps/RefineID-winui/DriverRelease.json"
+      - "apps/RefineID-winui/DriverDownload.cs"
+      - "tests/RefineID.Contract.Tests/DriverDownloadTests.cs"
+  push:
+    branches: [main]
+    paths: ["apps/RefineID-winui/DriverRelease.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-drivers-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    outputs:
+      ready: ${{ steps.record.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - id: record
+        name: Check release record
+        shell: pwsh
+        run: |
+          . ./packaging/windows/driver-package.ps1
+          if (Read-DriverRelease) {
+            'ready=true' >> $env:GITHUB_OUTPUT
+          } else {
+            'ready=false' >> $env:GITHUB_OUTPUT
+            'No release approved. Publication is disabled.' >> $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Verify the production gate with a real unsigned MSI
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'unsigned'
+          ./packaging/windows/build-msi.ps1 -Architecture x64 -OutputDirectory $dir
+          $msi = Get-ChildItem -LiteralPath $dir -Filter '*.msi' -File
+          ./packaging/windows/test-driver-release.ps1 -Package $msi.FullName
+
+  publish:
+    needs: check
+    if: >-
+      github.repository == 'refineid/windows' && github.ref == 'refs/heads/main'
+      && github.event_name != 'pull_request' && needs.check.outputs.ready == 'true'
+    runs-on: windows-2025-vs2026
+    environment: driver-release
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check pinned installers and publish approved release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFINEID_DRIVER_SIGNER_SHA256: ${{ vars.REFINEID_DRIVER_SIGNER_SHA256 }}
+        shell: pwsh
+        run: ./packaging/windows/publish-drivers.ps1 -Destination _drivers
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _drivers
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: github-pages
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

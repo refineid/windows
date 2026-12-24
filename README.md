@@ -117,7 +117,7 @@ See [doc/toolchain.md](doc/toolchain.md) for what the script installs, the
 architecture-specific tool requirements, and cross-building the Windows target
 from macOS or Linux, and
 [doc/store-and-driver-distribution.md](doc/store-and-driver-distribution.md)
-for how the Store MSIX and the pkg.refineid.fi driver installer split up.
+for the Store app and the separate ARM64 and x64 driver downloads.
 
 Build the development Card Module for both supported architectures:
 

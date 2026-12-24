@@ -127,10 +127,16 @@
     <value>Läser identitetskortets uppgifter</value>
   </data>
   <data name="DriverLaneHint" xml:space="preserve">
-    <value>Funktionerna för kortet i läsaren behöver FINEID-drivrutinerna. Underskrift med telefonen via fjärrläsaren fungerar ändå.</value>
+    <value>FINEID-drivrutinen saknas.</value>
   </data>
-  <data name="GetDriversAction" xml:space="preserve">
-    <value>Hämta drivrutiner</value>
+  <data name="GetDriversButton.Content" xml:space="preserve">
+    <value>Hämta drivrutin</value>
+  </data>
+  <data name="DownloadingDriver" xml:space="preserve">
+    <value>Hämtar drivrutinen…</value>
+  </data>
+  <data name="DriverDownloadFailed" xml:space="preserve">
+    <value>Det gick inte att hämta eller spara drivrutinen.</value>
   </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Fjärrkort</value>

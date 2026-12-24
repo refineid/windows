@@ -46,8 +46,7 @@ internal sealed partial class MainPage : Page
     /// <summary>How long a card that could not be read is left alone.</summary>
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(30);
 
-    /// <summary>Landing page for the out-of-band Windows Card Driver MSI.</summary>
-    private static readonly Uri DriversPageUri = new("https://pkg.refineid.fi/windows");
+    private DriverDownload? driverDownload;
 
     private static readonly SolidColorBrush OrangeNoticeBrush = new(
         Color.FromArgb(0xFF, 0xD9, 0x77, 0x06)
@@ -532,21 +531,19 @@ internal sealed partial class MainPage : Page
     {
         try
         {
+            this.driverDownload = DriverDownload.ForThisComputer();
+            if (this.driverDownload is null)
+            {
+                return;
+            }
+
             LocalCardSupport support = await Task.Run(LocalCardService.DetectLocalCardSupport)
                 .ConfigureAwait(true);
 
             if (this.isLoaded && support.State == "driver_not_installed")
             {
-                string actionLabel = Strings.Get("GetDriversAction");
-                Button actionButton = new() { Content = actionLabel };
-                AutomationProperties.SetAutomationId(actionButton, "GetDriversButton");
-                AutomationProperties.SetName(actionButton, actionLabel);
-                actionButton.Click += this.GetDriversButton_Click;
-                this.ShowInfoBar(
-                    InfoBarSeverity.Informational,
-                    Strings.Get("DriverLaneHint"),
-                    actionButton
-                );
+                this.DriverInfoBar.Message = Strings.Get("DriverLaneHint");
+                this.DriverInfoBar.IsOpen = true;
             }
         }
         catch (Exception)
@@ -558,21 +555,75 @@ internal sealed partial class MainPage : Page
     [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
-        Justification = "An exception leaving an async void click handler terminates the process; browser launch failures are reported in Debug."
+        Justification = "Download and save errors must stay inside the async click handler."
     )]
     private async void GetDriversButton_Click(object sender, RoutedEventArgs args)
     {
+        if (
+            this.driverDownload is not { } download
+            || sender is not Button button
+            || this.documentBusy
+            || this.modalDialogOpen
+        )
+        {
+            return;
+        }
+
+        button.IsEnabled = false;
+        this.DriverInfoBar.Severity = InfoBarSeverity.Informational;
+        this.DriverInfoBar.Message = Strings.Get("DownloadingDriver");
         try
         {
-            _ = await Windows.System.Launcher.LaunchUriAsync(DriversPageUri);
+            byte[] installer = await download.FetchAsync().ConfigureAwait(true);
+            this.DriverInfoBar.Message = Strings.Get("DriverLaneHint");
+            if (
+                !this.isLoaded
+                || !this.DriverInfoBar.IsOpen
+                || this.documentBusy
+                || this.modalDialogOpen
+                || App.MainWindow is not Window window
+            )
+            {
+                return;
+            }
+
+            FileSavePicker picker = new()
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads,
+                SuggestedFileName = "RefineID.CardDriver",
+            };
+            picker.FileTypeChoices.Add("Windows Installer", new List<string> { ".msi" });
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
+            StorageFile? file;
+            this.modalDialogOpen = true;
+            try
+            {
+                file = await picker.PickSaveFileAsync();
+            }
+            finally
+            {
+                this.modalDialogOpen = false;
+            }
+
+            if (file is not null)
+            {
+                await FileIO.WriteBytesAsync(file, installer);
+                this.DriverInfoBar.IsOpen = false;
+            }
         }
         catch (Exception error)
         {
 #if DEBUG
-            DevErrorLog.Report("open drivers page failed", error.GetType().Name);
+            DevErrorLog.Report("driver download failed", error.GetType().Name);
 #else
             _ = error;
 #endif
+            this.DriverInfoBar.Severity = InfoBarSeverity.Error;
+            this.DriverInfoBar.Message = Strings.Get("DriverDownloadFailed");
+        }
+        finally
+        {
+            button.IsEnabled = true;
         }
     }
 
@@ -2146,11 +2197,10 @@ internal sealed partial class MainPage : Page
         this.BusyOverlay.IsHitTestVisible = busy;
     }
 
-    private void ShowInfoBar(InfoBarSeverity severity, string message, Button? actionButton = null)
+    private void ShowInfoBar(InfoBarSeverity severity, string message)
     {
         this.StatusInfoBar.Severity = severity;
         this.StatusInfoBar.Message = message;
-        this.StatusInfoBar.ActionButton = actionButton;
         this.StatusInfoBar.IsOpen = true;
     }
 }
