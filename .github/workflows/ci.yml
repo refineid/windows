@@ -1,8 +1,6 @@
 name: Windows portability
 
-# Windows-host portability checks for the WinUI apps and native bridges.
-# Formatting, lint, and core tests run in the mandatory local hooks.
-
+# Local hooks run the complete source checks. These jobs exercise both Windows hosts.
 on:
   workflow_dispatch:
   schedule:
@@ -17,38 +15,59 @@ concurrency:
 
 jobs:
   windows-build:
-    runs-on: windows-latest
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-vs2026-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
-
-      # rustup honours rust-toolchain.toml (channel, clippy, rustfmt, and the
-      # windows-msvc targets); the first cargo call installs it.
-      - name: Show Rust toolchain
-        run: rustup show
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
 
-      # The Rust bridges the WinUI apps load; built explicitly for the target
-      # triple so the C# build can skip its own cargo invocation and consume
-      # target/<triple>/<profile>/*.dll directly.
-      - name: Build RAPP and Settings bridges
+      - name: Check native toolchain and run RAPP tests
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}\refineid-cargo-target
-        run: cargo build --locked --target x86_64-pc-windows-msvc -p refineid-rapp-ffi -p refineid-settings-ffi
+        run: |
+          rustup set default-host ${{ matrix.target }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((rustc -vV) -notcontains 'host: ${{ matrix.target }}') {
+            throw 'Unexpected Rust host architecture'
+          }
+          cargo test --locked -p refineid-rapp-cli --test mock_proxy_test -p refineid-rapp-core --test loopback
 
       - name: Run contract tests
         run: dotnet test tests/RefineID.Contract.Tests --verbosity normal
 
-      # TreatWarningsAsErrors and EnforceCodeStyleInBuild are set in the
-      # project, so a clean build is itself the analyzer gate.
-      - name: Build requester
+      - name: Build unpackaged requester
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}\refineid-cargo-target
-        run: >-
-          dotnet build apps/RefineID-winui/RefineID.csproj
-          -c Debug -p:Platform=x64 -p:SkipRustBuild=true
-          -p:WindowsPackageType=None -p:EnableMsixTooling=false
+        run: dotnet build apps/RefineID-winui/RefineID.csproj -c Debug -p:Platform=${{ matrix.arch }}
+
+      - name: Build and check unsigned packages
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}\refineid-cargo-target
+        run: ./scripts/build-candidates.ps1 -Architecture ${{ matrix.arch }} -Destination "$env:RUNNER_TEMP\candidates"
+
+      - name: Save unsigned packages for manual inspection
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RefineID-unsigned-test-${{ matrix.arch }}
+          path: ${{ runner.temp }}/candidates/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

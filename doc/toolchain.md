@@ -145,6 +145,32 @@ so the same machine cross-builds the x64 Card Module with the MSVC x64 tools
 (`scripts/build.ps1 -Architecture x64,arm64`). That is a build only: run x64
 behaviour on an x64 machine.
 
+### Windows package checks
+
+The **Windows portability** workflow runs weekly and on demand on separate
+x64 and ARM64 Windows hosts. Each runs the RAPP mock and loopback suites,
+the WinUI contract tests, the unpackaged Debug build and a Release package
+check. Manual runs keep two unsigned test artifacts for seven days, one per
+architecture. Neither job signs, installs or publishes a release.
+
+To reproduce the package check with PowerShell 7.3 or later, give each run
+a fresh output directory.
+
+```powershell
+./scripts/build-candidates.ps1 -Architecture arm64 -Destination "$env:TEMP/refineid-arm64"
+./scripts/build-candidates.ps1 -Architecture x64 -Destination "$env:TEMP/refineid-x64"
+```
+
+Each directory contains the app MSIX with Store revision zero and the
+separate Card Driver MSI. These packages are for inspection. The Store
+identity, certification and production signing are separate release steps.
+The build checks the manifest, app and bridge machine types, MSI platform
+and expected driver files without running either installer.
+
+The .NET 10 Source Link provider expects SHA-1 object IDs. For these
+repositories `Directory.Build.targets` maps each SHA-256 source root to
+its own complete revision on GitHub, including the pinned core submodule.
+
 ## Building for the Windows target from macOS or Linux
 
 The Rust components cross-build without a Windows machine using the LLVM MinGW
