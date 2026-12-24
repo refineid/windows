@@ -66,15 +66,24 @@ try {
 } finally { $zip.Dispose() }
 
 # Open the installer database read-only. Never execute it to check the platform.
+if ($driver[0].Length -gt 16MB -or
+    (Get-AuthenticodeSignature -LiteralPath $driver[0].FullName).Status -ne 'NotSigned') {
+    throw 'Expected an unsigned driver MSI within the app download limit.'
+}
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $database = $installer.OpenDatabase($driver[0].FullName, 0)
 if ($database.SummaryInformation(0).Property(7).Split(';')[0] -ne $arch) {
     throw 'Wrong MSI platform.'
 }
+$view = $database.OpenView("SELECT Value FROM Property WHERE Property='ProductName'")
+$view.Execute()
+if ($view.Fetch().StringData(1) -cne 'RefineID Card Driver') { throw 'Wrong MSI product.' }
+$view.Close()
 $view = $database.OpenView('SELECT FileName FROM File')
 $view.Execute()
 $files = while ($record = $view.Fetch()) { $record.StringData(1).Split('|')[-1] }
 $view.Close()
+if ($files.Count -ne 2) { throw 'Unexpected files in the nightly driver MSI.' }
 foreach ($name in 'refineid_minidriver.dll', 'refineid-agent.exe') {
     if ($name -notin $files) { throw "Missing $name in MSI." }
 }

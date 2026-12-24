@@ -1,6 +1,6 @@
 name: Windows nightly builds
 
-# Local hooks run the complete source checks. These jobs exercise both Windows hosts.
+# Build on both native Windows hosts. Only the deploy job can write Pages.
 on:
   workflow_dispatch:
   schedule:
@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-build-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   windows-build:
@@ -70,3 +70,44 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  stage:
+    needs: windows-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: RefineID-unsigned-test-*
+          path: ${{ runner.temp }}/candidates
+          digest-mismatch: error
+      - name: Prepare unsigned nightly drivers and checksums
+        run: |
+          bash scripts/stage-nightly.sh "$RUNNER_TEMP/candidates" "$RUNNER_TEMP/nightly"
+          cd "$RUNNER_TEMP/nightly"
+          sha256sum --check --strict SHA256SUMS
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/nightly
+
+  deploy:
+    needs: stage
+    if: github.repository == 'refineid/windows' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: https://refineid.github.io/windows/SHA256SUMS
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Reject stale builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/refineid/windows/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
