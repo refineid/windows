@@ -37,6 +37,7 @@ use refineid_rapp::{
     SessionCloseMessage, SessionHandshake, SignatureAlgorithm, TransportProfile, TypedMessage,
     generate_pair_key_material, standard_pairing_context_v2,
 };
+use refineid_rapp_core::clock::continuous_ms;
 use refineid_rapp_core::engine::{
     OpenedConnection, OperationOutcome, PairingCandidateSource, PairingConnection, PairingError,
     PairingSearchError, Requester, RequesterConfig, SESSION_RECEIVE_TICK, SessionEnd, SessionError,
@@ -1307,7 +1308,9 @@ fn a_busy_phone_is_asked_again_after_the_others_and_its_wait() {
         vec![busy_at_bootstrap(BUSY_WAIT_MS), accepting()],
         vec![refusing()],
     ]);
-    let started = Instant::now();
+    // Compare the same clock as the retry deadline. Windows system ticks
+    // and Instant can cross a millisecond boundary at different times.
+    let started = continuous_ms();
     let outcome = requester.pair_with_code(SHOWN_CODE, &mut custodians, |_, requested| {
         Some(requested.to_vec())
     });
@@ -1317,7 +1320,7 @@ fn a_busy_phone_is_asked_again_after_the_others_and_its_wait() {
         custodians.opened,
         [FIRST_ENDPOINT, SECOND_ENDPOINT, FIRST_ENDPOINT]
     );
-    assert!(started.elapsed() >= Duration::from_millis(BUSY_WAIT_MS));
+    assert!(continuous_ms().saturating_sub(started) >= BUSY_WAIT_MS);
 }
 
 #[test]
@@ -1341,14 +1344,14 @@ fn a_busy_answer_in_place_of_step_two_is_not_a_try() {
     let mut requester = test_requester();
     let (mut custodians, threads) =
         scripted_endpoints(vec![vec![busy_in_place_of_step_two(), accepting()]]);
-    let started = Instant::now();
+    let started = continuous_ms();
     let outcome = requester.pair_with_code(SHOWN_CODE, &mut custodians, |_, requested| {
         Some(requested.to_vec())
     });
     join(threads);
     assert_eq!(outcome.map(|(_, endpoint)| endpoint), Ok(FIRST_ENDPOINT));
     assert_eq!(custodians.opened, [FIRST_ENDPOINT, FIRST_ENDPOINT]);
-    assert!(started.elapsed() >= Duration::from_millis(BUSY_WAIT_MS));
+    assert!(continuous_ms().saturating_sub(started) >= BUSY_WAIT_MS);
 }
 
 #[test]
@@ -1740,7 +1743,7 @@ fn a_custodians_violation_close_keeps_the_identity_and_dials_nothing() {
     );
     assert!(!refineid_rapp_core::view::dial_admitted(
         pair_id,
-        refineid_rapp_core::clock::continuous_ms(),
+        continuous_ms(),
         false
     ));
     refineid_rapp_core::view::pairing_left(pair_id);
@@ -1764,7 +1767,7 @@ fn a_loss_opens_the_redial_window() {
     ));
     assert!(refineid_rapp_core::view::dial_admitted(
         pair_id,
-        refineid_rapp_core::clock::continuous_ms(),
+        continuous_ms(),
         false
     ));
     refineid_rapp_core::view::pairing_left(pair_id);

@@ -309,8 +309,8 @@ mod tests {
         SelectByAidNoFci, SelectFile, SelectFileResponseMode, SelectFileTarget,
     };
     use refineid_apdu::{
-        Aid, ApduClass, CardTransport, CommandApdu, CredentialCommand, FileId, PinRetries,
-        ResponseApdu, StatusWord, TransportOutcome,
+        Aid, ApduClass, CardTransport, CommandApdu, CommandHeader, CredentialCommand, FileId,
+        PinRetries, ResponseApdu, StatusWord, TransportOutcome,
     };
     use refineid_auth::verify::{VERIFY_INS, VERIFY_P1};
     use refineid_auth::{Pin2, PinReferenceScheme, PinSlot, UnvalidatedSecret};
@@ -340,23 +340,56 @@ mod tests {
     const SYNTHETIC_PIN2: &[u8] = b"135790";
 
     #[derive(Debug)]
+    enum ExpectedCommand {
+        Plain(CommandApdu),
+        VerifyOrganizationPin2,
+    }
+
+    impl ExpectedCommand {
+        fn matches(&self, credential: bool, wire: &[u8]) -> bool {
+            match self {
+                Self::Plain(command) => !credential && wire == command.as_bytes(),
+                Self::VerifyOrganizationPin2 => {
+                    let [
+                        class,
+                        instruction,
+                        parameter,
+                        reference,
+                        length,
+                        digits @ ..,
+                    ] = wire
+                    else {
+                        return false;
+                    };
+                    credential
+                        && *class == ApduClass::Plain.as_byte()
+                        && *instruction == VERIFY_INS
+                        && *parameter == VERIFY_P1
+                        && *reference == PinReferenceScheme::Organizational.reference(PinSlot::Pin2)
+                        && usize::from(*length) == digits.len()
+                        && digits == SYNTHETIC_PIN2
+                }
+            }
+        }
+    }
+
+    #[derive(Debug)]
     struct ScriptedTransport {
-        steps: Vec<(bool, Vec<u8>, ResponseApdu)>,
+        steps: Vec<(ExpectedCommand, ResponseApdu)>,
         cursor: usize,
     }
 
     impl ScriptedTransport {
-        fn plain(steps: Vec<(Vec<u8>, ResponseApdu)>) -> Self {
-            Self {
-                steps: steps
+        fn plain(steps: Vec<(CommandApdu, ResponseApdu)>) -> Self {
+            Self::mixed(
+                steps
                     .into_iter()
-                    .map(|(wire, response)| (false, wire, response))
+                    .map(|(command, response)| (ExpectedCommand::Plain(command), response))
                     .collect(),
-                cursor: 0,
-            }
+            )
         }
 
-        fn mixed(steps: Vec<(bool, Vec<u8>, ResponseApdu)>) -> Self {
+        fn mixed(steps: Vec<(ExpectedCommand, ResponseApdu)>) -> Self {
             Self { steps, cursor: 0 }
         }
 
@@ -365,11 +398,11 @@ mod tests {
         }
 
         fn step(&mut self, is_credential: bool, wire: &[u8]) -> Result<TransportOutcome, String> {
-            let (expected_cred, expected_wire, response) = self
+            let (expected, response) = self
                 .steps
                 .get(self.cursor)
                 .ok_or_else(|| format!("unexpected extra APDU at step {}", self.cursor))?;
-            if *expected_cred != is_credential || expected_wire != wire {
+            if !expected.matches(is_credential, wire) {
                 return Err(format!("APDU mismatch at step {}", self.cursor));
             }
             self.cursor += 1;
@@ -388,8 +421,7 @@ mod tests {
             &mut self,
             command: CredentialCommand,
         ) -> Result<TransportOutcome, Self::Error> {
-            let wire = command.expose_wire(<[u8]>::to_vec);
-            self.step(true, &wire)
+            command.expose_wire(|wire| self.step(true, wire))
         }
     }
 
@@ -582,17 +614,13 @@ mod tests {
             key_ref: KEY_REF_AUTH,
         }
         .into_apdu()
-        .expect("MSE encodes")
-        .as_bytes()
-        .to_vec();
+        .expect("MSE encodes");
         let inline_cds = PsoComputeDigitalSignature
             .into_apdu_with_digest(
                 ExternalHashValue::Sha256(Sha256::from_bytes(digest)),
                 expected_length_le(RSA_3072_SIG_BYTES),
             )
-            .expect("inline PSO:CDS encodes")
-            .as_bytes()
-            .to_vec();
+            .expect("inline PSO:CDS encodes");
 
         let mut transport = ScriptedTransport::plain(vec![
             (mse, ok(Vec::new())),
@@ -625,20 +653,14 @@ mod tests {
             key_ref: KEY_REF_AUTH,
         }
         .into_apdu()
-        .expect("MSE encodes")
-        .as_bytes()
-        .to_vec();
+        .expect("MSE encodes");
         let pso_hash = PsoHashExternal {
             hash: ExternalHashValue::Sha256(Sha256::from_bytes(digest)),
         }
         .into_apdu()
-        .expect("PSO:HASH encodes")
-        .as_bytes()
-        .to_vec();
-        let pso_cds = PsoComputeDigitalSignature
-            .into_apdu(expected_length_le(ECDSA_P256_SIG_BYTES))
-            .as_bytes()
-            .to_vec();
+        .expect("PSO:HASH encodes");
+        let pso_cds =
+            PsoComputeDigitalSignature.into_apdu(expected_length_le(ECDSA_P256_SIG_BYTES));
 
         let mut transport = ScriptedTransport::plain(vec![
             (mse, ok(Vec::new())),
@@ -653,6 +675,7 @@ mod tests {
 
     #[test]
     fn organizational_qualified_session_enters_esign_and_signs_inline() {
+        use ExpectedCommand::{Plain, VerifyOrganizationPin2};
         let digest = [DIGEST_FILL; SHA256_LEN];
         let sig_bytes = vec![SIG_FILL; ECDSA_P256_SIG_BYTES];
         let request = LocalSignRequest::parse(
@@ -668,24 +691,19 @@ mod tests {
             target: SelectFileTarget::AnyByFileId(Some(FileId::MF)),
             response_mode: SelectFileResponseMode::None,
         }
-        .into_apdu()
-        .as_bytes()
-        .to_vec();
+        .into_apdu();
         let select_esign = SelectByAidNoFci {
             aid: Aid::from_slice(ESIGN_AID).expect("valid ESIGN AID"),
         }
-        .into_apdu()
-        .as_bytes()
-        .to_vec();
-        let probe_pin2 = vec![
-            ApduClass::Plain.as_byte(),
-            VERIFY_INS,
-            VERIFY_P1,
-            PinReferenceScheme::Organizational.reference(PinSlot::Pin2),
-        ];
-        let mut verify_pin2 = probe_pin2.clone();
-        verify_pin2.push(u8::try_from(SYNTHETIC_PIN2.len()).expect("fits u8"));
-        verify_pin2.extend_from_slice(SYNTHETIC_PIN2);
+        .into_apdu();
+        let probe = |slot| {
+            CommandApdu::case_1(CommandHeader {
+                class: ApduClass::Plain,
+                instruction: VERIFY_INS,
+                p1: VERIFY_P1,
+                p2: PinReferenceScheme::Organizational.reference(slot),
+            })
+        };
         let mse = MseSet {
             alg_ref: SignatureAlgRef::SHA256_ECDSA,
             key_ref: KeyRef::Sign
@@ -693,26 +711,23 @@ mod tests {
                 .expect("org qualified key ref"),
         }
         .into_apdu()
-        .expect("MSE encodes")
-        .as_bytes()
-        .to_vec();
-        assert_eq!(mse.last().copied(), Some(ORG_QUALIFIED_KEY_REF));
+        .expect("MSE encodes");
+        assert_eq!(mse.as_bytes().last().copied(), Some(ORG_QUALIFIED_KEY_REF));
         let inline_cds = PsoComputeDigitalSignature
             .into_apdu_with_digest(
                 ExternalHashValue::Sha256(Sha256::from_bytes(digest)),
                 expected_length_le(ECDSA_P256_SIG_BYTES),
             )
-            .expect("inline PSO:CDS encodes")
-            .as_bytes()
-            .to_vec();
+            .expect("inline PSO:CDS encodes");
 
         let transport = ScriptedTransport::mixed(vec![
-            (false, select_mf, ok(Vec::new())),
-            (false, select_esign, ok(Vec::new())),
-            (false, probe_pin2, probe_pristine()),
-            (true, verify_pin2, ok(Vec::new())),
-            (false, mse, ok(Vec::new())),
-            (false, inline_cds, ok(sig_bytes.clone())),
+            (Plain(select_mf), ok(Vec::new())),
+            (Plain(select_esign), ok(Vec::new())),
+            (Plain(probe(PinSlot::Pin2)), probe_pristine()),
+            (Plain(probe(PinSlot::Pin1)), probe_pristine()),
+            (VerifyOrganizationPin2, ok(Vec::new())),
+            (Plain(mse), ok(Vec::new())),
+            (Plain(inline_cds), ok(sig_bytes.clone())),
         ]);
         let pin2 = Pin2::reconstruct(UnvalidatedSecret::from_owned_bytes(SYNTHETIC_PIN2.to_vec()))
             .expect("valid synthetic PIN 2");
