@@ -213,11 +213,7 @@ mod windows_store {
                 &raw mut result_length,
             )
         };
-        if status == 0 {
-            (info.control_flags & KEY_CTRL_FL_SYM_LINK) != 0
-        } else {
-            false
-        }
+        status == 0 && (info.control_flags & KEY_CTRL_FL_SYM_LINK) != 0
     }
 
     /// An open registry key, closed on drop.
