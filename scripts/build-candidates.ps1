@@ -94,6 +94,14 @@ if (!$module -or $module.StringData(1) -cne 'RefineIDFolder' -or $module.StringD
     throw 'Expected a separate PKCS#11 component under Program Files\RefineID.'
 }
 $view.Close()
+$view = $database.OpenView("SELECT FileName, DirProperty, InstallMode FROM RemoveFile WHERE Component_='Pkcs11Dll'")
+$view.Execute()
+$replacement = $view.Fetch()
+if (!$replacement -or $replacement.StringData(1).Split('|')[-1] -cne 'refineid_pkcs11.dll' -or
+    $replacement.StringData(2) -cne 'RefineIDFolder' -or $replacement.IntegerData(3) -ne 1 -or $view.Fetch()) {
+    throw 'Expected replacement of only the previous PKCS#11 DLL on install.'
+}
+$view.Close()
 
 Copy-Item -LiteralPath $app[0].FullName, $driver[0].FullName -Destination $output.FullName
 Get-ChildItem -LiteralPath $output.FullName -File | Get-FileHash -Algorithm SHA256

@@ -71,6 +71,9 @@ its ProductCode, a fresh one or an upgrade, the package removes:
   Installer otherwise keeps an unversioned file whose modification date is
   later than its creation date as the user's own, and a copied DLL usually
   has such dates.
+- **The Firefox module copy.** The same rule replaces a previous
+  `Program Files\RefineID\refineid_pkcs11.dll` even if it was manually
+  updated in place. Firefox profiles retain their module registration.
 - **Calais registrations of this module the package does not author**
   (`FINEID-Dev-CCID`, `FINEID-S4-1-v4.0-contactless`,
   `FINEID-RAPP-Virtual`, and any other). `RefineIdRemoveCardRegistrations`

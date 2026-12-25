@@ -59,6 +59,8 @@ const REMOVE_FILE_PREFIX: &str = "RemoveStray";
 /// The `RemoveFile` key that replaces a Card Module copy in the system
 /// directory.
 const REMOVE_CARD_MODULE_COPY: &str = "RemoveCardModuleCopy";
+/// Replace an older, manually deployed PKCS#11 library on install.
+const REMOVE_PKCS11_COPY: &str = "RemovePkcs11Copy";
 /// Prefix of the `RemoveRegistry` keys.
 const REMOVE_REGISTRY_PREFIX: &str = "RemoveStrayKey";
 /// Prefix of the `Registry` keys of the rows that remove an owned key whole.
@@ -1096,9 +1098,8 @@ fn long_file_name(name: &str) -> String {
     }
 }
 
-/// Writes what removes the strays when the package installs: the Card
-/// Module copy in the system directory, the files and folders under
-/// `ProgramData`, and the registry keys.
+/// Remove previous DLL copies, stray files and folders under
+/// `ProgramData`, and registry keys when the package installs.
 fn write_strays(database: &Database, package: &Package<'_>) -> Result<(), BuildError> {
     let (folders, removals) = stray_rows(package.strays.program_data_files);
     for folder in &folders {
@@ -1117,17 +1118,32 @@ fn write_strays(database: &Database, package: &Package<'_>) -> Result<(), BuildE
     // Windows Installer leaves an unversioned file whose modification date
     // is later than its creation date, as a user's own; removing it first
     // makes the package's copy land whatever the earlier one's dates say.
-    insert(
-        database,
-        remove_file_sql,
-        &[
-            Value::Text(REMOVE_CARD_MODULE_COPY),
-            Value::Text(COMPONENT_FILE),
-            Value::Text(&long_file_name(package.file.name)),
-            Value::Text(SYSTEM_DIRECTORY),
-            Value::Integer(schema::REMOVE_FILE_ON_INSTALL),
-        ],
-    )?;
+    for (key, component, name, directory) in [
+        (
+            REMOVE_CARD_MODULE_COPY,
+            COMPONENT_FILE,
+            package.file.name,
+            SYSTEM_DIRECTORY,
+        ),
+        (
+            REMOVE_PKCS11_COPY,
+            COMPONENT_PKCS11,
+            package.pkcs11.name,
+            PRODUCT_DIRECTORY,
+        ),
+    ] {
+        insert(
+            database,
+            remove_file_sql,
+            &[
+                Value::Text(key),
+                Value::Text(component),
+                Value::Text(&long_file_name(name)),
+                Value::Text(directory),
+                Value::Integer(schema::REMOVE_FILE_ON_INSTALL),
+            ],
+        )?;
+    }
     for removal in &removals {
         insert(
             database,
