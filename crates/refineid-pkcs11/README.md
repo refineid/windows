@@ -1,12 +1,23 @@
 # refineid-pkcs11
 
-The PKCS#11 v2.40 module for FINEID on Windows, for Firefox and NSS. It is
-refineid-core's module (`crates/pkcs11` there, with its documentation) with one
-thing of its own: `src/phone.rs` offers the phone paired with this computer as
-the module's remote slot.
+The Windows PKCS#11 module uses [Core's PKCS#11 implementation](../../core/crates/pkcs11/README.md).
+`src/phone.rs` supplies the paired phone as a remote slot.
 
-The module ships no certificate. It reads the card's root from `EF.4334` and
-its issuing CA from `EF.4336` and presents them, with NSS trust records, while
-the card is present, and keeps them per user so the next process can present
-them without a card read: `REFINEID_CA_CACHE_DIR`, else `LOCALAPPDATA` or
-`APPDATA` under `refineid\ca-certificates`.
+## Firefox startup
+
+`C_Initialize` sets up the module without local reader I/O. Slot enumeration
+checks the local authentication certificate and activation. For a FINEID
+card with an event count and full chip serial, NSS can query its public
+profile without loading issuer files or verifying the EU lists.
+
+The first certificate or trust search resolves issuers for that insertion.
+An unrestricted search does the same. Core checks the insertion, chip and
+readiness, reads public issuers from the card and verifies cached EU lists
+offline. Cards without sufficient continuity evidence use one transaction
+for the whole read. On-card issuers stay in process memory for that
+insertion. Only verified EU list entries can grant delegator trust.
+
+To check startup, measure module loading, first certificate enumeration
+and repeated enumeration separately with the same card and list cache.
+Confirm that an unactivated card offers no certificate and that a ready
+card offers one authentication certificate with its available issuers.
