@@ -378,13 +378,17 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
     };
 
     let (transport, mut card) = {
-        let Ok(_acquire_tx) = ScardTransaction::begin(cd.hScard) else {
-            return SCARD_F_INTERNAL_ERROR;
-        };
         let mut raw_transport = WinScardTransport {
             h_card: cd.hScard,
             atr,
             protocol,
+        };
+        let startup = match transport::ContactStartup::prepare(&mut raw_transport, cd.hSCardCtx) {
+            Ok(startup) => startup,
+            Err(status) => return status,
+        };
+        let Ok(_acquire_tx) = ScardTransaction::begin(cd.hScard) else {
+            return SCARD_F_INTERNAL_ERROR;
         };
 
         let (mut transport, authentication) =
@@ -397,6 +401,11 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
                         | refineid_pkcs15::Pkcs15Error::Outcome(_),
                     ),
                 ) => return SCARD_F_INTERNAL_ERROR,
+                Err(AuthenticationReadError::File(_))
+                    if matches!(startup, transport::ContactStartup::CosmoX) =>
+                {
+                    return SCARD_E_COMM_DATA_LOST;
+                }
                 Err(AuthenticationReadError::File(_)) => {
                     let can = match read_can(&raw_transport.atr) {
                         Ok(Some(can)) => can,

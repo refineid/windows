@@ -18,10 +18,19 @@ use refineid_apdu::{
     TransportErrorKind, TransportOutcome,
 };
 #[cfg(test)]
-use refineid_atr::{Atr, AtrError};
+use refineid_atr::AtrError;
+use refineid_atr::{Atr, fineid::FineidCardModel};
 use refineid_auth::Pin2;
 use refineid_pace::{OpenedByCan, PaceSession, SmError, SmTransport};
+use refineid_pkcs15::{Pkcs15Error, Pkcs15Ops as _};
 use refineid_sign::{QualifiedSignSession, QualifiedUnlockError, SignScheme, SigningKey};
+
+use windows_sys::Win32::Security::Credentials::{
+    SCARD_READERSTATEW, SCARD_RESET_CARD, SCARD_SHARE_EXCLUSIVE, SCARD_SHARE_SHARED,
+    SCARD_STATE_EMPTY, SCARD_STATE_EXCLUSIVE, SCARD_STATE_INUSE, SCARD_STATE_MUTE,
+    SCARD_STATE_PRESENT, SCARD_STATE_UNAVAILABLE, SCARD_STATE_UNKNOWN, SCARD_STATE_UNPOWERED,
+    SCardGetStatusChangeW, SCardReconnect, SCardStatusW,
+};
 
 use crate::apdu_bridge::t0_case3_from_short_case4;
 
@@ -559,7 +568,176 @@ impl TransportErrorExt for TransportError {
     }
 }
 
+/// A fresh contact channel, before any document or PIN session exists.
+/// Only an exact contact ATR can select the Cosmo X startup path.
+pub(crate) enum ContactStartup {
+    CosmoX,
+    Standard,
+}
+
+impl ContactStartup {
+    fn classify(atr: &[u8]) -> Self {
+        match Atr::new(atr)
+            .ok()
+            .as_ref()
+            .and_then(FineidCardModel::from_exact_atr)
+        {
+            Some(FineidCardModel::IdemiaCosmoX) => Self::CosmoX,
+            _ => Self::Standard,
+        }
+    }
+
+    /// Only a rejection of the initial public application SELECT can
+    /// request one warm reset. Never repeat a file read or a PIN command.
+    pub(crate) fn prepare(
+        card: &mut WinScardTransport,
+        context: crate::ffi::SCARDCONTEXT,
+    ) -> Result<Self, DWORD> {
+        let startup = Self::classify(&card.atr);
+        if matches!(startup, Self::CosmoX) {
+            Self::after_cosmo_select(&card.select_pkcs15_application(), || {
+                card.warm_start_cosmo(context)
+            })?;
+        }
+        Ok(startup)
+    }
+
+    fn after_cosmo_select(
+        selection: &Result<(), Pkcs15Error<TransportError>>,
+        warm_start: impl FnOnce() -> Result<(), DWORD>,
+    ) -> Result<(), DWORD> {
+        match selection {
+            Ok(()) => Ok(()),
+            Err(Pkcs15Error::Status(refineid_apdu::StatusWord::WrongParametersP1P2)) => {
+                warm_start()
+            }
+            Err(_) => Err(crate::ffi::SCARD_E_COMM_DATA_LOST),
+        }
+    }
+}
+
+/// Exclusive sessions can also report INUSE. Never downgrade them on reset.
+#[derive(Debug, PartialEq, Eq)]
+enum CardSharing {
+    Shared,
+    Exclusive,
+}
+
+impl CardSharing {
+    fn from_state(state: DWORD) -> Result<Self, DWORD> {
+        const INVALID: DWORD = SCARD_STATE_UNKNOWN
+            | SCARD_STATE_UNAVAILABLE
+            | SCARD_STATE_EMPTY
+            | SCARD_STATE_MUTE
+            | SCARD_STATE_UNPOWERED;
+        if state & (INVALID | SCARD_STATE_PRESENT) != SCARD_STATE_PRESENT {
+            return Err(crate::ffi::SCARD_W_RESET_CARD);
+        }
+        if state & SCARD_STATE_EXCLUSIVE != 0 {
+            Ok(Self::Exclusive)
+        } else if state & SCARD_STATE_INUSE != 0 {
+            Ok(Self::Shared)
+        } else {
+            Err(crate::ffi::SCARD_E_COMM_DATA_LOST)
+        }
+    }
+
+    fn mode(&self) -> DWORD {
+        match self {
+            Self::Shared => SCARD_SHARE_SHARED,
+            Self::Exclusive => SCARD_SHARE_EXCLUSIVE,
+        }
+    }
+}
+
 impl WinScardTransport {
+    /// Windows drops the transaction on reconnect. Restore the caller's
+    /// transaction (Smart Card Minidriver Overview, Transaction Management)
+    /// before checking the channel. The caller ends it after the entry point.
+    /// No earlier identity, readiness or authentication survives this point.
+    fn warm_start_cosmo(&mut self, context: crate::ffi::SCARDCONTEXT) -> Result<(), DWORD> {
+        if self.protocol != ScardProtocol::T1 {
+            return Err(crate::ffi::SCARD_E_COMM_DATA_LOST);
+        }
+        let sharing = self.contact_sharing(context)?;
+        crate::with_pin_safety(crate::PinSafetyCache::clear_positive)?;
+        let mut active = 0;
+        // SAFETY: the live handle belongs to the acquiring CSP. The active
+        // protocol output is writable for the duration of this call.
+        let status = unsafe {
+            SCardReconnect(
+                self.h_card,
+                sharing.mode(),
+                ScardProtocol::PCSC_T1,
+                SCARD_RESET_CARD,
+                &raw mut active,
+            )
+        }
+        .cast_unsigned();
+        if status != SCARD_S_SUCCESS {
+            return Err(status);
+        }
+        // SAFETY: the reconnect succeeded on this same handle.
+        let status = unsafe { SCardBeginTransaction(self.h_card) };
+        if status != SCARD_S_SUCCESS {
+            return Err(status);
+        }
+        if ScardProtocol::from_pcsc(active) != Some(self.protocol) {
+            return Err(crate::ffi::SCARD_W_RESET_CARD);
+        }
+        if self.contact_sharing(context)? != sharing {
+            return Err(crate::ffi::SCARD_W_RESET_CARD);
+        }
+        Ok(())
+    }
+
+    fn contact_sharing(&self, context: crate::ffi::SCARDCONTEXT) -> Result<CardSharing, DWORD> {
+        const READER_NAME_UNITS: usize = 512;
+        const POLL: DWORD = 0;
+        const ONE_READER: DWORD = 1;
+        let mut names = [0_u16; READER_NAME_UNITS];
+        let mut active = 0;
+        let mut length = DWORD::try_from(names.len()).map_err(|_| SCARD_F_INTERNAL_ERROR)?;
+        // SAFETY: length covers the UTF-16 output buffer and active is
+        // writable. The state and ATR fields are optional.
+        let status = unsafe {
+            SCardStatusW(
+                self.h_card,
+                names.as_mut_ptr(),
+                &raw mut length,
+                core::ptr::null_mut(),
+                &raw mut active,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+            )
+        }
+        .cast_unsigned();
+        if status != SCARD_S_SUCCESS {
+            return Err(status);
+        }
+        if ScardProtocol::from_pcsc(active) != Some(self.protocol)
+            || names[0] == 0
+            || !names.contains(&0)
+        {
+            return Err(crate::ffi::SCARD_E_COMM_DATA_LOST);
+        }
+        let mut state = SCARD_READERSTATEW {
+            szReader: names.as_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: one writable reader state refers to the first terminated
+        // reader name from this handle. No inventory-wide reader selection.
+        let status = unsafe { SCardGetStatusChangeW(context, POLL, &raw mut state, ONE_READER) }
+            .cast_unsigned();
+        if status != SCARD_S_SUCCESS {
+            return Err(status);
+        }
+        if state.rgbAtr.get(..state.cbAtr as usize) != Some(self.atr.as_slice()) {
+            return Err(crate::ffi::SCARD_W_RESET_CARD);
+        }
+        CardSharing::from_state(state.dwEventState)
+    }
+
     /// One raw `SCardTransmit`. Returns the response body (status
     /// bytes split off) plus SW1/SW2, or `None` if the card returned
     /// fewer than two bytes (a protocol desync the caller maps to
@@ -755,6 +933,73 @@ mod tests {
         0x3B, 0x7F, 0x96, 0x00, 0x00, 0x80, 0x31, 0xB8, 0x65, 0xB0, 0x85, 0x04, 0x02, 0x1B, 0x12,
         0x00, 0xF6, 0x82, 0x90, 0x00,
     ];
+
+    #[test]
+    fn reconnect_preserves_exclusive_access_and_rejects_an_ambiguous_reader() {
+        use super::{
+            CardSharing, SCARD_STATE_EMPTY, SCARD_STATE_EXCLUSIVE, SCARD_STATE_INUSE,
+            SCARD_STATE_PRESENT,
+        };
+        let shared = SCARD_STATE_PRESENT | SCARD_STATE_INUSE;
+        assert_eq!(CardSharing::from_state(shared), Ok(CardSharing::Shared));
+        assert_eq!(
+            CardSharing::from_state(shared | SCARD_STATE_EXCLUSIVE),
+            Ok(CardSharing::Exclusive)
+        );
+        assert!(CardSharing::from_state(SCARD_STATE_PRESENT).is_err());
+        assert!(CardSharing::from_state(shared | SCARD_STATE_EMPTY).is_err());
+    }
+
+    #[test]
+    fn only_a_cold_cosmo_selection_refusal_can_request_recovery() {
+        use super::{ContactStartup, Pkcs15Error};
+        use crate::ffi::{SCARD_E_COMM_DATA_LOST, SCARD_W_REMOVED_CARD};
+        use refineid_apdu::StatusWord;
+        assert_eq!(
+            ContactStartup::after_cosmo_select(&Ok(()), || panic!("already selected")),
+            Ok(())
+        );
+        for refusal in [
+            StatusWord::SecurityNotSatisfied,
+            StatusWord::SmDataObjectsIncorrect,
+            StatusWord::FileNotFound,
+        ] {
+            assert_eq!(
+                ContactStartup::after_cosmo_select(&Err(Pkcs15Error::Status(refusal)), || panic!(
+                    "terminal status"
+                )),
+                Err(SCARD_E_COMM_DATA_LOST)
+            );
+        }
+        assert_eq!(
+            ContactStartup::after_cosmo_select(
+                &Err(Pkcs15Error::Status(StatusWord::WrongParametersP1P2)),
+                || Err(SCARD_W_REMOVED_CARD)
+            ),
+            Err(SCARD_W_REMOVED_CARD)
+        );
+    }
+
+    #[test]
+    fn only_a_complete_cosmo_contact_atr_selects_the_startup_path() {
+        use super::{ContactStartup, FineidCardModel};
+        let atr = FineidCardModel::IdemiaCosmoX
+            .contact_atrs()
+            .remove(0)
+            .to_wire_bytes();
+        assert!(matches!(
+            ContactStartup::classify(&atr),
+            ContactStartup::CosmoX
+        ));
+        assert!(matches!(
+            ContactStartup::classify(&atr[1..]),
+            ContactStartup::Standard
+        ));
+        assert!(matches!(
+            ContactStartup::classify(&SAMPLE_FINEID_ATR),
+            ContactStartup::Standard
+        ));
+    }
 
     #[test]
     fn card_atr_survives_both_transport_layers() {
