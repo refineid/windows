@@ -110,6 +110,22 @@ finish with the same revision and zero lookups. Confirm that silent
 Windows key opens for both published containers still complete. A setup
 card must keep its empty map across the same handle change.
 
+### Cosmo X contact startup
+
+The MSI binds the exact Idemia Cosmo X contact ATR recorded in Core.
+The ATR identifies a card family. Only the live `LocalAuthentication`
+observation determines whether a certificate can be offered.
+
+On an ACR39U, the initial PKCS#15 application SELECT sometimes answers
+`6B00` after idle power-down. During acquisition only, the Card Module
+can perform one [warm reset](https://learn.microsoft.com/windows/win32/api/winscard/nf-winscard-scardreconnect)
+for that refusal on the T=1 contact channel. It verifies the ATR before
+reconnecting, restores the [caller's transaction](https://learn.microsoft.com/windows-hardware/drivers/smartcard/smart-card-minidriver-overview#transaction-management),
+checks the protocol and ATR again and discovers the document from scratch.
+No PIN, signing command or protected session enters this recovery path.
+A failed contact observation cannot start a CAN flow. An unactivated
+card has its setup identity, an empty container map and no certificate files.
+
 ### Why PKCS#11 Does NOT Wrap the Minidriver
 1. **Severe Impedance Mismatch**: PKCS#11 (Cryptoki) has stateful session semantics
    (`C_OpenSession`, `C_Login`, `C_FindObjectsInit`, `C_SignInit`, token flags, object
@@ -314,7 +330,7 @@ Packaging is implemented natively in Rust via `crates/refineid-msi`:
 - Registers the three FINEID card identities in `Calais\SmartCards`:
   1. `FINEID-S4-1-v3.1` (Physical card)
   2. `FINEID-S4-1-v4.0` (Physical card)
-  3. `FINEID-RAPP-Remote` (Remote wireless card, for the later virtual reader)
+  3. `FINEID-S1-v5.0` (Idemia Cosmo X organizational card, contact only)
 - Registers the same DLL as the `RefineID Key Storage Provider` for CNG
   through two custom actions in the DLL itself (section 6), removes the
   registration on uninstall, and rolls it back when an installation fails

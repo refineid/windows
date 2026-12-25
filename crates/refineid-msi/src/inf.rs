@@ -349,11 +349,12 @@ mod tests {
     }
 
     #[test]
-    fn every_recorded_citizen_card_is_named_under_both_architectures() {
+    fn every_registered_contact_card_is_named_under_both_architectures() {
         let text = inf();
         for model in [
             FineidCardModel::GemaltoMultiAppV4_2,
             FineidCardModel::ThalesMultiAppV5_0,
+            FineidCardModel::IdemiaCosmoX,
         ] {
             for atr in model.contact_atrs() {
                 let id = CardIdentifier::from_atr(&atr)
@@ -369,8 +370,13 @@ mod tests {
     }
 
     #[test]
-    fn a_model_the_package_does_not_register_is_not_named() {
-        let text = inf();
+    fn omitting_the_cosmo_registration_omits_its_device() {
+        let citizen: Vec<_> = CARDS
+            .iter()
+            .copied()
+            .filter(|card| card.model != Some(FineidCardModel::IdemiaCosmoX))
+            .collect();
+        let text = card_inf(&citizen, VERSION).expect("citizen cards");
         for atr in FineidCardModel::IdemiaCosmoX.contact_atrs() {
             let id = CardIdentifier::from_atr(&atr)
                 .expect("historical bytes")
