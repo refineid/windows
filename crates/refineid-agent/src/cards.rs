@@ -37,24 +37,40 @@ const SERVICE_PAUSE: Duration = Duration::from_secs(5);
 /// cannot keep it busy.
 const READING_INTERVAL: Duration = Duration::from_millis(500);
 
+/// Windows takes a DWORD millisecond timeout. Split long issuer lifetimes
+/// into finite waits and let the next pass recompute the wall-clock expiry.
+const MAX_STATUS_WAIT: Duration = Duration::from_hours(24);
+
+/// Registration changes are independent of PC/SC insertion events.
+const REGISTRATION_REFRESH: Duration = Duration::from_mins(5);
+
 /// Removes the entries of absent cards now, and again after every
 /// change of the readers.
 pub fn watch() {
     let mut readers = PcscReaders;
+    let mut presentations = crate::card_cas::Presentations::default();
     loop {
         let judged = pass(&mut readers);
-        let seen_readers = match &judged {
-            Some(
-                Pass::Judged { readers: seen, .. }
-                | Pass::Deferred {
-                    readers: Some(seen),
-                },
-            ) => Some(seen),
-            Some(Pass::Deferred { readers: None }) | None => None,
-        };
-        crate::card_cas::present(seen_readers);
+        if let Some(seen) = judged.as_ref().and_then(Pass::readers)
+            && presentations.present(seen, || readers.reading().as_ref() == Some(seen))
+                == crate::card_cas::Publication::Retry
+        {
+            wait_for_change_or(seen, RETRY_PAUSE);
+            continue;
+        }
         match judged {
-            Some(Pass::Judged { readers: seen, .. }) => wait_for_change(&seen),
+            Some(Pass::Judged { readers: seen, .. }) => {
+                if seen.readers().iter().any(|reader| reader.card.is_some()) {
+                    let delay = presentations
+                        .refresh_after()
+                        .map_or(REGISTRATION_REFRESH, |expiry| {
+                            expiry.min(REGISTRATION_REFRESH)
+                        });
+                    wait_for_change_or(&seen, delay);
+                } else {
+                    wait_for_change(&seen);
+                }
+            }
             Some(Pass::Deferred {
                 readers: Some(seen),
             }) => wait_for_change_or(&seen, RETRY_PAUSE),
@@ -100,7 +116,7 @@ fn wait_until(seen: &ReadersReading, deadline: Option<Instant>) {
     loop {
         let remaining = match deadline {
             Some(deadline) => match deadline.checked_duration_since(Instant::now()) {
-                Some(remaining) if !remaining.is_zero() => Some(remaining),
+                Some(remaining) if !remaining.is_zero() => Some(remaining.min(MAX_STATUS_WAIT)),
                 _ => return,
             },
             None => None,
@@ -162,13 +178,18 @@ impl CardReaders for PcscReaders {
 }
 
 fn local_readiness(reader: &ReaderName) -> Option<AuthenticationReadiness> {
+    use refineid_pcsc::DocumentSession as _;
     let reader_id = ReaderId::new(reader.as_str().to_owned());
-    let mut channel = PcscBackend
+    let channel = PcscBackend
         .open_session(&reader_id, ReaderAccessCap::Read)
         .ok()?;
-    LocalAuthentication::read(&mut channel, AuthenticationFile::Primary)
-        .ok()
-        .map(|observation| observation.readiness())
+    channel
+        .read_document(|mut tx| {
+            LocalAuthentication::read(&mut tx, AuthenticationFile::Primary)
+                .ok()
+                .map(|observation| observation.readiness())
+        })
+        .ok()?
 }
 
 /// Every reader's state now, touching no card, with the states it was

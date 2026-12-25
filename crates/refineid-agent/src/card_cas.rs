@@ -7,50 +7,202 @@
 //! DVV test card's root, and none of a card that left
 //! (`refineid-windows-credential-store` `card_cas`).
 
-use refineid_pcsc::{PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId};
-use refineid_pkcs15::UnvalidatedCertificate;
-use refineid_pkcs15::fs::{CertSlot, Pkcs15Ops as _};
+use refineid_card_ops::document::{AuthenticationReadiness, IdentityDocument, LocalDocumentReader};
+use refineid_cms::x509::OwnedCert;
+use refineid_pcsc::PcscBackend;
 use refineid_windows_credential_store::card_cas::{CardCas, present_card_cas};
-use refineid_windows_credential_store::card_certificates::ReadersReading;
+use refineid_windows_credential_store::card_certificates::{ReaderReading, ReadersReading};
 use refineid_windows_credential_store::card_reading::served_by_card_module;
+use std::time::{Duration, SystemTime};
 
-/// Reads the root and issuing CA of each FINEID card (as identified by
-/// Windows' card database for its answer to reset) in `readers`, without a
-/// credential, and presents what each card offers.
-///
-/// Cards not registered to `refineid_minidriver.dll` are never opened or
-/// sent `SELECT`. When `readers` is `None` (a transient PC/SC error), the
-/// store is left untouched until the next pass.
-pub fn present(readers: Option<&ReadersReading>) {
-    let Some(readers) = readers else {
-        return;
-    };
-    let backend = PcscBackend;
-    let mut present = Vec::new();
-    for reader in readers.readers() {
-        let Some(atr) = reader.card.as_ref() else {
-            continue;
-        };
-        if served_by_card_module(atr) != Some(true) {
-            continue;
-        }
-        let reader_id = ReaderId::new(reader.name.as_str().to_owned());
-        let Ok(mut card) = backend.open_session(&reader_id, ReaderAccessCap::Read) else {
-            continue;
-        };
-        if card.select_pkcs15_application().is_err() {
-            continue;
-        }
-        let Ok(root) = card.read_certificate(CertSlot::RootCa) else {
-            continue;
-        };
-        let issuing = card.read_certificate(CertSlot::IssuingCaEcc).ok();
-        present.extend(CardCas::from_card(
-            root.as_bytes(),
-            issuing.as_ref().map(UnvalidatedCertificate::as_bytes),
-        ));
+/// Result of a publication pass. A busy session is not a departure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Publication {
+    Current,
+    Retry,
+}
+
+/// Retain a verified issuer only across a transient failure on the same
+/// reader, ATR and nonzero PC/SC insertion counter. Never key by ATR alone.
+struct Contribution {
+    reading: ReaderReading,
+    leaf: OwnedCert,
+    cas: CardCas,
+    expires: Duration,
+}
+
+#[derive(Default)]
+pub struct Presentations {
+    previous: Vec<Contribution>,
+}
+
+fn time_left(expires: Duration, now: SystemTime) -> Duration {
+    now.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(Duration::ZERO, |elapsed| expires.saturating_sub(elapsed))
+}
+
+impl Presentations {
+    /// Wake after the last valid second even if the insertion never changes.
+    pub fn refresh_after(&self) -> Option<Duration> {
+        let now = SystemTime::now();
+        self.previous
+            .iter()
+            .map(|entry| time_left(entry.expires, now))
+            .min()
     }
-    if let Err(error) = present_card_cas(&present) {
-        refineid_dev_errors::report!(Agent, "card CAs not presented", error);
+
+    /// Read only registered FINEID insertions, without submitting credentials.
+    /// Reconcile the store only against a stable reader snapshot.
+    pub fn present(
+        &mut self,
+        readers: &ReadersReading,
+        unchanged: impl FnOnce() -> bool,
+    ) -> Publication {
+        let mut result = Publication::Current;
+        let mut registered = Vec::new();
+        let mut withdrawn = Vec::new();
+        for reader in readers.readers() {
+            let Some(atr) = reader.card.as_ref() else {
+                continue;
+            };
+            match served_by_card_module(atr) {
+                Some(true) => registered.push((reader.name.as_str(), atr)),
+                Some(false) => withdrawn.push(&reader.name),
+                None => result = Publication::Retry,
+            }
+        }
+        // A departure is evidence even when another reader changes during
+        // discovery. Forget stale contributions now, defer store writes until stable.
+        let now = SystemTime::now();
+        self.previous.retain(|entry| {
+            same_insertion(&entry.reading, readers)
+                && !withdrawn.contains(&&entry.reading.name)
+                && !time_left(entry.expires, now).is_zero()
+        });
+        let mut discovery = LocalDocumentReader::new(PcscBackend);
+        let Ok(registry) = discovery.refresh_bundles(
+            |id| registered.iter().any(|(name, _)| *name == id.as_str()),
+            |id, card| {
+                registered
+                    .iter()
+                    .any(|(name, atr)| *name == id.as_str() && atr.as_bytes() == card.atr_bytes())
+            },
+        ) else {
+            return Publication::Retry;
+        };
+        if !unchanged() {
+            return Publication::Retry;
+        }
+
+        for (name, _) in registered {
+            let mut matching = readers
+                .readers()
+                .iter()
+                .filter(|reader| reader.name.as_str() == name);
+            let Some(reading) = matching.next() else {
+                continue;
+            };
+            if matching.next().is_some() {
+                result = Publication::Retry;
+                continue;
+            }
+            let Some(source) = registry
+                .documents()
+                .iter()
+                .flat_map(IdentityDocument::sources)
+                .find(|source| source.insertion().reader().as_str() == name)
+            else {
+                result = Publication::Retry;
+                continue;
+            };
+            let Some(bundle) = registry.eligible_bundle(source.insertion()) else {
+                if source.authentication() == AuthenticationReadiness::AwaitingActivation {
+                    self.previous
+                        .retain(|entry| entry.reading.name != reading.name);
+                }
+                result = Publication::Retry;
+                continue;
+            };
+            if bundle.path().complete().is_none() {
+                self.previous.retain(|entry| {
+                    entry.reading.name != reading.name || &entry.leaf == bundle.certificate()
+                });
+                result = Publication::Retry;
+                continue;
+            }
+            self.previous
+                .retain(|entry| entry.reading.name != reading.name);
+            if let Some(cas) = CardCas::from_bundle(bundle)
+                && let Some(last) = bundle
+                    .path()
+                    .certificates()
+                    .iter()
+                    .map(|ca| ca.view().not_after.unix_duration())
+                    .min()
+            {
+                self.previous.push(Contribution {
+                    reading: reading.clone(),
+                    leaf: bundle.certificate().clone(),
+                    cas,
+                    expires: last.saturating_add(Duration::from_secs(1)),
+                });
+            }
+        }
+        let wanted: Vec<_> = self
+            .previous
+            .iter()
+            .map(|entry| entry.cas.clone())
+            .collect();
+        if let Err(error) = present_card_cas(&wanted) {
+            refineid_dev_errors::report!(Agent, "card CAs not presented", error);
+            return Publication::Retry;
+        }
+        result
+    }
+}
+
+fn same_insertion(prior: &ReaderReading, current: &ReadersReading) -> bool {
+    let mut matching = current
+        .readers()
+        .iter()
+        .filter(|reader| reader.name == prior.name);
+    prior.card_events != 0 && matching.next() == Some(prior) && matching.next().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, SystemTime, same_insertion, time_left};
+
+    #[test]
+    fn expiration_wakes_a_stationary_reader_and_limits_retention() {
+        let expires = Duration::from_secs(1);
+        let epoch = SystemTime::UNIX_EPOCH;
+        assert_eq!(time_left(expires, epoch), expires);
+        assert!(time_left(expires, epoch + expires).is_zero());
+        assert!(time_left(expires, epoch + expires + expires).is_zero());
+    }
+
+    use refineid_windows_credential_store::card_certificates::{
+        AnswerToReset, ReaderName, ReaderReading, ReadersReading,
+    };
+
+    #[test]
+    fn only_a_continuous_insertion_can_retain_prior_issuers() {
+        const NEXT_INSERTION: u32 = 2;
+        let reading = |name: &str, card_events| ReaderReading {
+            name: ReaderName::new(name.to_owned()),
+            card_events,
+            card: Some(AnswerToReset::new(vec![1])),
+        };
+        let first = reading("A", 1);
+        let current = ReadersReading::new(vec![first.clone(), reading("B", 1)]);
+        assert!(same_insertion(&first, &current));
+        assert!(!same_insertion(&reading("A", NEXT_INSERTION), &current));
+        assert!(!same_insertion(&reading("C", 1), &current));
+        let unknown = reading("A", 0);
+        assert!(!same_insertion(
+            &unknown,
+            &ReadersReading::new(vec![unknown.clone()])
+        ));
     }
 }

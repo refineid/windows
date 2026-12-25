@@ -1958,12 +1958,12 @@ fn container_file_bytes(card: &CardCapabilityModel, file: &str) -> Option<Vec<u8
             continue;
         }
         if container.reported_sig_bits > 0 && file == container.sig_file {
-            return Some(container.cert_der.clone());
+            return Some(container.certificate.to_der());
         }
         if let Some(keyex_file) = container.keyex_file.as_deref()
             && file == keyex_file
         {
-            return Some(container.cert_der.clone());
+            return Some(container.certificate.to_der());
         }
     }
     None
@@ -1992,10 +1992,9 @@ where
 }
 
 #[cfg(windows)]
-fn build_legacy_rsa_pubkey_blob(cert_der: &[u8], alg: u32) -> Option<Vec<u8>> {
-    let cert = OwnedCert::from_der(cert_der).ok()?;
-    let spki = cert.view().spki.as_der();
-    let pk = extract_rsa_public_key(spki)?;
+fn build_legacy_rsa_pubkey_blob(cert: &OwnedCert, alg: u32) -> Option<Vec<u8>> {
+    let spki = cert.view().spki.to_der();
+    let pk = extract_rsa_public_key(&spki)?;
     let mut exp = 0_u32;
     for &b in pk.exponent.as_bytes() {
         exp = (exp << 8) | u32::from(b);
@@ -2017,8 +2016,7 @@ fn build_legacy_rsa_pubkey_blob(cert_der: &[u8], alg: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn build_cng_ecdsa_pubkey_blob(cert_der: &[u8]) -> Option<Vec<u8>> {
-    let cert = OwnedCert::from_der(cert_der).ok()?;
+fn build_cng_ecdsa_pubkey_blob(cert: &OwnedCert) -> Option<Vec<u8>> {
     let spki = cert.view().spki;
     let q = spki.ec_public_key_point()?;
     let field_bytes = match spki.algorithm() {
@@ -2053,12 +2051,12 @@ unsafe fn build_container_info_struct(
     match container.key_alg {
         KeyAlgorithm::Rsa { .. } => {
             let sig_blob = if container.allow_sign {
-                build_legacy_rsa_pubkey_blob(&container.cert_der, CALG_RSA_SIGN)?
+                build_legacy_rsa_pubkey_blob(&container.certificate, CALG_RSA_SIGN)?
             } else {
                 Vec::new()
             };
             let keyex_blob = if container.keyex_bits() > 0 {
-                build_legacy_rsa_pubkey_blob(&container.cert_der, CALG_RSA_KEYX)?
+                build_legacy_rsa_pubkey_blob(&container.certificate, CALG_RSA_KEYX)?
             } else {
                 Vec::new()
             };
@@ -2082,7 +2080,7 @@ unsafe fn build_container_info_struct(
             })
         }
         KeyAlgorithm::Ec(_) => {
-            let sig_blob = build_cng_ecdsa_pubkey_blob(&container.cert_der)?;
+            let sig_blob = build_cng_ecdsa_pubkey_blob(&container.certificate)?;
             let sig_ptr = unsafe { alloc_copy(cd, &sig_blob)? };
             Some(CONTAINER_INFO {
                 dwVersion: CONTAINER_INFO_CURRENT_VERSION,

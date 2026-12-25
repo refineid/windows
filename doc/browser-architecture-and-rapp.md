@@ -68,6 +68,26 @@ A critical design requirement is preventing architectural divergence across oper
 systems. The smart-card minidriver and the PKCS#11 module are thin, protocol-specific
 adapters over the shared `refineid-core`.
 
+### Local issuer discovery and signing
+
+The [card authentication diagram](https://github.com/refineid/core/blob/main/Documentation/architecture/card-authentication.svg)
+shows how an eligible insertion supplies a `CertBundle`. The watcher and
+PKCS#11 module each read the public files in a single PC/SC transaction.
+The selected file belongs to the card, so another client selecting a
+different file between SELECT and READ BINARY can interrupt discovery.
+
+The watcher presents verified intermediates in `CurrentUser\CA` for the
+lifetime of the insertion. It leaves pre-existing entries alone. Firefox
+can find those issuers on the PKCS#11 token. An issuer from the card does
+not establish trust. The installer never adds a test root to Trusted Root
+Certification Authorities. A complete test chain can still show an
+untrusted root in Windows.
+
+An RSA-3072 authentication operation can return 256 bytes followed by
+`61 80` on T=1. The minidriver and PKCS#11 transport use Core's
+`ResponseChain` to fetch the remaining 128 bytes with GET RESPONSE.
+The PIN and signing command are each sent only once per exchange.
+
 ### Local certificate eligibility
 
 The [document source model](https://github.com/refineid/core/blob/main/Documentation/architecture/document-sources.md)

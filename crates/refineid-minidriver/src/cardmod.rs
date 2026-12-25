@@ -23,7 +23,7 @@ use crate::transport::CardSessionSlot;
 use refineid_card_ops::document::{
     AuthenticationCertificate, AuthenticationProfile, AuthenticationReadiness, LocalAuthentication,
 };
-use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm, parse_subject_public_key_info};
+use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm};
 use refineid_pkcs15::{CertSlot, Pkcs15Ops as _};
 use refineid_windows_credential_store::card_certificates::CardId;
 
@@ -107,14 +107,14 @@ impl Guid {
 }
 
 fn qualified_signature_container(
-    cert_der: Vec<u8>,
+    certificate: OwnedCert,
     key_alg: KeyAlgorithm,
 ) -> Option<ContainerDescriptor> {
     Some(ContainerDescriptor {
         index: 1,
         guid: Guid::parse(QUAL_SIG_CONTAINER_GUID).ok()?,
         pin_id: PIN_ID_QUALIFIED_SIG,
-        cert_der,
+        certificate,
         key_alg,
         allow_sign: true,
         allow_decrypt: false,
@@ -163,7 +163,7 @@ pub(crate) struct ContainerDescriptor {
     pub(crate) index: BYTE,
     pub(crate) guid: Guid,
     pub(crate) pin_id: DWORD,
-    pub(crate) cert_der: Vec<u8>,
+    pub(crate) certificate: OwnedCert,
     pub(crate) key_alg: KeyAlgorithm,
     pub(crate) allow_sign: bool,
     pub(crate) allow_decrypt: bool,
@@ -317,7 +317,7 @@ impl CardModel {
     /// params EC, unknown OID) -- a FINEID auth / qualified-signature
     /// cert never carries one.
     fn detect_key_algorithm(cert: &OwnedCert) -> Option<KeyAlgorithm> {
-        match parse_subject_public_key_info(cert.view().spki.as_der())? {
+        match cert.view().spki.algorithm() {
             PublicKeyAlgorithm::Rsa { modulus_bits } => Some(KeyAlgorithm::Rsa {
                 bits: u16::try_from(modulus_bits).ok()?,
             }),
@@ -383,7 +383,7 @@ impl CardModel {
             index: CARD_DEFAULT_CONTAINER,
             guid: Guid::parse(AUTH_CONTAINER_GUID).ok()?,
             pin_id: PIN_ID_AUTH,
-            cert_der: auth_cert.as_der().to_vec(),
+            certificate: auth_cert,
             key_alg: auth_key_alg,
             allow_sign: true,
             allow_decrypt: false,
@@ -410,7 +410,7 @@ impl CardModel {
         transport: &mut crate::transport::CardSessionTransport,
     ) -> Option<CardCapabilityModel> {
         let profile = authentication.profile();
-        let card_id = CardId::of_authentication_certificate(authentication.certificate().as_der());
+        let card_id = CardId::of_authentication_certificate(&authentication.certificate().to_der());
         let mut containers = Vec::new();
         if authentication.readiness() != AuthenticationReadiness::AwaitingActivation {
             if let Some(offer) = authentication.into_offer() {
@@ -420,7 +420,7 @@ impl CardModel {
             let signature_cert = OwnedCert::from_der(signature.as_bytes()).ok()?;
             let signature_key_alg = Self::detect_key_algorithm(&signature_cert)?;
             containers.push(qualified_signature_container(
-                signature.as_bytes().to_vec(),
+                signature_cert,
                 signature_key_alg,
             )?);
         }
@@ -662,6 +662,13 @@ unsafe fn cache_delete_tag(cd: &CARD_DATA, tag: &str) -> DWORD {
 
 #[cfg(test)]
 mod tests {
+    fn fixture_certificate() -> refineid_cms::x509::OwnedCert {
+        refineid_cms::x509::OwnedCert::from_der(include_bytes!(
+            "../../refineid-rapp-cli/src/mock_cert.der"
+        ))
+        .expect("synthetic certificate")
+    }
+
     use super::CardId;
     use super::remote_ecdsa_to_p1363;
     use super::{
@@ -712,7 +719,7 @@ mod tests {
     #[test]
     fn pin_set_includes_qualified_signature_pin_only_when_visible() {
         let mut container = qualified_signature_container(
-            b"cert".to_vec(),
+            fixture_certificate(),
             KeyAlgorithm::Rsa {
                 bits: RSA_3072_BITS,
             },
@@ -746,14 +753,14 @@ mod tests {
 
     #[test]
     fn qualified_signature_container_routes_to_pin2() {
-        let cert = vec![1, 2, 3];
+        let cert = fixture_certificate();
         let container =
             qualified_signature_container(cert.clone(), KeyAlgorithm::Rsa { bits: 3072 })
                 .expect("valid descriptor");
 
         assert_eq!(container.index, 1);
         assert_eq!(container.pin_id, PIN_ID_QUALIFIED_SIG);
-        assert_eq!(container.cert_der, cert);
+        assert_eq!(container.certificate, cert);
         assert_eq!(container.sig_file, "ksc01");
         assert!(container.allow_sign);
         assert!(container.allow_pss);
@@ -765,7 +772,7 @@ mod tests {
 
     #[test]
     fn p384_qualified_container_routes_to_pin2_without_rsa_pss() {
-        let cert = vec![1, 2, 3];
+        let cert = fixture_certificate();
         let container = qualified_signature_container(
             cert,
             KeyAlgorithm::Ec(refineid_cms::x509::EcCurve::Secp384r1),
@@ -784,7 +791,7 @@ mod tests {
     #[test]
     fn refresh_preserves_only_the_same_cards_live_containers() {
         let signature = qualified_signature_container(
-            b"certificate".to_vec(),
+            fixture_certificate(),
             KeyAlgorithm::Rsa {
                 bits: RSA_3072_BITS,
             },
@@ -818,7 +825,7 @@ mod tests {
     #[test]
     fn stale_empty_cache_record_does_not_hide_physical_container() {
         let container =
-            qualified_signature_container(vec![1, 2, 3], KeyAlgorithm::Rsa { bits: 3072 })
+            qualified_signature_container(fixture_certificate(), KeyAlgorithm::Rsa { bits: 3072 })
                 .expect("valid descriptor");
         let mut model = CardCapabilityModel {
             profile: None,

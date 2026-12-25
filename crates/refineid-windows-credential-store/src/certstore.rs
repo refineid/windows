@@ -142,7 +142,7 @@ pub fn install_browser_certificate(
 
     use crate::win_store::{CertStore, encode_wide, last_certificate_store_error};
 
-    let der = certificate.as_der();
+    let der = certificate.to_der();
     let length = u32::try_from(der.len())
         .map_err(|_error| CredentialStoreError::CertificateStore { code: 0 })?;
     let store = CertStore::open_personal()?;
@@ -356,14 +356,14 @@ mod tests {
     fn entry(name: String) -> BrowserEntry {
         BrowserEntry {
             name,
-            certificate: certificate().as_der().to_vec(),
+            certificate: certificate().to_der(),
         }
     }
 
     /// A session heard the fixtures' card at [`HEARD_AT_MS`].
     fn heard_sighting() -> CardSighting {
         CardSighting::new(
-            CertificateFingerprint::of_certificate(certificate().as_der()),
+            CertificateFingerprint::of_certificate(&certificate().to_der()),
             HEARD_AT_MS,
         )
     }

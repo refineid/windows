@@ -312,7 +312,7 @@ fn sync_offer(requester: &AgentRequester, pair_id: PairId, offered: &mut Offer) 
     let certificate = learned.certificate.clone();
     let wanted = Offered {
         pair_id,
-        card: CertificateFingerprint::of_certificate(certificate.as_der()),
+        card: CertificateFingerprint::of_certificate(&certificate.to_der()),
     };
     if offered.offered == Some(wanted) {
         return;
