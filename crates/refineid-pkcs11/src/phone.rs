@@ -156,7 +156,7 @@ impl RemoteTokenSource for PhoneSource {
         let slot = RemoteSlotId::parse(&hex_of(pair_id)).ok()?;
         let session_certificate =
             certificate.and_then(|certificate| {
-                match SessionCertificate::new(certificate.as_der()) {
+                match SessionCertificate::new(&certificate.to_der()) {
                     Ok(cert) => Some(cert),
                     Err(error) => {
                         refineid_dev_errors::report!(

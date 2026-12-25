@@ -13,6 +13,7 @@
     reason = "This private transport module still uses pub(crate) for crate-internal ABI plumbing and consistency with sibling modules"
 )]
 
+use refineid_apdu::continuation::{ChainError, ResponseChain};
 use refineid_apdu::{
     CardTransport, CommandApdu, CredentialCommand, ResponseApdu, TransportErrorExt,
     TransportErrorKind, TransportOutcome,
@@ -53,23 +54,9 @@ const SCARD_LEAVE_CARD: u32 = 0;
 /// active protocol of the handle the Base CSP opened for us.
 pub(crate) const SCARD_ATTR_CURRENT_PROTOCOL_TYPE: u32 = 0x0008_0201;
 
-/// ISO 7816-4 SW1 = `0x61`: "command processed, SW2 more bytes are
-/// available" -- issue GET RESPONSE for SW2 bytes (T=0 chaining).
-const SW1_BYTES_AVAILABLE: u8 = 0x61;
-
 /// ISO 7816-4 SW1 = `0x6C`: "wrong Le" -- reissue the command with
 /// `Le` set to SW2, the exact length the card will return (T=0).
 const SW1_WRONG_LE: u8 = 0x6C;
-
-/// ISO 7816-4 INS = `0xC0`: GET RESPONSE.
-const INS_GET_RESPONSE: u8 = 0xC0;
-
-/// ISO 7816-4 P1/P2 for the GET RESPONSE we issue: both zero.
-const P_ZERO: u8 = 0x00;
-
-/// Mask selecting the CLA high nibble; we preserve it from the
-/// original command so the GET RESPONSE matches its logical channel.
-const CLA_HIGH_NIBBLE_MASK: u8 = 0xF0;
 
 /// Shortest meaningful APDU response: SW1 + SW2 with an empty body.
 const MIN_RESPONSE_LEN: usize = 2;
@@ -78,13 +65,6 @@ const MIN_RESPONSE_LEN: usize = 2;
 /// (`u16::MAX + 1` = 65536 bytes) plus the two trailing status
 /// bytes. The card never returns more in a single exchange.
 const RECV_BUFFER_LEN: usize = (u16::MAX as usize) + 1 + MIN_RESPONSE_LEN;
-
-/// Maximum aggregate response body for one logical APDU.
-const CHAIN_BODY_MAX_BYTES: usize = RECV_BUFFER_LEN - MIN_RESPONSE_LEN;
-
-/// A one-byte-per-hop hostile chain cannot exceed this many
-/// continuations before also exceeding the aggregate byte ceiling.
-const MAX_CHAIN_ITERATIONS: usize = CHAIN_BODY_MAX_BYTES;
 
 // winscard.dll, linked directly: cleaner than routing these few
 // symbols through a generated binding crate.
@@ -788,40 +768,38 @@ impl WinScardTransport {
         Atr::new(&self.atr)
     }
 
-    /// Settle a T=0 `61xx` `GET RESPONSE` chain onto `(body, sw1, sw2)`.
-    fn settle_t0_response_chain(
-        &self,
-        initial_cla: u8,
-        mut body: Vec<u8>,
-        mut sw1: u8,
-        mut sw2: u8,
-    ) -> Result<TransportOutcome, TransportError> {
-        let mut chain_iterations = 0_usize;
-        while self.protocol == ScardProtocol::T0 && sw1 == SW1_BYTES_AVAILABLE {
-            chain_iterations = chain_iterations.saturating_add(1);
-            if chain_iterations > MAX_CHAIN_ITERATIONS {
-                return Err(TransportError::ChainIterationLimit);
-            }
-            let get_response = [initial_cla, INS_GET_RESPONSE, P_ZERO, P_ZERO, sw2];
-            let Some((next_body, next_sw1, next_sw2)) = self.raw_transmit_wire(&get_response)?
-            else {
-                return Ok(TransportOutcome::ProtocolDesync);
-            };
-            if next_sw1 == SW1_BYTES_AVAILABLE && next_body.is_empty() {
-                return Err(TransportError::ChainStalled);
-            }
-            let Some(next_len) = body.len().checked_add(next_body.len()) else {
-                return Err(TransportError::ChainTooLong);
-            };
-            if next_len > CHAIN_BODY_MAX_BYTES {
-                return Err(TransportError::ChainTooLong);
-            }
-            body.extend_from_slice(&next_body);
-            sw1 = next_sw1;
-            sw2 = next_sw2;
-        }
+    /// Complete a response on either T=0 or T=1 under the original transaction.
+    /// No command other than GET RESPONSE is available to the continuation.
+    fn finish_response(&self, first: ResponseApdu) -> Result<TransportOutcome, TransportError> {
+        finish_response_with(first, |command| self.raw_transmit_wire(command.as_bytes()))
+    }
+}
 
-        Ok(TransportOutcome::Response(ResponseApdu { body, sw1, sw2 }))
+fn chain_error(error: ChainError) -> TransportError {
+    match error {
+        ChainError::Stalled => TransportError::ChainStalled,
+        ChainError::IterationLimit => TransportError::ChainIterationLimit,
+        ChainError::TooLong => TransportError::ChainTooLong,
+    }
+}
+
+fn finish_response_with(
+    first: ResponseApdu,
+    mut fetch: impl FnMut(&CommandApdu) -> Result<Option<(Vec<u8>, u8, u8)>, TransportError>,
+) -> Result<TransportOutcome, TransportError> {
+    let mut chain = ResponseChain::start(first).map_err(chain_error)?;
+    loop {
+        match chain {
+            ResponseChain::Complete(reply) => return Ok(TransportOutcome::Response(reply)),
+            ResponseChain::More(pending) => {
+                let Some((body, sw1, sw2)) = fetch(&pending.command())? else {
+                    return Ok(TransportOutcome::ProtocolDesync);
+                };
+                chain = pending
+                    .append(ResponseApdu { body, sw1, sw2 })
+                    .map_err(chain_error)?;
+            }
+        }
     }
 }
 
@@ -832,10 +810,6 @@ impl CardTransport for WinScardTransport {
         let _transaction = ScardTransaction::begin(self.h_card)?;
 
         let bytes = command.as_bytes();
-        let initial_cla = bytes
-            .first()
-            .map_or(P_ZERO, |first| first & CLA_HIGH_NIBBLE_MASK);
-
         let t0_stripped = if self.protocol == ScardProtocol::T0 {
             t0_case3_from_short_case4(bytes)
         } else {
@@ -863,7 +837,7 @@ impl CardTransport for WinScardTransport {
             sw2 = retry_sw2;
         }
 
-        self.settle_t0_response_chain(initial_cla, body, sw1, sw2)
+        self.finish_response(ResponseApdu { body, sw1, sw2 })
     }
 
     fn transmit_credential(
@@ -874,26 +848,22 @@ impl CardTransport for WinScardTransport {
 
         // Send the exposed credential wire bytes exactly once: no 6Cxx retry,
         // no retention, and any T=0 scratch copy is zeroized before return.
-        let (initial_cla, raw_outcome) = command.expose_wire(|wire| {
-            let cla = wire
-                .first()
-                .map_or(P_ZERO, |first| first & CLA_HIGH_NIBBLE_MASK);
-            let outcome = if self.protocol == ScardProtocol::T0
+        let raw_outcome = command.expose_wire(|wire| {
+            if self.protocol == ScardProtocol::T0
                 && let Some(stripped) = t0_case3_from_short_case4(wire)
             {
                 let stripped = zeroize::Zeroizing::new(stripped);
                 self.raw_transmit_wire(stripped.as_slice())
             } else {
                 self.raw_transmit_wire(wire)
-            };
-            (cla, outcome)
+            }
         });
 
         let Some((body, sw1, sw2)) = raw_outcome? else {
             return Ok(TransportOutcome::ProtocolDesync);
         };
 
-        self.settle_t0_response_chain(initial_cla, body, sw1, sw2)
+        self.finish_response(ResponseApdu { body, sw1, sw2 })
     }
 }
 
@@ -933,6 +903,40 @@ mod tests {
         0x3B, 0x7F, 0x96, 0x00, 0x00, 0x80, 0x31, 0xB8, 0x65, 0xB0, 0x85, 0x04, 0x02, 0x1B, 0x12,
         0x00, 0xF6, 0x82, 0x90, 0x00,
     ];
+
+    #[test]
+    fn organizational_rsa_signature_fetches_only_the_advertised_remainder() {
+        const FIRST: usize = 256;
+        const LAST: u8 = 128;
+        const MORE: u8 = 0x61;
+        const SUCCESS: u8 = 0x90;
+        let mut calls = 0;
+        let reply = super::finish_response_with(
+            refineid_apdu::ResponseApdu {
+                body: vec![0; FIRST],
+                sw1: MORE,
+                sw2: LAST,
+            },
+            |next| {
+                calls += 1;
+                let expected = refineid_apdu::iso7816::GetResponse {
+                    class: refineid_apdu::ApduClass::Plain,
+                    le: LAST,
+                }
+                .into_apdu();
+                assert_eq!(next.as_bytes(), expected.as_bytes());
+                Ok(Some((vec![1; usize::from(LAST)], SUCCESS, 0)))
+            },
+        )
+        .expect("complete a T=1 signature");
+        let refineid_apdu::TransportOutcome::Response(response) = reply else {
+            panic!("missing signature")
+        };
+        assert_eq!(calls, 1);
+        assert!(response.is_ok());
+        assert_eq!(response.body.len(), FIRST + usize::from(LAST));
+        assert_eq!(response.body[FIRST], 1);
+    }
 
     #[test]
     fn reconnect_preserves_exclusive_access_and_rejects_an_ambiguous_reader() {

@@ -49,16 +49,26 @@ architectures:
 - Do **not** consume PKCS#11 modules on Windows.
 
 ### B. Mozilla Firefox and Thunderbird
-- Rely on Mozilla Network Security Services (NSS).
-- **The `osclientcerts` Limitation**: Testing enterprise policies on Windows 11
-  demonstrated that enabling `security.osclientcerts.autoload: true` via
-  `distribution\policies.json` applies cleanly in `about:policies`, but fails to
-  bridge hardware smart card KSPs during TLS client authentication. When navigating
-  to strict mutual TLS endpoints, Firefox immediately aborts with
-  `SSL_ERROR_HANDSHAKE_FAILURE_ALERT` because the KSP is not invoked for hardware PIN
-  prompting.
-- **Requirement**: Firefox on Windows strictly requires a standard PKCS#11 module
-  (`refineid_pkcs11.dll`) for physical cards and RAPP remote devices. Field-tested on Ubuntu with Chrome & Firefox.
+
+Firefox uses Mozilla Network Security Services (NSS). Its internal software
+token handles software keys. A smart-card private key stays on the card.
+The available providers depend on the Firefox build.
+
+- Mozilla's [Windows certificate bridge](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/manager/ssl/osclientcerts/src/backend_windows.rs)
+  enumerates certificates and issuers in the Windows user store. It can
+  request a signature from the Windows key provider. Firefox controls
+  automatic loading with `security.osclientcerts.autoload`.
+- The [RefineID PKCS#11 module](../README.md#firefox) exposes its own
+  tokens and issuer paths directly to NSS. It also supports paired phones.
+  Firefox can load it during startup, including the first card read.
+
+Windows ARM64 Firefox 162.0.2 excludes the OS bridge in
+[LoadOSClientCertsModule](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/certverifier/NSSCertDBTrustDomain.cpp#L1683-L1696).
+The preference cannot enable a backend absent from the build. With an
+activated organizational test card and the same Windows installation,
+DVV authentication succeeded with the RefineID module and failed before
+certificate selection in a clean ARM64 profile without it. The bridge
+is compiled for x64. This test did not cover Windows x64.
 
 ---
 
@@ -67,6 +77,26 @@ architectures:
 A critical design requirement is preventing architectural divergence across operating
 systems. The smart-card minidriver and the PKCS#11 module are thin, protocol-specific
 adapters over the shared `refineid-core`.
+
+### Local issuer discovery and signing
+
+The [card authentication diagram](https://github.com/refineid/core/blob/main/Documentation/architecture/card-authentication.svg)
+shows how an eligible insertion supplies a `CertBundle`. The watcher and
+PKCS#11 module each read the public files in a single PC/SC transaction.
+The selected file belongs to the card, so another client selecting a
+different file between SELECT and READ BINARY can interrupt discovery.
+
+The watcher presents verified intermediates in `CurrentUser\CA` for the
+lifetime of the insertion. It leaves pre-existing entries alone. Firefox
+can find those issuers on the PKCS#11 token. An issuer from the card does
+not establish trust. The installer never adds a test root to Trusted Root
+Certification Authorities. A complete test chain can still show an
+untrusted root in Windows.
+
+An RSA-3072 authentication operation can return 256 bytes followed by
+`61 80` on T=1. The minidriver and PKCS#11 transport use Core's
+`ResponseChain` to fetch the remaining 128 bytes with GET RESPONSE.
+The PIN and signing command are each sent only once per exchange.
 
 ### Local certificate eligibility
 

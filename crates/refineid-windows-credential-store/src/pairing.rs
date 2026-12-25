@@ -1391,7 +1391,7 @@ mod tests {
     /// A sighting of the fixtures' certificate heard at `heard_at_ms`.
     fn sighting(heard_at_ms: u64) -> CardSighting {
         CardSighting::new(
-            CertificateFingerprint::of_certificate(certificate().as_der()),
+            CertificateFingerprint::of_certificate(&certificate().to_der()),
             heard_at_ms,
         )
     }
