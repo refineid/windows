@@ -97,7 +97,9 @@ readable inventory. It never requests a CAN for cleanup.
 Windows can replace the PC/SC handle while the card stays in the reader.
 On a new handle the Card Module reads the document again and checks its
 `CardId` before carrying over the current context's virtual container map.
-Only containers offered by the new observation survive. The CSP cache
+Only containers offered by the new observation appear in `cmapfile`.
+The context retains a custom GUID while its container is hidden so the
+same card can use that GUID again when it becomes eligible. The CSP cache
 lookup runs at acquisition. A lookup inside a locked `cardcf` read can
 call back into that same read and block Windows certificate propagation.
 
