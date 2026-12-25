@@ -111,6 +111,19 @@ and [x64](https://refineid.github.io/windows/windows-drivers-nightly-x64.msi).
 The [build record](https://refineid.github.io/windows/nightly.json) identifies
 the source revision and GitHub Actions run.
 
+### Firefox
+
+The Card Driver MSI installs the native PKCS#11 module in
+`C:\Program Files\RefineID\refineid_pkcs11.dll`. Use Firefox of the same
+architecture as the module. In Firefox Settings, open **Privacy & Security
+→ Certificates → Security Devices → Load**. Enter `RefineID` and select
+the installed DLL. Register it once per profile. Insert a card and check
+that a token appears under **RefineID** before starting sign-in.
+
+Close Firefox before upgrading the MSI. Before uninstalling, select
+**RefineID → Unload** in Security Devices. The installer leaves Firefox
+profiles and enterprise policies untouched.
+
 Production Windows binaries must be Authenticode-signed. See the
 [release policy](SECURITY.md#release-policy) for the checks required
 before a public end-user release.

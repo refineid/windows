@@ -185,18 +185,12 @@ successful and is reported in a development build.
    - `ck.rs` must conditionally define `CK_ULONG` as `std::os::raw::c_ulong`.
 2. **Calling Convention & Export**:
    - Export `C_GetFunctionList` with standard Windows `extern "system"` calling convention.
-3. **Firefox Zero-Profile Registration**:
-   - Deployed machine-wide via `distribution\policies.json`:
-     ```json
-     {
-       "policies": {
-         "SecurityDevices": {
-           "RefineID": "C:\\Windows\\System32\\refineid_pkcs11.dll"
-         }
-       }
-     }
-     ```
-   - Or standard registry: `HKLM\SOFTWARE\Mozilla\PKCS11Modules\RefineID`.
+3. **Firefox registration**. The MSI installs the architecture-specific
+   module at `C:\Program Files\RefineID\refineid_pkcs11.dll`. Each profile
+   can load the library through [Security Devices](../README.md#firefox).
+   Administrators can use Mozilla's
+   [SecurityDevices Add policy](https://firefox-admin-docs.mozilla.org/reference/policies/securitydevices/)
+   with the installed library path. The MSI owns only the library.
 
 ---
 

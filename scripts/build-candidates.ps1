@@ -60,7 +60,7 @@ try {
             } finally { $pe.Dispose() }
         } finally { $image.Dispose() }
     }
-    if ($zip.Entries.Name -match '^(refineid_minidriver\.dll|refineid-agent\.exe|.*\.msi)$') {
+    if ($zip.Entries.Name -match '^(refineid_minidriver\.dll|refineid_pkcs11\.dll|refineid-agent\.exe|.*\.msi)$') {
         throw 'Driver payload in the app package.'
     }
 } finally { $zip.Dispose() }
@@ -83,10 +83,25 @@ $view = $database.OpenView('SELECT FileName FROM File')
 $view.Execute()
 $files = while ($record = $view.Fetch()) { $record.StringData(1).Split('|')[-1] }
 $view.Close()
-if ($files.Count -ne 2) { throw 'Unexpected files in the nightly driver MSI.' }
-foreach ($name in 'refineid_minidriver.dll', 'refineid-agent.exe') {
+if ($files.Count -ne 3) { throw 'Unexpected files in the nightly driver MSI.' }
+foreach ($name in 'refineid_minidriver.dll', 'refineid-agent.exe', 'refineid_pkcs11.dll') {
     if ($name -notin $files) { throw "Missing $name in MSI." }
 }
+$view = $database.OpenView("SELECT Directory_, KeyPath FROM Component WHERE Component='Pkcs11Dll'")
+$view.Execute()
+$module = $view.Fetch()
+if (!$module -or $module.StringData(1) -cne 'RefineIDFolder' -or $module.StringData(2) -cne 'Pkcs11Dll') {
+    throw 'Expected a separate PKCS#11 component under Program Files\RefineID.'
+}
+$view.Close()
+$view = $database.OpenView("SELECT FileName, DirProperty, InstallMode FROM RemoveFile WHERE Component_='Pkcs11Dll'")
+$view.Execute()
+$replacement = $view.Fetch()
+if (!$replacement -or $replacement.StringData(1).Split('|')[-1] -cne 'refineid_pkcs11.dll' -or
+    $replacement.StringData(2) -cne 'RefineIDFolder' -or $replacement.IntegerData(3) -ne 1 -or $view.Fetch()) {
+    throw 'Expected replacement of only the previous PKCS#11 DLL on install.'
+}
+$view.Close()
 
 Copy-Item -LiteralPath $app[0].FullName, $driver[0].FullName -Destination $output.FullName
 Get-ChildItem -LiteralPath $output.FullName -File | Get-FileHash -Algorithm SHA256

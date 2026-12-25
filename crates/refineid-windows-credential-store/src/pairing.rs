@@ -1444,7 +1444,6 @@ mod tests {
         let protected = protect(plain).expect("protect");
         assert!(
             !protected
-                .as_slice()
                 .windows(plain.len())
                 .any(|window| window == plain.as_slice())
         );
@@ -1557,7 +1556,6 @@ mod tests {
         let on_disk = std::fs::read(directory.0.join(PAIRING_SET_FILE)).expect("file written");
         assert!(
             !on_disk
-                .as_slice()
                 .windows(REQUESTER_PRIVATE.len())
                 .any(|window| window == REQUESTER_PRIVATE)
         );
