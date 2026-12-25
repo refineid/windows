@@ -11,7 +11,7 @@
   "crates/refineid-minidriver/src/ksp.rs": 3,
   "crates/refineid-minidriver/src/ksp_codec.rs": 78,
   "crates/refineid-minidriver/src/ksp_register.rs": 2,
-  "crates/refineid-minidriver/src/lib.rs": 46,
+  "crates/refineid-minidriver/src/lib.rs": 37,
   "crates/refineid-minidriver/src/transport.rs": 9,
   "crates/refineid-msi/src/build.rs": 42,
   "crates/refineid-msi/src/cabinet.rs": 1,

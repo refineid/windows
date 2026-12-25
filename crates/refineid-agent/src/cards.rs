@@ -5,7 +5,7 @@
 //! this computer. At the agent's start and whenever a card arrives or leaves,
 //! it removes every FINEID entry whose card is not in a reader. It touches no
 //! card that the Card Module does not serve, and reads the ones it serves
-//! silently through the Smart Card Key Storage Provider. After every pass
+//! through a read-only readiness probe and the silent Smart Card Key Storage Provider. After every pass
 //! it brings the user's CA store in line with the cards in readers
 //! (W-R-26, `card_cas`).
 
@@ -14,11 +14,15 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use pcsc::{Context, Error as PcscError, PNP_NOTIFICATION, ReaderState, Scope, State};
+use refineid_card_ops::document::{
+    AuthenticationFile, AuthenticationReadiness, LocalAuthentication,
+};
+use refineid_pcsc::{PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId};
 use refineid_windows_credential_store::card_certificates::{
     AnswerToReset, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName, ReaderReading,
     ReadersReading, remove_entries_of_absent_cards,
 };
-use refineid_windows_credential_store::card_reading::read_card;
+use refineid_windows_credential_store::card_reading::{read_card, served_by_card_module};
 
 /// How long the watcher waits before judging again after a pass that
 /// left the decision to a later one, unless a card arrives or leaves
@@ -144,8 +148,27 @@ impl CardReaders for PcscReaders {
     }
 
     fn certificates(&mut self, reader: &ReaderName, card: &AnswerToReset) -> CardRead {
+        // An empty KSP result alone is ambiguous. A factory observation
+        // from the named reader can positively explain why it has no
+        // publishable containers. The pass rechecks the full inventory
+        // before removing anything, including the per-slot event counts.
+        if served_by_card_module(card) == Some(true)
+            && local_readiness(reader) == Some(AuthenticationReadiness::AwaitingActivation)
+        {
+            return CardRead::AwaitingActivation;
+        }
         read_card(reader, card)
     }
+}
+
+fn local_readiness(reader: &ReaderName) -> Option<AuthenticationReadiness> {
+    let reader_id = ReaderId::new(reader.as_str().to_owned());
+    let mut channel = PcscBackend
+        .open_session(&reader_id, ReaderAccessCap::Read)
+        .ok()?;
+    LocalAuthentication::read(&mut channel, AuthenticationFile::Primary)
+        .ok()
+        .map(|observation| observation.readiness())
 }
 
 /// Every reader's state now, touching no card, with the states it was

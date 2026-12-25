@@ -208,6 +208,8 @@ pub enum CardRead {
     /// The Card Module serves the card and Windows read these certificates
     /// from it.
     Certificates(Vec<CardCertificate>),
+    /// Setup-only document, confirmed by a counter-safe local activation check.
+    AwaitingActivation,
     /// The Card Module does not serve the card, so it holds no FINEID entry.
     NotServed,
     /// The card was not read: what it holds is not known.
@@ -297,6 +299,7 @@ where
             return Ok(Pass::Deferred { readers: last });
         };
         let mut on_cards = Vec::new();
+        let mut setup = Vec::new();
         for reader in before.readers() {
             let Some(card) = &reader.card else {
                 continue;
@@ -304,6 +307,7 @@ where
             match readers.certificates(&reader.name, card) {
                 CardRead::Certificates(certificates) => on_cards.extend(certificates),
                 CardRead::NotServed => {}
+                CardRead::AwaitingActivation => setup.push((&reader.name, card)),
                 CardRead::Unread => {
                     return Ok(Pass::Deferred {
                         readers: Some(before),
@@ -322,7 +326,14 @@ where
                 readers: before,
             });
         }
-        if readers.reading().as_ref() != Some(&before) {
+        // An in-place activation need not change the insertion count.
+        // Confirm the setup verdict after enumerating the store, before
+        // the final inventory check. Any uncertainty restarts the pass.
+        if setup
+            .into_iter()
+            .any(|(name, card)| readers.certificates(name, card) != CardRead::AwaitingActivation)
+            || readers.reading().as_ref() != Some(&before)
+        {
             last = Some(before);
             continue;
         }
@@ -623,6 +634,54 @@ mod tests {
                 certificate("present signature")
             ]
         );
+    }
+
+    #[test]
+    fn setup_only_insertion_retires_stale_entries_but_preserves_the_other_reader() {
+        const STALE_AND_FACTORY_ENTRIES: usize = 2;
+        let mut readers = FakeReaders::new(
+            vec![readers(vec![
+                reader(READER, EVENTS, Some("factory")),
+                reader(OTHER_READER, EVENTS, Some("active")),
+            ])],
+            vec![
+                ("factory", CardRead::AwaitingActivation),
+                ("active", CardRead::Certificates(vec![certificate("keep")])),
+            ],
+        );
+        let mut entries = store(&["old", "factory", "keep"]);
+        let pass = remove_entries_of_absent_cards(&mut readers, &mut entries);
+        assert_eq!(
+            pass.as_ref().map(removed),
+            Ok(Some(STALE_AND_FACTORY_ENTRIES))
+        );
+        assert_eq!(entries.entries, vec![certificate("keep")]);
+    }
+
+    #[test]
+    fn in_place_activation_during_a_pass_preserves_the_newly_eligible_entry() {
+        struct Activating(FakeReaders);
+        impl CardReaders for Activating {
+            fn reading(&mut self) -> Option<ReadersReading> {
+                self.0.reading()
+            }
+            fn certificates(&mut self, name: &ReaderName, card: &AnswerToReset) -> CardRead {
+                let read = self.0.certificates(name, card);
+                self.0.cards = vec![(
+                    card.clone(),
+                    CardRead::Certificates(vec![certificate("new")]),
+                )];
+                read
+            }
+        }
+        let mut readers = Activating(FakeReaders::new(
+            vec![readers(vec![reader(READER, EVENTS, Some("same"))])],
+            vec![("same", CardRead::AwaitingActivation)],
+        ));
+        let mut entries = store(&["new"]);
+        let pass = remove_entries_of_absent_cards(&mut readers, &mut entries);
+        assert!(pass.is_ok());
+        assert_eq!(entries.entries, vec![certificate("new")]);
     }
 
     #[test]

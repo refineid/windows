@@ -33,6 +33,7 @@ getrandom.workspace = true
 refineid-apdu.workspace = true
 refineid-agent-pipe.workspace = true
 refineid-auth.workspace = true
+refineid-card-ops.workspace = true
 refineid-cms.workspace = true
 refineid-dev-errors.workspace = true
 refineid-digest.workspace = true

@@ -20,7 +20,12 @@ use crate::ffi::{
     ROLE_USER, SCARD_E_UNSUPPORTED_FEATURE, SCARD_S_SUCCESS,
 };
 use crate::transport::CardSessionSlot;
+use refineid_card_ops::document::{
+    AuthenticationCertificate, AuthenticationProfile, AuthenticationReadiness, LocalAuthentication,
+};
 use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm, parse_subject_public_key_info};
+use refineid_pkcs15::{CertSlot, Pkcs15Ops as _};
+use refineid_windows_credential_store::card_certificates::CardId;
 
 /// Per-`CardAcquireContext` state, stored behind `CARD_DATA`'s
 /// `pvVendorSpecific` (inside a `Mutex<Ctx>`) for the life of the Card Module
@@ -189,15 +194,21 @@ impl ContainerDescriptor {
 /// CSP reads to enumerate them.
 #[derive(Clone, Debug)]
 pub(crate) struct CardCapabilityModel {
+    pub(crate) card_id: CardId,
+    pub(crate) profile: Option<AuthenticationProfile>,
     pub(crate) containers: Vec<ContainerDescriptor>,
     pub(crate) cmapfile_records: Vec<CONTAINER_MAP_RECORD>,
 }
 
 impl CardCapabilityModel {
-    pub(crate) fn auth_cert_der(&self) -> Option<&[u8]> {
-        self.containers
-            .first()
-            .map(|container| container.cert_der.as_slice())
+    pub(crate) fn readiness(&self) -> AuthenticationReadiness {
+        if self.containers.is_empty() {
+            AuthenticationReadiness::AwaitingActivation
+        } else if self.visible_container(CARD_DEFAULT_CONTAINER).is_some() {
+            AuthenticationReadiness::Ready
+        } else {
+            AuthenticationReadiness::Unavailable
+        }
     }
 
     pub(crate) fn container(&self, index: BYTE) -> Option<&ContainerDescriptor> {
@@ -285,6 +296,8 @@ impl CardCapabilityModel {
                 container.guid = guid;
             }
         }
+        // Discard cached records for every index not offered by this card.
+        self.cmapfile_records.fill(CONTAINER_MAP_RECORD::empty());
         let indices: Vec<BYTE> = self
             .containers
             .iter()
@@ -373,28 +386,16 @@ impl CardModel {
         records
     }
 
-    /// Build the full card model at `CardAcquireContext`: the auth and
-    /// qualified-signature containers, the default `cmapfile` records,
-    /// and -- when the Base
-    /// CSP cache holds a persisted virtual cmapfile -- the cached
-    /// records applied over the containers. `cd` supplies the CSP cache
-    /// callbacks; `auth_cert_der` and `signature_cert_der` are the two
-    /// on-card end-entity certificates. `None` if either certificate
-    /// cannot be parsed or classified.
-    pub(crate) fn build_card_model(
-        cd: &CARD_DATA,
-        auth_cert_der: Vec<u8>,
-        signature_cert_der: Vec<u8>,
-    ) -> Option<CardCapabilityModel> {
-        let auth_cert = OwnedCert::from_der(&auth_cert_der).ok()?;
+    /// The authentication container requires a proof from the same
+    /// channel as its certificate. No raw discovery leaf is accepted.
+    fn authentication_container(offer: AuthenticationCertificate) -> Option<ContainerDescriptor> {
+        let auth_cert = offer.into_certificate();
         let auth_key_alg = Self::detect_key_algorithm(&auth_cert)?;
-        let signature_cert = OwnedCert::from_der(&signature_cert_der).ok()?;
-        let signature_key_alg = Self::detect_key_algorithm(&signature_cert)?;
         let auth_container = ContainerDescriptor {
             index: CARD_DEFAULT_CONTAINER,
             guid: Guid::parse(AUTH_CONTAINER_GUID).ok()?,
             pin_id: PIN_ID_AUTH,
-            cert_der: auth_cert_der,
+            cert_der: auth_cert.as_der().to_vec(),
             key_alg: auth_key_alg,
             allow_sign: true,
             allow_decrypt: false,
@@ -410,13 +411,40 @@ impl CardModel {
             sig_file: "ksc00".to_owned(),
             keyex_file: None,
         };
-        let signature_container =
-            qualified_signature_container(signature_cert_der, signature_key_alg)?;
-        let containers = vec![auth_container, signature_container];
-        let mut card = CardCapabilityModel {
+        Some(auth_container)
+    }
+
+    /// Keep a stable cardid for setup, even when no key can be published.
+    /// A cached virtual map may customize a live container but cannot
+    /// introduce a container that the document did not offer.
+    pub(crate) fn build_card_model(
+        authentication: LocalAuthentication,
+        transport: &mut crate::transport::CardSessionTransport,
+    ) -> Option<CardCapabilityModel> {
+        let profile = authentication.profile();
+        let card_id = CardId::of_authentication_certificate(authentication.certificate().as_der());
+        let mut containers = Vec::new();
+        if authentication.readiness() != AuthenticationReadiness::AwaitingActivation {
+            if let Some(offer) = authentication.into_offer() {
+                containers.push(Self::authentication_container(offer)?);
+            }
+            let signature = transport.read_certificate(CertSlot::Signature).ok()?;
+            let signature_cert = OwnedCert::from_der(signature.as_bytes()).ok()?;
+            let signature_key_alg = Self::detect_key_algorithm(&signature_cert)?;
+            containers.push(qualified_signature_container(
+                signature.as_bytes().to_vec(),
+                signature_key_alg,
+            )?);
+        }
+        Some(CardCapabilityModel {
+            card_id,
+            profile: Some(profile),
             cmapfile_records: Self::default_cmapfile_records(&containers),
             containers,
-        };
+        })
+    }
+
+    pub(crate) fn apply_cache(cd: &CARD_DATA, card: &mut CardCapabilityModel) {
         // The Base CSP may have persisted a virtual cmapfile from a
         // prior context; prefer it over the freshly derived default so
         // container GUIDs stay stable across contexts. A parse failure
@@ -430,7 +458,6 @@ impl CardModel {
             }
         }
         card.apply_records_to_containers();
-        Some(card)
     }
 }
 
@@ -647,6 +674,7 @@ unsafe fn cache_delete_tag(cd: &CARD_DATA, tag: &str) -> DWORD {
 
 #[cfg(test)]
 mod tests {
+    use super::CardId;
     use super::remote_ecdsa_to_p1363;
     use super::{
         CONTAINER_MAP_DEFAULT_CONTAINER, CONTAINER_MAP_RECORD, CONTAINER_MAP_VALID_CONTAINER,
@@ -654,6 +682,26 @@ mod tests {
         create_pin_set, ecdsa_der_to_p1363, qualified_signature_container,
     };
     use crate::ffi::{BYTE, PIN_SET_NONE};
+
+    #[test]
+    fn cached_records_cannot_publish_a_setup_only_card() {
+        let mut stale = CONTAINER_MAP_RECORD::empty();
+        stale.bFlags = CONTAINER_MAP_VALID_CONTAINER | CONTAINER_MAP_DEFAULT_CONTAINER;
+        let mut card = CardCapabilityModel {
+            profile: None,
+            card_id: CardId::of_authentication_certificate(b"setup"),
+            containers: Vec::new(),
+            cmapfile_records: vec![stale, stale],
+        };
+        card.apply_records_to_containers();
+        assert!(
+            card.visible_container(crate::ffi::CARD_DEFAULT_CONTAINER)
+                .is_none()
+        );
+        assert!(crate::synth_cmapfile(&card).is_empty());
+        assert!(crate::container_file_bytes(&card, "ksc00").is_none());
+        assert!(crate::container_file_bytes(&card, "ksc01").is_none());
+    }
 
     const EMPTY_CMAP_FLAGS: BYTE = 0;
     const RSA_3072_BITS: u16 = 3072;
@@ -683,6 +731,8 @@ mod tests {
         )
         .expect("valid descriptor");
         let visible_model = CardCapabilityModel {
+            profile: None,
+            card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container.clone()],
             cmapfile_records: Vec::new(),
         };
@@ -695,6 +745,8 @@ mod tests {
 
         container.cmap_flags = EMPTY_CMAP_FLAGS;
         let hidden_model = CardCapabilityModel {
+            profile: None,
+            card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],
             cmapfile_records: Vec::new(),
         };
@@ -748,6 +800,8 @@ mod tests {
                 .expect("valid descriptor");
         let mut records = vec![CONTAINER_MAP_RECORD::empty(); 2];
         let mut model = CardCapabilityModel {
+            profile: None,
+            card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],
             cmapfile_records: records.clone(),
         };
