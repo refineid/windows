@@ -1905,17 +1905,16 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
     let updated = LocalAuthentication::read(transport, AuthenticationFile::Primary)
         .ok()
         .and_then(|leaf| CardModel::build_card_model(leaf, transport));
-    let Some(mut updated) = updated else {
+    let Some(observed) = updated else {
         transport.invalidate_h_card();
         return Err(SCARD_F_INTERNAL_ERROR);
     };
-    if updated.card_id != ctx.card.card_id {
+    let Some(updated) = ctx.card.refreshed(observed) else {
         transport.invalidate_h_card();
         return Err(SCARD_E_INVALID_HANDLE);
-    }
+    };
     drop(transaction);
     drop(slot);
-    CardModel::apply_cache(cd, &mut updated);
     ctx.card = updated;
     Ok(())
 }
@@ -1928,13 +1927,13 @@ fn synth_cardapps() -> Vec<u8> {
 #[cfg(windows)]
 fn synth_cmapfile(card: &CardCapabilityModel) -> Vec<u8> {
     let record_size = size_of::<CONTAINER_MAP_RECORD>();
-    let record_count = card
-        .cmapfile_records
+    let records = card.published_records();
+    let record_count = records
         .iter()
         .rposition(|record| record.bFlags & CONTAINER_MAP_VALID_CONTAINER != 0)
         .map_or(0, |index| index + 1);
     let mut out = Vec::with_capacity(record_count * record_size);
-    for rec in card.cmapfile_records.iter().take(record_count) {
+    for rec in records.iter().take(record_count) {
         let bytes = unsafe {
             core::slice::from_raw_parts(core::ptr::from_ref(rec).cast::<u8>(), record_size)
         };
@@ -3756,7 +3755,7 @@ mod tests {
                         b"fixture",
                     ),
                     containers: Vec::new(),
-                    cmapfile_records: Vec::new(),
+                    cached_records: Vec::new(),
                 },
                 pin1_authenticated,
             }

@@ -189,18 +189,30 @@ impl ContainerDescriptor {
     }
 }
 
-/// The full card model built once at `CardAcquireContext`: the
-/// containers the card exposes plus the `cmapfile` records the Base
-/// CSP reads to enumerate them.
+/// The current containers and acquisition metadata for one card identity.
 #[derive(Clone, Debug)]
 pub(crate) struct CardCapabilityModel {
     pub(crate) card_id: CardId,
     pub(crate) profile: Option<AuthenticationProfile>,
     pub(crate) containers: Vec<ContainerDescriptor>,
-    pub(crate) cmapfile_records: Vec<CONTAINER_MAP_RECORD>,
+    /// CSP metadata from context acquisition. Never serialize this directly.
+    pub(crate) cached_records: Vec<CONTAINER_MAP_RECORD>,
 }
 
 impl CardCapabilityModel {
+    /// Only a fresh observation of this card may inherit its virtual map.
+    /// A CSP cache lookup can synchronously re-enter `CardReadFile(cardcf)`.
+    /// Keep refresh independent of `CARD_DATA` and its callbacks while the
+    /// context is locked. The observed containers decide which records appear.
+    pub(crate) fn refreshed(&self, mut observed: Self) -> Option<Self> {
+        if self.card_id != observed.card_id {
+            return None;
+        }
+        observed.cached_records.clone_from(&self.cached_records);
+        observed.apply_records_to_containers();
+        Some(observed)
+    }
+
     pub(crate) fn readiness(&self) -> AuthenticationReadiness {
         if self.containers.is_empty() {
             AuthenticationReadiness::AwaitingActivation
@@ -259,31 +271,17 @@ impl CardCapabilityModel {
         pins
     }
 
-    /// Rewrite the cmapfile record for `index` from its container's
-    /// current flags / key sizes / GUID (a no-op for an out-of-range
-    /// or absent slot).
-    fn sync_container_to_record(&mut self, index: BYTE) {
-        let Some(container) = self.container(index).cloned() else {
-            return;
-        };
-        let Some(record) = self.cmapfile_records.get_mut(usize::from(index)) else {
-            return;
-        };
-        *record = CONTAINER_MAP_RECORD::empty();
-        record.bFlags = container.cmap_flags;
-        record.wSigKeySizeBits = container.reported_sig_bits;
-        record.wKeyExchangeKeySizeBits = container.reported_keyex_bits;
-        if container.is_visible() {
-            record.write_guid(&container.guid);
-        }
+    /// Publish only the containers admitted by this observation. Cached
+    /// customizations alone cannot create a record in the file.
+    pub(crate) fn published_records(&self) -> Vec<CONTAINER_MAP_RECORD> {
+        CardModel::container_records(&self.containers)
     }
 
-    /// Pull the cmapfile records back into the containers -- the Base
-    /// CSP may have rewritten the records (e.g. on container delete),
-    /// and the containers track flags / key sizes / GUID from them.
+    /// Retain the acquisition cache across temporary loss of eligibility.
+    /// Apply it only to descriptors the current document actually offered.
     fn apply_records_to_containers(&mut self) {
         for container in &mut self.containers {
-            let Some(record) = self.cmapfile_records.get(usize::from(container.index)) else {
+            let Some(record) = self.cached_records.get(usize::from(container.index)) else {
                 continue;
             };
             if record.bFlags & CONTAINER_MAP_VALID_CONTAINER == 0 {
@@ -295,16 +293,6 @@ impl CardCapabilityModel {
             if let Some(guid) = record.read_guid() {
                 container.guid = guid;
             }
-        }
-        // Discard cached records for every index not offered by this card.
-        self.cmapfile_records.fill(CONTAINER_MAP_RECORD::empty());
-        let indices: Vec<BYTE> = self
-            .containers
-            .iter()
-            .map(|container| container.index)
-            .collect();
-        for index in indices {
-            self.sync_container_to_record(index);
         }
     }
 }
@@ -364,10 +352,10 @@ impl CardModel {
         Some(records)
     }
 
-    /// The default `cmapfile` record table (`MAX_VIRTUAL_CONTAINERS`
+    /// The published `cmapfile` record table (`MAX_VIRTUAL_CONTAINERS`
     /// slots) with each container's flags / key sizes / GUID written
     /// into its index slot.
-    fn default_cmapfile_records(containers: &[ContainerDescriptor]) -> Vec<CONTAINER_MAP_RECORD> {
+    fn container_records(containers: &[ContainerDescriptor]) -> Vec<CONTAINER_MAP_RECORD> {
         let mut records: Vec<CONTAINER_MAP_RECORD> =
             core::iter::repeat_with(CONTAINER_MAP_RECORD::empty)
                 .take(MAX_VIRTUAL_CONTAINERS)
@@ -439,7 +427,7 @@ impl CardModel {
         Some(CardCapabilityModel {
             card_id,
             profile: Some(profile),
-            cmapfile_records: Self::default_cmapfile_records(&containers),
+            cached_records: Vec::new(),
             containers,
         })
     }
@@ -452,7 +440,7 @@ impl CardModel {
         if let Some(bytes) = unsafe { cache_lookup_bytes(cd, VIRTUAL_CMAPFILE_CACHE_TAG) } {
             if let Some(mut cached) = Self::parse_cmapfile_records(&bytes) {
                 cached.resize(MAX_VIRTUAL_CONTAINERS, CONTAINER_MAP_RECORD::empty());
-                card.cmapfile_records = cached;
+                card.cached_records = cached;
             } else {
                 let _rc: DWORD = unsafe { cache_delete_tag(cd, VIRTUAL_CMAPFILE_CACHE_TAG) };
             }
@@ -691,7 +679,7 @@ mod tests {
             profile: None,
             card_id: CardId::of_authentication_certificate(b"setup"),
             containers: Vec::new(),
-            cmapfile_records: vec![stale, stale],
+            cached_records: vec![stale, stale],
         };
         card.apply_records_to_containers();
         assert!(
@@ -734,7 +722,7 @@ mod tests {
             profile: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container.clone()],
-            cmapfile_records: Vec::new(),
+            cached_records: Vec::new(),
         };
         assert_eq!(
             visible_model.pin_set(),
@@ -748,7 +736,7 @@ mod tests {
             profile: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],
-            cmapfile_records: Vec::new(),
+            cached_records: Vec::new(),
         };
         assert_eq!(
             hidden_model.pin_set(),
@@ -794,26 +782,56 @@ mod tests {
     }
 
     #[test]
+    fn refresh_preserves_only_the_same_cards_live_containers() {
+        let signature = qualified_signature_container(
+            b"certificate".to_vec(),
+            KeyAlgorithm::Rsa {
+                bits: RSA_3072_BITS,
+            },
+        )
+        .expect("valid descriptor");
+        let mut live = CardCapabilityModel {
+            profile: None,
+            card_id: CardId::of_authentication_certificate(b"same card"),
+            cached_records: super::CardModel::container_records(core::slice::from_ref(&signature)),
+            containers: vec![signature],
+        };
+        let mut fresh = live.clone();
+        fresh.cached_records.clear();
+        let custom = super::Guid::parse("{11111111-2222-3333-4444-555555555555}")
+            .expect("custom container GUID");
+        let index = usize::from(live.containers[0].index);
+        live.cached_records[index].write_guid(&custom);
+        live.apply_records_to_containers();
+        let mut setup = fresh.clone();
+        setup.containers.clear();
+        let hidden = live.refreshed(setup).expect("same card");
+        assert!(crate::synth_cmapfile(&hidden).is_empty());
+        assert!(crate::container_file_bytes(&hidden, "ksc01").is_none());
+        let ready = hidden.refreshed(fresh).expect("same card");
+        assert_eq!(ready.containers[0].guid, custom);
+        assert_eq!(crate::synth_cmapfile(&ready), crate::synth_cmapfile(&live));
+        live.card_id = CardId::of_authentication_certificate(b"different card");
+        assert!(ready.refreshed(live).is_none());
+    }
+
+    #[test]
     fn stale_empty_cache_record_does_not_hide_physical_container() {
         let container =
             qualified_signature_container(vec![1, 2, 3], KeyAlgorithm::Rsa { bits: 3072 })
                 .expect("valid descriptor");
-        let mut records = vec![CONTAINER_MAP_RECORD::empty(); 2];
         let mut model = CardCapabilityModel {
             profile: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],
-            cmapfile_records: records.clone(),
+            cached_records: vec![CONTAINER_MAP_RECORD::empty(); 2],
         };
 
         model.apply_records_to_containers();
 
         assert!(model.containers[0].is_visible());
-        assert_ne!(
-            model.cmapfile_records[1].bFlags & CONTAINER_MAP_VALID_CONTAINER,
-            0
-        );
-        records[1] = model.cmapfile_records[1];
+        let records = model.published_records();
+        assert_ne!(records[1].bFlags & CONTAINER_MAP_VALID_CONTAINER, 0);
         assert_eq!(records[1].wSigKeySizeBits, 3072);
     }
 
