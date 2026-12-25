@@ -68,6 +68,32 @@ A critical design requirement is preventing architectural divergence across oper
 systems. The smart-card minidriver and the PKCS#11 module are thin, protocol-specific
 adapters over the shared `refineid-core`.
 
+### Local certificate eligibility
+
+The [document source model](https://github.com/refineid/core/blob/main/Documentation/architecture/document-sources.md)
+separates setup from browser authentication. The Card Module, watcher and
+local PKCS#11 use Core's `LocalAuthentication` observation. Only a
+refined `AuthenticationCertificate` can create the authentication container.
+A fresh check on the selected insertion reads PIN1 status without a credential.
+A preset PIN can have all its retries and still await activation.
+
+While PIN1 awaits activation, the card keeps its `cardid` for identification
+and has an empty container map. Cached mappings cannot create missing
+containers. A confirmed setup-only source contributes no certificates to
+the watcher's inventory. A failed read alone cannot establish that the
+previous card has gone. Other readers keep their own eligible certificates.
+PKCS#11 rechecks readiness on a live insertion and retires the token's
+sessions when it loses eligibility. Activation remains a local management
+operation.
+
+The Card Module checks idle contact sessions on reads of
+[`cardcf`](https://learn.microsoft.com/en-us/windows-hardware/drivers/smartcard/file-system-requirements).
+The file and container revisions distinguish the published sets. A verified
+operation keeps its applet state. Protected sessions take their activation
+decision at acquisition. If only a protected channel can read a card and
+the provider returns no certificate, the watcher defers cleanup until a
+readable inventory. It never requests a CAN for cleanup.
+
 ### Why PKCS#11 Does NOT Wrap the Minidriver
 1. **Severe Impedance Mismatch**: PKCS#11 (Cryptoki) has stateful session semantics
    (`C_OpenSession`, `C_Login`, `C_FindObjectsInit`, `C_SignInit`, token flags, object

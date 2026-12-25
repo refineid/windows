@@ -595,6 +595,7 @@ version = "26.12.25"
 dependencies = [
  "pcsc",
  "refineid-agent-pipe",
+ "refineid-card-ops",
  "refineid-cms",
  "refineid-dev-errors",
  "refineid-pcsc",
@@ -661,6 +662,20 @@ dependencies = [
  "refineid-ber",
  "refineid-cms",
  "refineid-dev-errors",
+ "refineid-pace",
+ "refineid-pcsc",
+ "refineid-pkcs15",
+ "zeroize",
+]
+
+[[package]]
+name = "refineid-card-ops"
+version = "26.12.25"
+dependencies = [
+ "refineid-apdu",
+ "refineid-atr",
+ "refineid-auth",
+ "refineid-cms",
  "refineid-pace",
  "refineid-pcsc",
  "refineid-pkcs15",
@@ -756,6 +771,7 @@ dependencies = [
  "refineid-apdu",
  "refineid-atr",
  "refineid-auth",
+ "refineid-card-ops",
  "refineid-cms",
  "refineid-dev-errors",
  "refineid-digest",
@@ -817,6 +833,7 @@ dependencies = [
  "hex",
  "refineid-apdu",
  "refineid-auth",
+ "refineid-card-ops",
  "refineid-cms",
  "refineid-digest",
  "refineid-doc-sign",

@@ -44,6 +44,7 @@ refineid-windows-driver-probe = { path = "crates/refineid-windows-driver-probe",
 refineid-apdu = { path = "core/crates/apdu" }
 refineid-atr = { path = "core/crates/atr" }
 refineid-auth = { path = "core/crates/auth" }
+refineid-card-ops = { path = "core/crates/card-ops" }
 refineid-ber = { path = "core/crates/ber" }
 refineid-cms = { path = "core/crates/cms" }
 refineid-digest = { path = "core/crates/digest" }
