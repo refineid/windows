@@ -272,7 +272,10 @@ fn manage_error_answer<TE>(error: &AuthError<TE>) -> DWORD {
     match error {
         AuthError::PinLength(_reason) => SCARD_E_INVALID_PARAMETER,
         AuthError::UnsupportedSlot { .. } => SCARD_E_UNSUPPORTED_FEATURE,
-        AuthError::Pin2ChangeRequired => SCARD_E_NO_ACCESS,
+        AuthError::Pin2ChangeRequired
+        | AuthError::ActivationRequired(_)
+        | AuthError::ActivationChannelRefused
+        | AuthError::ActivationUnconfirmed => SCARD_E_NO_ACCESS,
         AuthError::RetryFloor(refusal) => retry_floor_refusal_status(*refusal),
         AuthError::Transport(_)
         | AuthError::Outcome(_)
@@ -1039,6 +1042,14 @@ fn reverify_cached_pin1(
             clear_pin_state(pin1_authenticated);
             Err(retry_floor_refusal_status(refusal))
         }
+        Err(
+            AuthError::ActivationRequired(_)
+            | AuthError::ActivationChannelRefused
+            | AuthError::ActivationUnconfirmed,
+        ) => {
+            clear_pin_state(pin1_authenticated);
+            Err(SCARD_E_NO_ACCESS)
+        }
         Err(err @ (AuthError::Transport(_) | AuthError::Outcome(_))) => {
             let _ = with_pin_safety(|cache| checkout.restore_after_unanswered(cache));
             reset_card_state(pin1_authenticated);
@@ -1498,7 +1509,12 @@ fn map_verify_outcome<E: core::fmt::Debug>(
             reset_local_ctx_state(ctx);
             (SCARD_E_UNSUPPORTED_FEATURE, None)
         }
-        Err(AuthError::Pin2ChangeRequired) => {
+        Err(
+            AuthError::Pin2ChangeRequired
+            | AuthError::ActivationRequired(_)
+            | AuthError::ActivationChannelRefused
+            | AuthError::ActivationUnconfirmed,
+        ) => {
             reset_local_ctx_state(ctx);
             (SCARD_E_NO_ACCESS, None)
         }
@@ -3815,6 +3831,29 @@ mod tests {
                 (SCARD_W_CHV_BLOCKED, None)
             );
             assert!(!v6_ctx.pin1_authenticated);
+        }
+
+        #[test]
+        fn activation_refusals_clear_authentication_without_reporting_wrong_pin() {
+            for caller in [VerifyCaller::AuthenticatePin, VerifyCaller::AuthenticateEx] {
+                for error in [
+                    AuthError::<&str>::ActivationRequired(PinSlot::Pin1),
+                    AuthError::ActivationRequired(PinSlot::Pin2),
+                    AuthError::ActivationUnconfirmed,
+                    AuthError::ActivationChannelRefused,
+                ] {
+                    let mut ctx = test_ctx(true);
+                    assert_eq!(
+                        crate::manage_error_answer(&error),
+                        crate::ffi::SCARD_E_NO_ACCESS
+                    );
+                    assert_eq!(
+                        map_verify_outcome(&mut ctx, PinSlot::Pin1, caller, Err(error)),
+                        (crate::ffi::SCARD_E_NO_ACCESS, None)
+                    );
+                    assert!(!ctx.pin1_authenticated);
+                }
+            }
         }
 
         #[test]

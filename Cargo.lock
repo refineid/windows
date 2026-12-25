@@ -637,6 +637,7 @@ dependencies = [
  "hmac",
  "refineid-apdu",
  "refineid-ber",
+ "refineid-cms",
  "refineid-pkcs15",
  "sha2",
  "subtle",
@@ -676,6 +677,7 @@ dependencies = [
  "refineid-atr",
  "refineid-auth",
  "refineid-cms",
+ "refineid-emrtd",
  "refineid-pace",
  "refineid-pcsc",
  "refineid-pkcs15",
@@ -742,6 +744,18 @@ dependencies = [
  "spki",
  "x509-cert",
  "zeroize",
+]
+
+[[package]]
+name = "refineid-emrtd"
+version = "26.12.25"
+dependencies = [
+ "refineid-apdu",
+ "refineid-ber",
+ "refineid-cms",
+ "refineid-digest",
+ "refineid-pace",
+ "refineid-pkcs15",
 ]
 
 [[package]]
