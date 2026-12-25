@@ -52,7 +52,7 @@ The `Upgrade` table has two rows for the package's UpgradeCode:
 
 | What | How |
 |---|---|
-| `System32\refineid_minidriver.dll`, `Program Files\RefineID\refineid-agent.exe`, and the driver package's INF and catalog | `File` rows of the package's components |
+| `System32\refineid_minidriver.dll`, `Program Files\RefineID\refineid-agent.exe`, `Program Files\RefineID\refineid_pkcs11.dll` and the optional driver package's INF and catalog | `File` rows of the package's components |
 | The Calais registrations the package authors (`crates/refineid-msi/src/cards.rs`) | their `Registry` values, and a `Registry` row with name `-` per key, which removes the key with every value and subkey |
 | Every other Calais registration whose `80000001` names `refineid_minidriver.dll`, in both registry views | the Card Module's `RefineIdRemoveCardRegistrations` (`crates/refineid-minidriver/src/card_registrations.rs`), before the files go |
 | The `RefineIDAgent` value under `HKLM\...\CurrentVersion\Run`, which starts the agent at every sign-in | its `Registry` row |

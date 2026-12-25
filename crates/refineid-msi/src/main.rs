@@ -40,6 +40,9 @@ mod windows_main {
     /// The per-user agent's file name, under `Program Files\RefineID`.
     const AGENT_FILE: &str = "refineid-agent.exe";
 
+    /// The native Firefox module, beside the agent.
+    const PKCS11_FILE: &str = "refineid_pkcs11.dll";
+
     /// Where Windows starts a program at every user's sign-in, and removes
     /// it from with the package. The agent stays in the user's session and
     /// ends with it; no service runs.
@@ -168,6 +171,7 @@ mod windows_main {
         architecture: Architecture,
         minidriver: PathBuf,
         agent: PathBuf,
+        pkcs11: PathBuf,
         driver_package: Option<PathBuf>,
         output: PathBuf,
         version: Version,
@@ -175,7 +179,7 @@ mod windows_main {
 
     fn usage() -> String {
         "usage: refineid-msi --architecture <x64|arm64> --minidriver <path> \
-         --agent <path> [--driver-package <directory>] \
+         --agent <path> --pkcs11 <path> [--driver-package <directory>] \
          --output <path> --version <YY.M.D.HHMM>\n       \
          refineid-msi --write-inf <path> --version <YY.M.D.HHMM>"
             .to_owned()
@@ -185,6 +189,7 @@ mod windows_main {
         let mut architecture = None;
         let mut minidriver = None;
         let mut agent = None;
+        let mut pkcs11 = None;
         let mut driver_package = None;
         let mut write_inf = None;
         let mut output = None;
@@ -206,6 +211,7 @@ mod windows_main {
                 }
                 "--minidriver" => minidriver = Some(PathBuf::from(value()?)),
                 "--agent" => agent = Some(PathBuf::from(value()?)),
+                "--pkcs11" => pkcs11 = Some(PathBuf::from(value()?)),
                 "--driver-package" => driver_package = Some(PathBuf::from(value()?)),
                 "--write-inf" => write_inf = Some(PathBuf::from(value()?)),
                 "--output" => output = Some(PathBuf::from(value()?)),
@@ -224,6 +230,7 @@ mod windows_main {
             architecture: architecture.ok_or_else(|| format!("--architecture\n{}", usage()))?,
             minidriver: minidriver.ok_or_else(|| format!("--minidriver\n{}", usage()))?,
             agent: agent.ok_or_else(|| format!("--agent\n{}", usage()))?,
+            pkcs11: pkcs11.ok_or_else(|| format!("--pkcs11\n{}", usage()))?,
             driver_package,
             output: output.ok_or_else(|| format!("--output\n{}", usage()))?,
             version,
@@ -389,6 +396,11 @@ mod windows_main {
                 key: "AgentExe",
                 name: AGENT_FILE,
                 source: &arguments.agent,
+            },
+            pkcs11: SystemFile {
+                key: "Pkcs11Dll",
+                name: PKCS11_FILE,
+                source: &arguments.pkcs11,
             },
             driver_package,
             registry: &registry,

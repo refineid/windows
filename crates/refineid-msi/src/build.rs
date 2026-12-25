@@ -20,6 +20,8 @@ const CABINET_NAME: &str = "payload.cab";
 const COMPONENT_FILE: &str = "MinidriverDll";
 /// The component holding the per-user agent.
 const COMPONENT_AGENT: &str = "AgentExe";
+/// The native PKCS#11 library, loaded by explicit path from Program Files.
+const COMPONENT_PKCS11: &str = "Pkcs11Dll";
 /// The Program Files directory of the machine's own architecture.
 const PROGRAM_FILES_DIRECTORY: &str = "ProgramFiles64Folder";
 /// The product's directory under Program Files; only administrators write
@@ -437,6 +439,8 @@ pub struct Package<'a> {
     /// The per-user agent, installed under Program Files and started at
     /// every sign-in.
     pub agent: SystemFile<'a>,
+    /// The Firefox / NSS module, installed beside the agent.
+    pub pkcs11: SystemFile<'a>,
     /// The driver package, installed beside the agent, when one is
     /// supplied.
     pub driver_package: Option<DriverPackage<'a>>,
@@ -789,6 +793,12 @@ fn component_rows<'a>(package: &Package<'a>, first_registry_key: &'a str) -> Vec
             key_path: package.agent.key,
         },
         ComponentRow {
+            component: COMPONENT_PKCS11,
+            directory: PRODUCT_DIRECTORY,
+            attributes: schema::COMPONENT_64BIT,
+            key_path: package.pkcs11.key,
+        },
+        ComponentRow {
             component: COMPONENT_REGISTRY,
             directory: SYSTEM_DIRECTORY,
             attributes: schema::COMPONENT_64BIT | schema::COMPONENT_REGISTRY_KEY_PATH,
@@ -872,6 +882,10 @@ fn payload<'a>(package: &Package<'a>) -> Vec<PayloadEntry<'a>> {
         PayloadEntry {
             file: package.agent,
             component: COMPONENT_AGENT,
+        },
+        PayloadEntry {
+            file: package.pkcs11,
+            component: COMPONENT_PKCS11,
         },
     ];
     if let Some(driver) = package.driver_package {
