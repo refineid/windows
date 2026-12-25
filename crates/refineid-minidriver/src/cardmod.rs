@@ -189,7 +189,7 @@ impl ContainerDescriptor {
     }
 }
 
-/// The full card model built once at `CardAcquireContext`: the
+/// The current snapshot for one card identity: the
 /// containers the card exposes plus the `cmapfile` records the Base
 /// CSP reads to enumerate them.
 #[derive(Clone, Debug)]
@@ -201,6 +201,19 @@ pub(crate) struct CardCapabilityModel {
 }
 
 impl CardCapabilityModel {
+    /// Only a fresh observation of this card may inherit its virtual map.
+    /// A CSP cache lookup can synchronously re-enter `CardReadFile(cardcf)`.
+    /// Keep refresh independent of `CARD_DATA` and its callbacks while the
+    /// context is locked. The observed containers decide which records survive.
+    pub(crate) fn refreshed(&self, mut observed: Self) -> Option<Self> {
+        if self.card_id != observed.card_id {
+            return None;
+        }
+        observed.cmapfile_records.clone_from(&self.cmapfile_records);
+        observed.apply_records_to_containers();
+        Some(observed)
+    }
+
     pub(crate) fn readiness(&self) -> AuthenticationReadiness {
         if self.containers.is_empty() {
             AuthenticationReadiness::AwaitingActivation
@@ -791,6 +804,34 @@ mod tests {
         assert_eq!(container.reported_sig_bits, 384);
         assert_eq!(container.reported_keyex_bits, 0);
         assert_eq!(container.key_alg.signature_len(), 96);
+    }
+
+    #[test]
+    fn refresh_preserves_only_the_same_cards_live_containers() {
+        let signature = qualified_signature_container(
+            b"certificate".to_vec(),
+            KeyAlgorithm::Rsa {
+                bits: RSA_3072_BITS,
+            },
+        )
+        .expect("valid descriptor");
+        let mut live = CardCapabilityModel {
+            profile: None,
+            card_id: CardId::of_authentication_certificate(b"same card"),
+            cmapfile_records: super::CardModel::default_cmapfile_records(core::slice::from_ref(
+                &signature,
+            )),
+            containers: vec![signature],
+        };
+        let mut setup = live.clone();
+        setup.containers.clear();
+        let hidden = live.refreshed(setup).expect("same card");
+        assert!(crate::synth_cmapfile(&hidden).is_empty());
+        assert!(crate::container_file_bytes(&hidden, "ksc01").is_none());
+        let ready = hidden.refreshed(live.clone()).expect("same card");
+        assert_eq!(crate::synth_cmapfile(&ready), crate::synth_cmapfile(&live));
+        live.card_id = CardId::of_authentication_certificate(b"different card");
+        assert!(ready.refreshed(live).is_none());
     }
 
     #[test]

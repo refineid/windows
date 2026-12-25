@@ -1905,17 +1905,16 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
     let updated = LocalAuthentication::read(transport, AuthenticationFile::Primary)
         .ok()
         .and_then(|leaf| CardModel::build_card_model(leaf, transport));
-    let Some(mut updated) = updated else {
+    let Some(observed) = updated else {
         transport.invalidate_h_card();
         return Err(SCARD_F_INTERNAL_ERROR);
     };
-    if updated.card_id != ctx.card.card_id {
+    let Some(updated) = ctx.card.refreshed(observed) else {
         transport.invalidate_h_card();
         return Err(SCARD_E_INVALID_HANDLE);
-    }
+    };
     drop(transaction);
     drop(slot);
-    CardModel::apply_cache(cd, &mut updated);
     ctx.card = updated;
     Ok(())
 }

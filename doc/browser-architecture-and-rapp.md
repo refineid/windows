@@ -94,6 +94,20 @@ decision at acquisition. If only a protected channel can read a card and
 the provider returns no certificate, the watcher defers cleanup until a
 readable inventory. It never requests a CAN for cleanup.
 
+Windows can replace the PC/SC handle while the card stays in the reader.
+On a new handle the Card Module reads the document again and checks its
+`CardId` before carrying over the current context's virtual container map.
+Only containers offered by the new observation survive. The CSP cache
+lookup runs at acquisition. A lookup inside a locked `cardcf` read can
+call back into that same read and block Windows certificate propagation.
+
+To check recovery, keep the card inserted and open a second shared PC/SC
+handle. Give the existing card context the second handle, read `cardcf`
+twice and count CSP cache lookups after acquisition. Both reads must
+finish with the same revision and zero lookups. Confirm that silent
+Windows key opens for both published containers still complete. A setup
+card must keep its empty map across the same handle change.
+
 ### Why PKCS#11 Does NOT Wrap the Minidriver
 1. **Severe Impedance Mismatch**: PKCS#11 (Cryptoki) has stateful session semantics
    (`C_OpenSession`, `C_Login`, `C_FindObjectsInit`, `C_SignInit`, token flags, object
