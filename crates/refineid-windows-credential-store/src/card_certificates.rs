@@ -9,7 +9,9 @@
 //! card's entries stand only while that card is in a reader of this
 //! computer (Windows STPA W-R-22): the agent, started at every sign-in,
 //! removes every entry whose card is not in a reader when it starts, and
-//! again whenever a card leaves.
+//! again whenever a card leaves. A complete inventory also reports gaps
+//! between readable cards and Personal. The watcher may repair a persistent
+//! gap from the same insertion's KSP store after checking Core readiness.
 //!
 //! An entry is FINEID's only when all three of these hold, and every other
 //! entry is neither read further nor touched:
@@ -110,23 +112,34 @@ pub fn is_fineid_entry(provider: &str, container: &str, certificate: &[u8]) -> b
             .any(|window| window == DVV_ARC_DER)
 }
 
-/// A certificate's DER as a card holds it or the Personal store keeps it:
-/// transit bytes, compared whole and never parsed here.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardCertificate(Vec<u8>);
+/// Decode once at the provider or store boundary. Compare certificate fields.
+pub use refineid_cms::x509::OwnedCert as CardCertificate;
 
-impl CardCertificate {
-    /// The certificate whose DER is `der`.
-    #[must_use]
-    pub const fn new(der: Vec<u8>) -> Self {
-        Self(der)
-    }
-
-    /// The certificate's DER.
-    #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
+#[cfg(test)]
+pub(crate) fn sample_leaf(text: &str) -> CardCertificate {
+    use refineid_cms::{
+        oid::known::CERTIFICATE_POLICIES,
+        testkit::{OBJECT_IDENTIFIER, SEQUENCE, extension, tlv},
+    };
+    use refineid_doc_sign::testkit::{CertificateSpec, TestCurve, TestKey, certificate, day};
+    const LAST_FIXTURE_DAY: u8 = 28;
+    let key = TestKey::derive(TestCurve::P256, b"card store fixtures");
+    let policy = tlv(
+        SEQUENCE,
+        &tlv(
+            SEQUENCE,
+            &tlv(OBJECT_IDENTIFIER, tests::DVV_TEST_POLICY_DER),
+        ),
+    );
+    let spec = CertificateSpec {
+        serial: 1,
+        subject: text,
+        issuer: text,
+        not_before: day(1),
+        not_after: day(LAST_FIXTURE_DAY),
+        extensions: vec![extension(CERTIFICATE_POLICIES, false, &policy)],
+    };
+    CardCertificate::from_der(&certificate(&spec, &key, &key)).expect("fixture certificate")
 }
 
 /// A reader's name as PC/SC reports it.
@@ -227,6 +240,31 @@ pub trait CardReaders {
     fn certificates(&mut self, reader: &ReaderName, card: &AnswerToReset) -> CardRead;
 }
 
+/// A Personal entry already identified by its provider, container and DVV arc.
+/// An unsupported certificate can only be retired. A card presenting one
+/// yields `CardRead::Unread` and defers the whole pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredEntry {
+    /// A certificate understood by Core.
+    Parsed(CardCertificate),
+    /// Identity for cleanup only. Never a source for publication.
+    Unsupported(refineid_digest::Sha256),
+}
+
+impl StoredEntry {
+    #[cfg(windows)]
+    fn identify(der: &[u8]) -> Self {
+        CardCertificate::from_der(der).map_or_else(
+            |_| Self::Unsupported(refineid_digest::Sha256::of(der)),
+            Self::Parsed,
+        )
+    }
+
+    fn matches(&self, cert: &CardCertificate) -> bool {
+        matches!(self, Self::Parsed(leaf) if leaf == cert)
+    }
+}
+
 /// The FINEID entries of a certificate store.
 pub trait FineidEntries {
     /// A store failure.
@@ -236,19 +274,35 @@ pub trait FineidEntries {
     ///
     /// # Errors
     /// The store cannot be read.
-    fn certificates(&mut self) -> Result<Vec<CardCertificate>, Self::Error>;
+    fn certificates(&mut self) -> Result<Vec<StoredEntry>, Self::Error>;
 
     /// Removes every FINEID entry whose certificate is `certificate`, and
     /// returns how many it removed.
     ///
     /// # Errors
     /// The store refused a removal.
-    fn remove(&mut self, certificate: &CardCertificate) -> Result<usize, Self::Error>;
+    fn remove(&mut self, certificate: &StoredEntry) -> Result<usize, Self::Error>;
 }
 
 /// How many times one pass judges before it leaves the decision to the
 /// next: it judges again only when a card arrived or left while it judged.
 pub const JUDGEMENTS_PER_PASS: usize = 3;
+
+/// Provider certificates absent from Personal for one specific insertion.
+/// Only a fully read inventory can produce this evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropagationGap {
+    pub(crate) reader: ReaderReading,
+    pub(crate) missing: Vec<CardCertificate>,
+}
+
+impl PropagationGap {
+    /// Require a nonzero PC/SC generation. An ATR alone cannot prove continuity.
+    #[must_use]
+    pub fn applies_to(&self, reader: &ReaderReading) -> bool {
+        reader.card_events != 0 && self.reader == *reader
+    }
+}
 
 /// What a pass did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,6 +311,8 @@ pub enum Pass {
     Judged {
         /// The entries it removed.
         removed: usize,
+        /// Card entries still missing after enumerating the store.
+        gaps: Vec<PropagationGap>,
         /// The reading it judged by.
         readers: ReadersReading,
     },
@@ -305,7 +361,7 @@ where
                 continue;
             };
             match readers.certificates(&reader.name, card) {
-                CardRead::Certificates(certificates) => on_cards.extend(certificates),
+                CardRead::Certificates(certificates) => on_cards.push((reader, certificates)),
                 CardRead::NotServed => {}
                 CardRead::AwaitingActivation => setup.push((&reader.name, card)),
                 CardRead::Unread => {
@@ -315,14 +371,29 @@ where
                 }
             }
         }
-        let absent: Vec<CardCertificate> = entries
-            .certificates()?
+        let stored = entries.certificates()?;
+        let absent: Vec<_> = stored
+            .iter()
+            .filter(|certificate| {
+                !on_cards
+                    .iter()
+                    .any(|(_, card)| card.iter().any(|cert| certificate.matches(cert)))
+            })
+            .collect();
+        let gaps = on_cards
             .into_iter()
-            .filter(|certificate| !on_cards.contains(certificate))
+            .filter_map(|(reader, mut missing)| {
+                missing.retain(|cert| !stored.iter().any(|entry| entry.matches(cert)));
+                (!missing.is_empty() && reader.card_events != 0).then(|| PropagationGap {
+                    reader: reader.clone(),
+                    missing,
+                })
+            })
             .collect();
         if absent.is_empty() {
             return Ok(Pass::Judged {
                 removed: 0,
+                gaps,
                 readers: before,
             });
         }
@@ -338,11 +409,12 @@ where
             continue;
         }
         let mut removed = 0;
-        for certificate in &absent {
+        for certificate in absent {
             removed += entries.remove(certificate)?;
         }
         return Ok(Pass::Judged {
             removed,
+            gaps,
             readers: before,
         });
     }
@@ -375,11 +447,11 @@ impl PersonalCardEntries {
 impl FineidEntries for PersonalCardEntries {
     type Error = CredentialStoreError;
 
-    fn certificates(&mut self) -> Result<Vec<CardCertificate>, Self::Error> {
+    fn certificates(&mut self) -> Result<Vec<StoredEntry>, Self::Error> {
         Ok(fineid_certificates_in(&self.0, &is_fineid_entry))
     }
 
-    fn remove(&mut self, certificate: &CardCertificate) -> Result<usize, Self::Error> {
+    fn remove(&mut self, certificate: &StoredEntry) -> Result<usize, Self::Error> {
         remove_fineid_entries(&self.0, &is_fineid_entry, certificate)
     }
 }
@@ -394,7 +466,7 @@ type EntryFilter = dyn Fn(&str, &str, &[u8]) -> bool;
 fn try_for_each_fineid_entry<E>(
     store: &CertStore,
     is_fineid: &EntryFilter,
-    mut visit: impl for<'a> FnMut(crate::win_store::CertContext<'a>, &'a [u8]) -> Result<(), E>,
+    mut visit: impl for<'a> FnMut(crate::win_store::CertContext<'a>, StoredEntry) -> Result<(), E>,
 ) -> Result<(), E> {
     store.try_for_each(|context| {
         let Some((provider, container)) = context.key_provider_info() else {
@@ -404,19 +476,19 @@ fn try_for_each_fineid_entry<E>(
         if certificate.is_empty() || !is_fineid(&provider, &container, certificate) {
             return Ok(());
         }
-        visit(context, certificate)
+        visit(context, StoredEntry::identify(certificate))
     })
 }
 
 /// The certificates of the FINEID entries of the open `store`.
 #[cfg(windows)]
-fn fineid_certificates_in(store: &CertStore, is_fineid: &EntryFilter) -> Vec<CardCertificate> {
+fn fineid_certificates_in(store: &CertStore, is_fineid: &EntryFilter) -> Vec<StoredEntry> {
     let mut certificates = Vec::new();
     let Ok(()) = try_for_each_fineid_entry::<core::convert::Infallible>(
         store,
         is_fineid,
         |_context, certificate| {
-            certificates.push(CardCertificate::new(certificate.to_vec()));
+            certificates.push(certificate);
             Ok(())
         },
     );
@@ -429,11 +501,11 @@ fn fineid_certificates_in(store: &CertStore, is_fineid: &EntryFilter) -> Vec<Car
 fn remove_fineid_entries(
     store: &CertStore,
     is_fineid: &EntryFilter,
-    certificate: &CardCertificate,
+    certificate: &StoredEntry,
 ) -> Result<usize, CredentialStoreError> {
     let mut removed = 0;
-    try_for_each_fineid_entry(store, is_fineid, |context, der| {
-        if der != certificate.as_bytes() {
+    try_for_each_fineid_entry(store, is_fineid, |context, stored| {
+        if &stored != certificate {
             return Ok(());
         }
         context.delete_duplicated()?;
@@ -456,7 +528,7 @@ mod tests {
     /// The DER body of 1.2.246.517.99.10.352.1, the policy of the
     /// `DVV TEST Certificates - G5E` CA's end-entity certificates, as such a
     /// certificate carries it (X.690 section 8.19).
-    const DVV_TEST_POLICY_DER: &[u8] = b"\x2a\x81\x76\x84\x05\x63\x0a\x82\x60\x01";
+    pub(super) const DVV_TEST_POLICY_DER: &[u8] = b"\x2a\x81\x76\x84\x05\x63\x0a\x82\x60\x01";
     /// The DER body of 1.2.246.517.1.10.352.1, the policy of the
     /// `DVV Citizen Certificates - G4E` CA's end-entity certificates.
     const DVV_CITIZEN_POLICY_DER: &[u8] = b"\x2a\x81\x76\x84\x05\x01\x0a\x82\x60\x01";
@@ -479,7 +551,7 @@ mod tests {
     }
 
     fn certificate(text: &str) -> CardCertificate {
-        CardCertificate::new(text.as_bytes().to_vec())
+        sample_leaf(text)
     }
 
     fn atr(text: &str) -> AnswerToReset {
@@ -546,13 +618,18 @@ mod tests {
     impl FineidEntries for FakeStore {
         type Error = ();
 
-        fn certificates(&mut self) -> Result<Vec<CardCertificate>, ()> {
-            Ok(self.entries.clone())
+        fn certificates(&mut self) -> Result<Vec<StoredEntry>, ()> {
+            Ok(self
+                .entries
+                .iter()
+                .cloned()
+                .map(StoredEntry::Parsed)
+                .collect())
         }
 
-        fn remove(&mut self, certificate: &CardCertificate) -> Result<usize, ()> {
+        fn remove(&mut self, certificate: &StoredEntry) -> Result<usize, ()> {
             let before = self.entries.len();
-            self.entries.retain(|entry| entry != certificate);
+            self.entries.retain(|entry| !certificate.matches(entry));
             Ok(before - self.entries.len())
         }
     }
@@ -822,6 +899,36 @@ mod tests {
     }
 
     #[test]
+    fn only_a_known_insertion_reports_missing_provider_leaves() {
+        let auth = certificate("authentication");
+        let sign = certificate("signing");
+        for events in [0, EVENTS] {
+            let slot = reader(READER, events, Some("active"));
+            let mut cards = FakeReaders::new(
+                vec![readers(vec![slot.clone()])],
+                vec![(
+                    "active",
+                    CardRead::Certificates(vec![auth.clone(), sign.clone()]),
+                )],
+            );
+            let mut entries = store(&["signing"]);
+            let Pass::Judged { gaps, .. } =
+                remove_entries_of_absent_cards(&mut cards, &mut entries).expect("store")
+            else {
+                panic!("known inventory")
+            };
+            if events == 0 {
+                assert!(gaps.is_empty());
+            } else {
+                assert_eq!(gaps.len(), 1);
+                assert_eq!(gaps[0].missing, vec![auth.clone()]);
+                assert!(gaps[0].applies_to(&slot));
+                assert!(!gaps[0].applies_to(&reader(READER, EVENTS + ONE_EVENT, Some("active"))));
+            }
+        }
+    }
+
+    #[test]
     fn readings_compare_in_name_order() {
         let one = ReadersReading::new(vec![
             reader(READER, EVENTS, None),
@@ -849,7 +956,7 @@ mod tests {
         /// A synthetic certificate standing in for another vendor's.
         const OTHER: &[u8] = include_bytes!("../../refineid-rapp-cli/src/mock_ca.der");
         /// The provider both carry.
-        const PROVIDER: &str = "Microsoft Base Smart Card Crypto Provider";
+        const PROVIDER: &str = "Microsoft Smart Card Key Storage Provider";
         /// The container of the entry the test removes.
         const SWEPT_CONTAINER: &str = FINEID_QUALIFIED_CONTAINER;
         /// The container of the entry it must leave.
@@ -898,18 +1005,112 @@ mod tests {
         }
 
         #[test]
+        fn recovery_requires_current_leaf_and_never_replaces_a_concurrent_entry() {
+            use crate::card_propagation::copy_missing;
+            const BEFORE_FIRST_WRITE: usize = 1;
+            const BEFORE_SECOND_WRITE: usize = 3;
+            let source = CertStore::open_memory().expect("source");
+            let destination = CertStore::open_memory().expect("destination");
+            let auth = sample_leaf("auth");
+            let sign = sample_leaf("sign");
+            let missing = [auth.clone(), sign.clone()];
+            add(&source, &auth.to_der(), FINEID_AUTHENTICATION_CONTAINER);
+            add(&source, &sign.to_der(), FINEID_QUALIFIED_CONTAINER);
+            add(&source, OTHER, OTHER_CONTAINER);
+            assert!(!copy_missing(
+                &source,
+                &destination,
+                &sample_leaf("replaced"),
+                &missing,
+                &mut || true
+            ));
+            assert!(!copy_missing(
+                &source,
+                &destination,
+                &auth,
+                &missing,
+                &mut || false
+            ));
+            assert_eq!(count(&destination), 0);
+            // Insertion or policy changes immediately after either write.
+            for permitted in [BEFORE_FIRST_WRITE, BEFORE_SECOND_WRITE] {
+                let mut checks = 0;
+                assert!(!copy_missing(
+                    &source,
+                    &destination,
+                    &auth,
+                    &missing,
+                    &mut || {
+                        checks += 1;
+                        checks <= permitted
+                    }
+                ));
+                assert_eq!(checks, permitted + 1);
+                assert_eq!(count(&destination), 0);
+            }
+            let ambiguous = CertStore::open_memory().expect("ambiguous");
+            for name in ["auth", "other"] {
+                add(
+                    &ambiguous,
+                    &sample_leaf(name).to_der(),
+                    FINEID_AUTHENTICATION_CONTAINER,
+                );
+            }
+            add(&ambiguous, &sign.to_der(), FINEID_QUALIFIED_CONTAINER);
+            assert!(!copy_missing(
+                &ambiguous,
+                &destination,
+                &auth,
+                core::slice::from_ref(&sign),
+                &mut || true
+            ));
+            assert_eq!(count(&destination), 0);
+            assert!(ambiguous.close_checked());
+            // Another writer got there first. Even a different mapping must survive.
+            add(&destination, &sign.to_der(), OTHER_CONTAINER);
+            assert!(copy_missing(
+                &source,
+                &destination,
+                &auth,
+                &missing,
+                &mut || true
+            ));
+            assert!(copy_missing(
+                &source,
+                &destination,
+                &auth,
+                &missing,
+                &mut || true
+            ));
+            assert_eq!(count(&destination), missing.len());
+            assert_eq!(
+                fineid_certificates_in(&destination, &is_fineid_entry),
+                vec![StoredEntry::Parsed(auth)]
+            );
+            assert!(source.close_checked() && destination.close_checked());
+        }
+
+        #[test]
+        fn unsupported_store_identity_cannot_supply_a_card_certificate() {
+            let entry = StoredEntry::identify(b"unsupported");
+            assert!(matches!(entry, StoredEntry::Unsupported(_)));
+            assert!(!entry.matches(&sample_leaf("auth")));
+            assert_ne!(entry, StoredEntry::identify(b"other"));
+        }
+
+        #[test]
         fn only_the_fineid_entry_with_the_certificate_goes() {
             let store = CertStore::open_memory().expect("an in-memory store");
             add(&store, SWEPT, SWEPT_CONTAINER);
             add(&store, OTHER, OTHER_CONTAINER);
             let is_fineid = |_: &str, container: &str, _: &[u8]| container == SWEPT_CONTAINER;
 
-            let swept = CardCertificate::new(SWEPT.to_vec());
+            let swept = StoredEntry::identify(SWEPT);
             assert_eq!(
                 fineid_certificates_in(&store, &is_fineid),
                 vec![swept.clone()]
             );
-            let other = CardCertificate::new(OTHER.to_vec());
+            let other = StoredEntry::identify(OTHER);
             assert_eq!(
                 remove_fineid_entries(&store, &is_fineid, &other).expect("the store answers"),
                 0,
