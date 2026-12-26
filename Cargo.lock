@@ -1040,7 +1040,8 @@ dependencies = [
 name = "refineid-windows-driver-probe"
 version = "26.12.26"
 dependencies = [
- "pcsc",
+ "refineid-pcsc",
+ "refineid-windows-credential-store",
  "windows-sys 0.101.0",
 ]
 

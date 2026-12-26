@@ -27,9 +27,21 @@ impl Reconnect {
     #[must_use]
     pub fn observe() -> Self {
         let resource = status(w!("SCardSvr")).map(|state| state.dwCurrentState);
-        let installer = status(w!("msiserver")).map(|state| state.dwControlsAccepted);
-        decide(resource, installer)
+        decide(resource, installer_controls())
     }
+}
+
+fn installer_controls() -> Option<u32> {
+    status(w!("msiserver")).map(|state| state.dwControlsAccepted)
+}
+
+/// A setup hint needs positive evidence that Windows Installer is idle.
+///
+/// A running resource manager alone can justify reconnecting an existing
+/// watcher, but cannot rule out an installer replacing the bindings.
+#[must_use]
+pub fn installer_idle() -> bool {
+    decide(None, installer_controls()) == Reconnect::Connect
 }
 
 // Microsoft Learn, "_MSIExecute Mutex": an executing installer accepts

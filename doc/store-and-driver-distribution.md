@@ -5,9 +5,41 @@ the minidriver, the Firefox PKCS#11 module and the certificate watcher.
 Document verification works without the driver. Test Remote Reader
 separately with a compatible phone and card.
 
+## Choose the Store route before promotion
+
+The UI and the native components have separate installers.
+The driver MSI alone does not install WinUI.
+
+- **MSIX app.** Associate the app with its Partner Center identity. Keep
+  verification usable on its own. Leave `DriverRelease.json` blank until
+  Microsoft confirms the permitted acquisition route. If a separate
+  driver product is approved in the Store, prefer opening its Store
+  listing so the Store handles acquisition.
+- **Standalone PC installer.** [Policy §10.2.9](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies)
+  allows eligible PC apps to submit versioned HTTPS installer URLs.
+  For one install, first build a complete offline package including WinUI,
+  its runtime and the native components. Submit immutable ARM64 and x64
+  URLs together, replacing the URLs with each new submission. Sign the
+  installer and every PE with a certificate chaining to a Microsoft
+  Trusted Root Program CA. Validate an unattended install and upgrade.
+  [The Store runs MSI with `/qn`](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msi/upload-app-packages).
+  Windows may prompt for elevation. Test uninstall and Start menu discovery
+  using the [certification checklist](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msi/app-certification-process).
+
+Ask Partner Center how it classifies the user-mode Card Module and
+whether either route is eligible. [Sections 10.1.5 and 10.2.4](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies)
+exclude third-party drivers from the add-on permission and generally
+restrict driver dependencies, with case-by-case consideration for WHCP
+certification. Disclose dependencies in certification notes and primary
+dependencies at the start of the listing. Signing and an immutable URL
+alone do not authorize an in-app driver download.
+
+See [Windows release checks](windows-release-checks.md) for reviewer
+instructions and the feature test matrix.
+
 ## Two download channels
 
-The app offers the missing driver for the native OS. An x64 app running
+With a download channel enabled, the app offers a missing driver for the native OS. An x64 app running
 on Windows on Arm selects ARM64. Unsupported systems show no action.
 The user chooses where to save the verified MSI and starts it separately.
 
@@ -25,7 +57,7 @@ The user chooses where to save the verified MSI and starts it separately.
 
 ## Stable releases
 
-1. Enable [immutable releases](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository).
+1. Confirm the distribution route above. Enable [immutable releases](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository).
    Limit draft editing to the release operator and freeze edits during
    promotion. GitHub verifies and publishes in separate requests. The
    workflow checks the assets again after publication, and the app

@@ -205,6 +205,8 @@ architecture-specific tool requirements, and cross-building the Windows target
 from macOS or Linux, and
 [doc/store-and-driver-distribution.md](doc/store-and-driver-distribution.md)
 for the Store app and the separate ARM64 and x64 driver downloads.
+The [release checks](doc/windows-release-checks.md) include two sample
+PDFs for testing verification without a reader or phone.
 
 Build the development Card Module for both supported architectures:
 

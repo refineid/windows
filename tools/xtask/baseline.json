@@ -32,6 +32,5 @@
   "crates/refineid-windows-credential-store/src/pairing.rs": 1,
   "crates/refineid-windows-credential-store/src/win_store.rs": 1,
   "crates/refineid-windows-doc-sign/src/http.rs": 29,
-  "crates/refineid-windows-doc-sign/src/verify.rs": 1,
-  "crates/refineid-windows-driver-probe/src/lib.rs": 2
+  "crates/refineid-windows-doc-sign/src/verify.rs": 1
 }
