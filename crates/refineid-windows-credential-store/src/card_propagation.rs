@@ -6,7 +6,8 @@
 //! Windows wins races: `CERT_STORE_ADD_NEW` cannot replace an existing entry.
 
 use crate::card_certificates::{
-    CardCertificate, FINEID_AUTHENTICATION_CONTAINER, PropagationGap, is_fineid_entry,
+    CardCertificate, FINEID_AUTHENTICATION_CONTAINER, FINEID_QUALIFIED_CONTAINER, PropagationGap,
+    ProviderPair, is_fineid_entry,
 };
 use crate::card_reading::provider_store;
 use crate::win_store::{CertStore, delete_duplicated_context, encode_wide};
@@ -25,7 +26,8 @@ use windows_sys::Win32::Security::Cryptography::{
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
-    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+    SERVICE_CONTINUE_PENDING, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING,
+    SERVICE_STATUS,
 };
 use windows_sys::core::w;
 
@@ -40,7 +42,22 @@ const fn policy_allows(status: u32, enabled: u32, size: u32) -> bool {
         || (status == ERROR_SUCCESS && size == DWORD_SIZE && enabled == 1)
 }
 
-fn propagation_running() -> bool {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Propagation {
+    Blocked,
+    Starting,
+    Running,
+}
+
+const fn service_state(state: u32) -> Propagation {
+    match state {
+        SERVICE_RUNNING => Propagation::Running,
+        SERVICE_START_PENDING | SERVICE_CONTINUE_PENDING => Propagation::Starting,
+        _ => Propagation::Blocked,
+    }
+}
+
+fn propagation() -> Propagation {
     let mut enabled = 0u32;
     let mut size = DWORD_SIZE;
     // SAFETY: static, terminated names and an output DWORD of the requested type.
@@ -56,43 +73,58 @@ fn propagation_running() -> bool {
         )
     };
     if !policy_allows(status, enabled, size) {
-        return false;
+        return Propagation::Blocked;
     }
     // SAFETY: query only. Each successful open has one close and status
     // remains writable through the call. Never start or restart the service.
     unsafe {
         let manager = OpenSCManagerW(core::ptr::null(), core::ptr::null(), SC_MANAGER_CONNECT);
         if manager.is_null() {
-            return false;
+            return Propagation::Blocked;
         }
         let service = OpenServiceW(manager, w!("CertPropSvc"), SERVICE_QUERY_STATUS);
         CloseServiceHandle(manager);
         if service.is_null() {
-            return false;
+            return Propagation::Blocked;
         }
         let mut state = SERVICE_STATUS::default();
         let ok = QueryServiceStatus(service, &raw mut state);
         CloseServiceHandle(service);
-        ok != 0 && state.dwCurrentState == SERVICE_RUNNING
+        if ok == 0 {
+            Propagation::Blocked
+        } else {
+            service_state(state.dwCurrentState)
+        }
     }
 }
 
 impl PropagationGap {
-    /// Recover only from the same reader and active Core document that
-    /// survived the watcher's propagation grace period. False requests a
+    /// Recover on the first stable pass, only for the same reader and
+    /// eligible Core document. False requests a
     /// fresh inventory. Service policy is never changed.
     #[must_use]
     pub fn recover(&self, bundle: &CertBundle, mut unchanged: impl FnMut() -> bool) -> bool {
-        if !propagation_running() {
-            return true;
+        match propagation() {
+            Propagation::Blocked => return true,
+            Propagation::Starting => return false,
+            Propagation::Running => {}
         }
         if !unchanged() {
             return false;
         }
-        let Some(source) = provider_store(&self.reader.name) else {
+        let Ok(destination) = CertStore::open_personal() else {
             return false;
         };
-        let Ok(destination) = CertStore::open_personal() else {
+        let mut current = || propagation() == Propagation::Running && unchanged();
+        if let Some(pair) = &self.pair {
+            return pair.publish(
+                &destination,
+                bundle.certificate(),
+                &self.missing,
+                &mut current,
+            );
+        }
+        let Some(source) = provider_store(&self.reader.name) else {
             return false;
         };
         copy_missing(
@@ -100,7 +132,7 @@ impl PropagationGap {
             &destination,
             bundle.certificate(),
             &self.missing,
-            &mut || propagation_running() && unchanged(),
+            &mut current,
         )
     }
 }
@@ -203,9 +235,39 @@ pub fn copy_missing(
     missing: &[CardCertificate],
     unchanged: &mut impl FnMut() -> bool,
 ) -> bool {
-    // Even when only a signing entry is missing, bind the provider's
-    // snapshot to Core's ready authentication identity for this insertion.
-    use crate::card_certificates::FINEID_QUALIFIED_CONTAINER;
+    let Ok(signing) = matching_signing(source, leaf) else {
+        return false;
+    };
+    publish(destination, leaf, signing.as_ref(), missing, unchanged)
+}
+
+impl ProviderPair {
+    pub(crate) fn matching(source: &CertStore, leaf: &CardCertificate) -> Option<Self> {
+        let signing = matching_signing(source, leaf).ok()??;
+        Some(Self {
+            authentication: leaf.clone(),
+            signing,
+        })
+    }
+
+    pub(crate) fn publish(
+        &self,
+        destination: &CertStore,
+        leaf: &CardCertificate,
+        missing: &[CardCertificate],
+        unchanged: &mut impl FnMut() -> bool,
+    ) -> bool {
+        &self.authentication == leaf
+            && publish(destination, leaf, Some(&self.signing), missing, unchanged)
+    }
+}
+
+/// Even when only signing is missing, require a unique authentication
+/// certificate matching the ready identity on the same insertion.
+fn matching_signing(
+    source: &CertStore,
+    leaf: &CardCertificate,
+) -> Result<Option<CardCertificate>, ()> {
     let mut auth = None;
     let mut signing = None;
     let result = source.try_for_each(|ctx| {
@@ -226,12 +288,23 @@ pub fn copy_missing(
         }
         Ok(())
     });
-    if result.is_err()
-        || auth.as_ref() != Some(leaf)
-        || signing.as_ref() == Some(leaf)
-        || missing
-            .iter()
-            .any(|cert| cert != leaf && Some(cert) != signing.as_ref())
+    result?;
+    if auth.as_ref() != Some(leaf) || signing.as_ref() == Some(leaf) {
+        return Err(());
+    }
+    Ok(signing)
+}
+
+fn publish(
+    destination: &CertStore,
+    leaf: &CardCertificate,
+    signing: Option<&CardCertificate>,
+    missing: &[CardCertificate],
+    unchanged: &mut impl FnMut() -> bool,
+) -> bool {
+    if missing
+        .iter()
+        .any(|cert| cert != leaf && Some(cert) != signing)
     {
         return false;
     }
@@ -265,11 +338,15 @@ mod tests {
     #[test]
     #[ignore = "requires a Windows contact reader with an activated FINEID card"]
     fn recover_inserted_card_into_isolated_store() {
-        use crate::card_certificates::{FINEID_QUALIFIED_CONTAINER, ReaderName};
+        use crate::card_certificates::ReaderName;
         const AUTH_AND_SIGNING: usize = 2;
         const IDEMPOTENCE_PASSES: usize = 2;
         let reader = ReaderName::new(std::env::var("REFINEID_TEST_READER").expect("reader"));
-        assert!(propagation_running(), "Windows propagation must be active");
+        assert_eq!(
+            propagation(),
+            Propagation::Running,
+            "Windows propagation must be active"
+        );
         let from_card = provider_store(&reader).expect("reader-scoped provider store");
         let mut leaves = Vec::new();
         let mut auth = None;
@@ -292,9 +369,10 @@ mod tests {
         let leaf = auth.expect("authentication certificate");
         assert_eq!(leaves.len(), AUTH_AND_SIGNING);
         let empty = CertStore::open_memory().expect("private store");
-        let fresh = provider_store(&reader).expect("second read");
+        let pair = ProviderPair::matching(&from_card, &leaf).expect("ready pair");
+        drop(from_card);
         for _ in 0..IDEMPOTENCE_PASSES {
-            assert!(copy_missing(&fresh, &empty, &leaf, &leaves, &mut || true));
+            assert!(pair.publish(&empty, &leaf, &leaves, &mut || true));
         }
         let mut found = 0;
         empty.for_each(|ctx| {
@@ -310,6 +388,18 @@ mod tests {
         });
         assert_eq!(found, leaves.len());
         assert!(empty.close_checked());
+    }
+
+    #[test]
+    fn starting_service_defers_the_first_scan_while_stopped_service_blocks_writes() {
+        use windows_sys::Win32::System::Services::SERVICE_STOPPED;
+        assert_eq!(service_state(SERVICE_START_PENDING), Propagation::Starting);
+        assert_eq!(
+            service_state(SERVICE_CONTINUE_PENDING),
+            Propagation::Starting
+        );
+        assert_eq!(service_state(SERVICE_STOPPED), Propagation::Blocked);
+        assert_eq!(service_state(SERVICE_RUNNING), Propagation::Running);
     }
 
     #[test]

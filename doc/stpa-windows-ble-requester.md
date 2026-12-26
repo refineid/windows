@@ -305,12 +305,12 @@ that has left it now finds none.
 
 **Missing Personal entries (W-R-22d).** On Windows 11 x64 the Microsoft
 smart card provider could read both certificates of a ready card while
-Personal stayed empty. The watcher allows six seconds for normal propagation
-and takes a fresh inventory. A different gap or insertion restarts the
-wait. An unread inventory discards pending recovery. For a persistent gap
-the watcher requires a nonzero PC/SC generation, Core's eligible bundle
-and a matching authentication certificate in the reader-specific KSP
-store. It checks propagation policy, service status and reader inventory
+Personal stayed empty. The watcher checks for gaps on the first scan.
+A ready card's reader-specific KSP snapshot can supply both links if the
+leaves are distinct and the authentication certificate matches Core's
+local observation. An incomplete snapshot falls back to individual
+container reads. No link survives the pass. Recovery requires a nonzero
+PC/SC generation and a fresh matching eligible bundle from Core. It checks propagation policy, service status and reader inventory
 before and after each addition. Windows cannot make a reader check atomic
 with a store write. On a detected change the watcher rolls back its own
 new contexts immediately and retries the inventory. An application can

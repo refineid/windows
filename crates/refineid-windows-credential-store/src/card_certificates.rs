@@ -215,12 +215,22 @@ impl ReadersReading {
     }
 }
 
+/// Two distinct non-CA leaves from one silent, reader-scoped provider
+/// snapshot, with the authentication leaf checked against Core.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderPair {
+    pub(crate) authentication: CardCertificate,
+    pub(crate) signing: CardCertificate,
+}
+
 /// What reading a card's certificates gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CardRead {
     /// The Card Module serves the card and Windows read these certificates
     /// from it.
     Certificates(Vec<CardCertificate>),
+    /// Both key links were validated in the same inventory pass.
+    Linked(ProviderPair),
     /// Setup-only document, confirmed by a counter-safe local activation check.
     AwaitingActivation,
     /// The Card Module does not serve the card, so it holds no FINEID entry.
@@ -294,6 +304,7 @@ pub const JUDGEMENTS_PER_PASS: usize = 3;
 pub struct PropagationGap {
     pub(crate) reader: ReaderReading,
     pub(crate) missing: Vec<CardCertificate>,
+    pub(crate) pair: Option<ProviderPair>,
 }
 
 impl PropagationGap {
@@ -361,7 +372,11 @@ where
                 continue;
             };
             match readers.certificates(&reader.name, card) {
-                CardRead::Certificates(certificates) => on_cards.push((reader, certificates)),
+                CardRead::Certificates(certificates) => on_cards.push((reader, certificates, None)),
+                CardRead::Linked(pair) => {
+                    let certificates = vec![pair.authentication.clone(), pair.signing.clone()];
+                    on_cards.push((reader, certificates, Some(pair)));
+                }
                 CardRead::NotServed => {}
                 CardRead::AwaitingActivation => setup.push((&reader.name, card)),
                 CardRead::Unread => {
@@ -377,16 +392,17 @@ where
             .filter(|certificate| {
                 !on_cards
                     .iter()
-                    .any(|(_, card)| card.iter().any(|cert| certificate.matches(cert)))
+                    .any(|(_, card, _)| card.iter().any(|cert| certificate.matches(cert)))
             })
             .collect();
         let gaps = on_cards
             .into_iter()
-            .filter_map(|(reader, mut missing)| {
+            .filter_map(|(reader, mut missing, pair)| {
                 missing.retain(|cert| !stored.iter().any(|entry| entry.matches(cert)));
                 (!missing.is_empty() && reader.card_events != 0).then(|| PropagationGap {
                     reader: reader.clone(),
                     missing,
+                    pair,
                 })
             })
             .collect();
@@ -908,7 +924,10 @@ mod tests {
                 vec![readers(vec![slot.clone()])],
                 vec![(
                     "active",
-                    CardRead::Certificates(vec![auth.clone(), sign.clone()]),
+                    CardRead::Linked(ProviderPair {
+                        authentication: auth.clone(),
+                        signing: sign.clone(),
+                    }),
                 )],
             );
             let mut entries = store(&["signing"]);
@@ -922,6 +941,7 @@ mod tests {
             } else {
                 assert_eq!(gaps.len(), 1);
                 assert_eq!(gaps[0].missing, vec![auth.clone()]);
+                assert_eq!(gaps[0].pair.as_ref().map(|p| &p.signing), Some(&sign));
                 assert!(gaps[0].applies_to(&slot));
                 assert!(!gaps[0].applies_to(&reader(READER, EVENTS + ONE_EVENT, Some("active"))));
             }
@@ -1002,6 +1022,33 @@ mod tests {
                 seen += 1;
             });
             seen
+        }
+
+        #[test]
+        fn first_pass_requires_complete_links_and_a_matching_fresh_bundle() {
+            let source = CertStore::open_memory().expect("source");
+            let destination = CertStore::open_memory().expect("destination");
+            let auth = sample_leaf("auth");
+            let sign = sample_leaf("sign");
+            let missing = [auth.clone(), sign.clone()];
+            add(&source, &auth.to_der(), FINEID_AUTHENTICATION_CONTAINER);
+            assert!(ProviderPair::matching(&source, &auth).is_none());
+            add(&source, &sign.to_der(), FINEID_QUALIFIED_CONTAINER);
+            let other = sample_leaf("other");
+            assert!(ProviderPair::matching(&source, &other).is_none());
+            let pair = ProviderPair::matching(&source, &auth).expect("pair");
+            assert!(source.close_checked());
+            assert!(!pair.publish(&destination, &other, &missing, &mut || true));
+            assert!(!pair.publish(&destination, &auth, &missing, &mut || false));
+            assert_eq!(count(&destination), 0);
+            add(&destination, &sign.to_der(), OTHER_CONTAINER);
+            assert!(pair.publish(&destination, &auth, &missing, &mut || true));
+            assert_eq!(count(&destination), missing.len());
+            assert_eq!(
+                fineid_certificates_in(&destination, &is_fineid_entry),
+                vec![StoredEntry::Parsed(auth)]
+            );
+            assert!(destination.close_checked());
         }
 
         #[test]
