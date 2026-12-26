@@ -79,13 +79,47 @@ fn retry_is_prompt_only_once_per_insertion() {
     assert_eq!(retry.pause(&next), READING_INTERVAL);
 }
 
+/// Check the empty store promptly and once more for delayed propagation.
+/// Each wait is interruptible by an insertion.
+#[derive(Default)]
+enum EmptyChecks {
+    #[default]
+    Prompt,
+    Delayed,
+    Done,
+}
+
+impl EmptyChecks {
+    const fn next_pause(&mut self) -> Option<Duration> {
+        match self {
+            Self::Prompt => {
+                *self = Self::Delayed;
+                Some(READING_INTERVAL)
+            }
+            Self::Delayed => {
+                *self = Self::Done;
+                Some(RETRY_PAUSE)
+            }
+            Self::Done => None,
+        }
+    }
+}
+
+#[test]
+fn empty_checks_are_prompt_then_delayed_then_idle() {
+    let mut checks = EmptyChecks::default();
+    assert_eq!(checks.next_pause(), Some(READING_INTERVAL));
+    assert_eq!(checks.next_pause(), Some(RETRY_PAUSE));
+    assert_eq!(checks.next_pause(), None);
+}
+
 /// Removes the entries of absent cards now, and again after every
 /// change of the readers.
 pub fn watch() {
     let mut readers = PcscReaders::default();
     let mut presentations = crate::card_cas::Presentations::default();
     let mut retry = Retry::default();
-    let mut already_empty = false;
+    let mut empty_checks = EmptyChecks::default();
     loop {
         mark(Stage::Scan);
         readers.observed = None;
@@ -108,7 +142,7 @@ pub fn watch() {
             Some(Pass::Judged { readers: seen, .. }) => {
                 retry = Retry::default();
                 if seen.readers().iter().any(|reader| reader.card.is_some()) {
-                    already_empty = false;
+                    empty_checks = EmptyChecks::default();
                     let delay = presentations
                         .refresh_after()
                         .map_or(REGISTRATION_REFRESH, |expiry| {
@@ -116,13 +150,11 @@ pub fn watch() {
                         });
                     wait_for_change_or(&seen, delay);
                 } else {
-                    // One extra empty scan catches a late CertPropSvc write
-                    // after removal. Keep listening for insertions throughout.
-                    let follow_up = !already_empty;
-                    already_empty = true;
-                    let deadline = follow_up.then(|| Instant::now() + RETRY_PAUSE);
+                    let deadline = empty_checks
+                        .next_pause()
+                        .map(|delay| Instant::now() + delay);
                     if let Some(slot) = wait_until(&seen, deadline) {
-                        already_empty = false;
+                        empty_checks = EmptyChecks::default();
                         on_arrival(&slot, presentations.returning.as_ref());
                     }
                 }

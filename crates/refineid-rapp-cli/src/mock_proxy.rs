@@ -20,7 +20,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use refineid_apdu::PinRetries;
-use refineid_auth::{PinSlot, PinStatus, check_retry_floor};
+use refineid_auth::retry_risk::reports_no_tries_left;
+use refineid_auth::{PinReferenceScheme, PinSlot, PinStatus, check_retry_floor_with_scheme};
 use refineid_cms::x509::OwnedCert;
 use refineid_rapp::{
     BinaryFrame, CardIdentity, CardInspection, CardOperation, CardOperationResult, CardPresence,
@@ -972,15 +973,6 @@ fn serve_operation(
     session.send_dispatch(dispatch)
 }
 
-/// Whether `status` reports zero tries left or a blocked PIN.
-const fn reports_no_tries_left(status: PinStatus) -> bool {
-    match status {
-        PinStatus::Locked => true,
-        PinStatus::Remaining(retries) => retries.is_exhausted(),
-        PinStatus::Verified | PinStatus::NoInfo | PinStatus::Other(_) => false,
-    }
-}
-
 /// The one card command an approval gives: `card_error` with no card
 /// present, else behind the retry floor (section 10.2).
 fn execute(
@@ -996,13 +988,18 @@ fn execute(
             .finish_failure(operation_id, ProxyFailure::CardError));
     }
     let (slot, remaining) = match operation {
-        CardOperation::BrowserAuthenticate { .. } => (PinSlot::Pin1, options.pin1_attempts),
+        CardOperation::BrowserAuthenticate { .. } | CardOperation::WebEidAuthenticate { .. } => {
+            (PinSlot::Pin1, options.pin1_attempts)
+        }
         _ => (PinSlot::Pin2, options.pin2_attempts),
     };
     let status = PinRetries::from_nibble(remaining).map_or(PinStatus::NoInfo, PinStatus::Remaining);
     // At zero tries the card would answer for itself, and a blocked PIN is
     // a RAPP `retry_floor` result on the wire: this mock has no card to ask.
-    if check_retry_floor(slot.into(), status).is_err() || reports_no_tries_left(status) {
+    let scheme = PinReferenceScheme::Citizen;
+    if check_retry_floor_with_scheme(slot.into(), status, scheme).is_err()
+        || reports_no_tries_left(status, scheme)
+    {
         println!("refusing {operation:?}: the retry floor");
         return Ok(session
             .operations
@@ -1054,6 +1051,9 @@ fn perform(
             CardOperationResult::Certificate(options.certificate.to_der())
         }
         CardOperation::BrowserAuthenticate {
+            algorithm, digest, ..
+        }
+        | CardOperation::WebEidAuthenticate {
             algorithm, digest, ..
         }
         | CardOperation::SignDocument {

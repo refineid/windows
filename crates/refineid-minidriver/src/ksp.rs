@@ -37,7 +37,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use refineid_agent_pipe::client::request_signature;
 use refineid_agent_pipe::wire::{SignAnswer, SignRequest};
 use refineid_agent_pipe::{PipeError, SIGNATURE_DEADLINE};
-use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm, extract_rsa_public_key};
+use refineid_card_ops::document::{AuthenticationKey, AuthenticationLeaf};
+use refineid_cms::x509::{EcCurve, OwnedCert};
 use refineid_rapp_core::ids::PairId;
 use refineid_rapp_core::operations::{KeyProfile, SignatureAlgorithm};
 use refineid_windows_credential_store::{
@@ -80,7 +81,7 @@ const ALGORITHMS: [&str; 3] = ["ECDSA_P256", "ECDSA_P384", "RSA"];
 struct OpenKey {
     name: String,
     pair_id: PairId,
-    certificate: OwnedCert,
+    leaf: AuthenticationLeaf,
     kind: KeyKind,
 }
 
@@ -118,14 +119,16 @@ fn opened_key(handle: NCRYPT_KEY_HANDLE) -> Option<OpenKey> {
 /// The key kind a certificate's public key implies, if this provider can
 /// sign with it: a P-256 or P-384 key, or an RSA key whose modulus a signing
 /// profile covers.
-fn key_kind(certificate: &OwnedCert) -> Option<KeyKind> {
-    match certificate.view().spki.algorithm() {
-        PublicKeyAlgorithm::Rsa { modulus_bits } => {
-            RsaKeySize::from_bits(modulus_bits).map(KeyKind::Rsa)
+fn key_kind(key: &AuthenticationKey) -> Option<KeyKind> {
+    match key {
+        AuthenticationKey::Rsa(rsa) => {
+            RsaKeySize::from_bits(rsa.modulus.bit_length()).map(KeyKind::Rsa)
         }
-        PublicKeyAlgorithm::Ec(EcCurve::Secp256r1) => Some(KeyKind::EcP256),
-        PublicKeyAlgorithm::Ec(EcCurve::Secp384r1) => Some(KeyKind::EcP384),
-        _ => None,
+        AuthenticationKey::Ec(ec) => match ec.curve() {
+            EcCurve::Secp256r1 => Some(KeyKind::EcP256),
+            EcCurve::Secp384r1 => Some(KeyKind::EcP384),
+            _ => None,
+        },
     }
 }
 
@@ -136,11 +139,12 @@ fn key_kind(certificate: &OwnedCert) -> Option<KeyKind> {
 fn key_from_entry(entry: BrowserEntry) -> Option<OpenKey> {
     let pair_id = browser_key_pair_id(&entry.name)?;
     let certificate = OwnedCert::from_der(&entry.certificate).ok()?;
-    let kind = key_kind(&certificate)?;
+    let leaf = AuthenticationLeaf::from_certificate(certificate);
+    let kind = key_kind(leaf.key()?)?;
     Some(OpenKey {
         name: entry.name,
         pair_id,
-        certificate,
+        leaf,
         kind,
     })
 }
@@ -158,13 +162,9 @@ fn usable_keys() -> Vec<OpenKey> {
 
 /// The CNG public key blob for the opened key.
 fn public_blob(key: &OpenKey) -> Option<Vec<u8>> {
-    let view = key.certificate.view();
-    match key.kind {
-        KeyKind::EcP256 | KeyKind::EcP384 => {
-            ecc_public_blob(view.spki.ec_public_key_point()?.as_bytes())
-        }
-        KeyKind::Rsa(_) => {
-            let rsa = extract_rsa_public_key(&view.spki.to_der())?;
+    match key.leaf.key()? {
+        AuthenticationKey::Ec(ec) => ecc_public_blob(ec.point().as_bytes()),
+        AuthenticationKey::Rsa(rsa) => {
             rsa_public_blob(rsa.modulus.as_bytes(), rsa.exponent.as_bytes())
         }
     }
@@ -359,7 +359,7 @@ unsafe extern "system" fn GetKeyProperty(
         "Export Policy" | "Key Type" => dword(0),
         "Name" | "Unique Name" => wide_bytes(&key.name),
         "Provider Handle" => hProvider.to_ne_bytes().to_vec(),
-        "SmartCardKeyCertificate" => key.certificate.into_der(),
+        "SmartCardKeyCertificate" => key.leaf.certificate().to_der(),
         "Impl Type" => dword(IMPL_TYPE),
         "Version" => dword(PROVIDER_VERSION),
         _ => return NTE_NOT_SUPPORTED,
@@ -758,7 +758,7 @@ unsafe extern "system" fn SignHash(
     };
     // W-R-5: only a signature that verifies against the opened certificate
     // reaches the caller.
-    if !verifies(&key.certificate.to_der(), algorithm, hash, &encoded) {
+    if !verifies(&key.leaf.certificate().to_der(), algorithm, hash, &encoded) {
         refineid_dev_errors::report!(
             KeyStorageProvider,
             "SignHash failed",

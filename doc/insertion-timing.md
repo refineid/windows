@@ -73,5 +73,10 @@ entry without printing certificate data. Only the first signing or full
 map request should require a signing read within an unchanged context.
 Close the context and connection after each sample. No PIN is needed.
 Report acquisition and time to the first requested file separately.
+Repeat the authentication-first sequence with a second shared handle
+to the same insertion before reading `ksc01`. Check both roles and the
+second signing read. Reject a different reader or insertion counter even
+when the certificate matches.
+
 These measurements exclude physical insertion, Windows propagation and
 browser selection.

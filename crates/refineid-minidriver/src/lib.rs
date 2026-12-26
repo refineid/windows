@@ -87,13 +87,11 @@ mod ksp_register;
 mod ksp_verify;
 // Pure byte codecs and protocol dispatch: compiled on the host too so `cargo test` covers them.
 #[cfg(any(windows, test))]
-mod apdu_bridge;
-#[cfg(any(windows, test))]
 mod ksp_codec;
 #[cfg(any(windows, test))]
 mod pin_cache;
-#[cfg(any(windows, test))]
-mod pin_scheme;
+#[cfg(windows)]
+use refineid_card_ops::pin::preflight as pin_scheme;
 #[cfg(windows)]
 mod reported;
 #[cfg(any(windows, test))]
@@ -143,7 +141,7 @@ use refineid_card_ops::document::{
     AuthenticationFile, AuthenticationReadError, LocalAuthentication,
 };
 #[cfg(windows)]
-use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm};
+use refineid_cms::x509::{EcCurve, OwnedCert};
 #[cfg(windows)]
 use refineid_pace::{Can, OpenedByCan, PaceError, PaceSession, read_card_access, run_pace};
 #[cfg(windows)]
@@ -151,13 +149,13 @@ use refineid_pkcs15::{ChipSerial, Pkcs15Ops, render_chip_serial};
 #[cfg(windows)]
 use refineid_sign::commands::DecipherAlgRef;
 #[cfg(windows)]
+use refineid_sign::dispatch::SigningKeyProfile;
+#[cfg(windows)]
 use refineid_sign::{
     KeyRef, QualifiedUnlockError, RSA_3072_MODULUS_BYTES, RsaCryptogram, SignOps, SignScheme,
 };
 #[cfg(windows)]
 use refineid_windows_credential_store::{read_can, read_can_for_serial};
-#[cfg(windows)]
-use sign_dispatch::{LocalSignRequest, SigningKeyProfile, execute_local_sign};
 #[cfg(windows)]
 use transport::{
     CardSessionSlot, CardSessionTransport, QualifiedOpenFailure, SCARD_ATTR_CURRENT_PROTOCOL_TYPE,
@@ -166,13 +164,7 @@ use transport::{
 
 #[cfg(windows)]
 fn live_token_serial(tx: &mut CardSessionTransport) -> Result<ChipSerial, DWORD> {
-    tx.read_token_info()
-        .map_err(|_error| SCARD_F_INTERNAL_ERROR)?
-        .serial_number_hex()
-        .cloned()
-        .map(render_chip_serial)
-        .filter(|serial| !serial.as_str().is_empty())
-        .ok_or(SCARD_F_INTERNAL_ERROR)
+    refineid_card_ops::pin::live_chip_serial(tx).map_err(|_| SCARD_F_INTERNAL_ERROR)
 }
 
 #[cfg(windows)]
@@ -453,7 +445,7 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
                         && let Some(serial_hex) = token.serial_number_hex().cloned()
                     {
                         let serial = render_chip_serial(serial_hex);
-                        protected.set_chip_serial(serial.as_str().as_bytes().to_vec());
+                        protected.set_chip_serial(serial);
                     }
                     let Ok(cert) =
                         LocalAuthentication::read(&mut protected, AuthenticationFile::Primary)
@@ -498,6 +490,7 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
     CardModel::apply_cache(cd, &mut card);
     let notice = if let Some(insertion) = &card.pending
         && let Some(auth) = card.visible_container(CARD_DEFAULT_CONTAINER)
+        && auth.offers_signature_file()
         && auth.guid.as_str().eq_ignore_ascii_case(
             refineid_windows_credential_store::card_certificates::FINEID_AUTHENTICATION_CONTAINER,
         ) {
@@ -868,7 +861,7 @@ fn sync_transport_handle(
 
     if tx.is_protected() {
         let serial_lookup = match tx.chip_serial() {
-            Some(serial) => match read_can_for_serial(serial) {
+            Some(serial) => match read_can_for_serial(serial.as_str().as_bytes()) {
                 Ok(found) => found,
                 Err(error) => {
                     refineid_dev_errors::report!(
@@ -1657,12 +1650,6 @@ fn verify_card_pin(
     caller: VerifyCaller,
 ) -> (DWORD, Option<DWORD>) {
     let live_h_card = cd.hScard;
-    if slot == PinSlot::Pin2 && ctx.card.pending.is_some() {
-        reset_local_ctx_state(ctx);
-        if let Err(status) = ctx.load_qualified(cd) {
-            return (status, None);
-        }
-    }
     let mut session = lock_session(&ctx.session);
     // Any new explicit PIN operation invalidates previous positive state and
     // disarms any previously armed qualified session before fallible steps.
@@ -1690,6 +1677,11 @@ fn verify_card_pin(
         Ok(tx) => tx,
         Err(error) => return (error, None),
     };
+    // Deferred reads can fail. The previous positive PIN must already
+    // be retired, and no card switch may separate discovery from VERIFY.
+    if let Err(status) = ctx.card.prepare_pending(cd, tx, slot == PinSlot::Pin2) {
+        return (status, None);
+    }
     let serial = match live_token_serial(tx) {
         Ok(serial) => serial,
         Err(error) => return (error, None),
@@ -1954,7 +1946,7 @@ fn synth_cardcf(card: &CardCapabilityModel) -> Vec<u8> {
     const SETUP: u16 = 1;
     const SIGNATURE_ONLY: u16 = 2;
     const BOTH: u16 = 3;
-    let revision = match card.readiness {
+    let revision = match card.readiness() {
         AuthenticationReadiness::Ready => BOTH,
         AuthenticationReadiness::AwaitingActivation => SETUP,
         AuthenticationReadiness::Unavailable => SIGNATURE_ONLY,
@@ -1968,7 +1960,7 @@ fn synth_cardcf(card: &CardCapabilityModel) -> Vec<u8> {
 #[cfg(windows)]
 fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
     refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Refresh);
-    let Some(profile) = ctx.card.profile else {
+    let Some(observation) = ctx.card.observation.as_deref() else {
         return Err(SCARD_F_INTERNAL_ERROR);
     };
     let mut slot = ctx.session.lock().map_err(|_| SCARD_F_INTERNAL_ERROR)?;
@@ -1978,7 +1970,7 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
     if transport.is_protected() {
         return Ok(());
     }
-    let reconnect = transport.h_card() != cd.hScard;
+    let reconnect = transport.h_card() != cd.hScard || ctx.card.pending_handle_changed(cd.hScard);
     if ctx.pin1_authenticated && !reconnect {
         return Ok(());
     }
@@ -1990,8 +1982,11 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
         ctx.pin1_authenticated = false;
         transport.set_plain_h_card(cd.hScard);
     } else {
-        let readiness = profile.recheck(transport).ok_or(SCARD_F_INTERNAL_ERROR)?;
-        if readiness == ctx.card.readiness {
+        let readiness = observation
+            .profile()
+            .recheck(transport)
+            .ok_or(SCARD_F_INTERNAL_ERROR)?;
+        if readiness == ctx.card.readiness() {
             return Ok(());
         }
     }
@@ -2043,7 +2038,7 @@ fn container_file_bytes(card: &CardCapabilityModel, file: &str) -> Option<Vec<u8
         if !container.is_visible() {
             continue;
         }
-        if container.reported_sig_bits > 0 && file == container.sig_file {
+        if container.offers_signature_file() && file == container.sig_file {
             return Some(container.certificate.to_der());
         }
         if let Some(keyex_file) = container.keyex_file.as_deref()
@@ -2103,17 +2098,16 @@ fn build_legacy_rsa_pubkey_blob(cert: &OwnedCert, alg: u32) -> Option<Vec<u8>> {
 
 #[cfg(windows)]
 fn build_cng_ecdsa_pubkey_blob(cert: &OwnedCert) -> Option<Vec<u8>> {
-    let spki = cert.view().spki;
-    let q = spki.ec_public_key_point()?;
-    let field_bytes = match spki.algorithm() {
-        PublicKeyAlgorithm::Ec(EcCurve::Secp256r1 | EcCurve::BrainpoolP256r1) => 32,
-        PublicKeyAlgorithm::Ec(EcCurve::Secp384r1 | EcCurve::BrainpoolP384r1) => 48,
-        _ => return None,
-    };
-    let point = q.as_bytes();
-    if point.len() != 1 + (2 * field_bytes) || point.first() != Some(&0x04) {
+    use refineid_card_ops::document::AuthenticationKey;
+    let AuthenticationKey::Ec(key) = AuthenticationKey::from_certificate(cert)? else {
         return None;
-    }
+    };
+    let field_bytes = match key.curve() {
+        EcCurve::Secp256r1 | EcCurve::BrainpoolP256r1 => 32,
+        EcCurve::Secp384r1 | EcCurve::BrainpoolP384r1 => 48,
+        EcCurve::Other => return None,
+    };
+    let point = key.point().as_bytes();
     let magic = if field_bytes == 32 {
         BCRYPT_ECDSA_PUBLIC_P256_MAGIC
     } else {
@@ -2273,7 +2267,7 @@ unsafe extern "system" fn CardEnumFiles(
                     v.extend_from_slice(keyex_file.as_bytes());
                     v.push(0);
                 }
-                if container.reported_sig_bits > 0 {
+                if container.offers_signature_file() {
                     v.extend_from_slice(container.sig_file.as_bytes());
                     v.push(0);
                 }
@@ -2605,7 +2599,7 @@ unsafe extern "system" fn CardSignData(
         KeyAlgorithm::Ec(EcCurve::Secp384r1) => SigningKeyProfile::EcP384,
         KeyAlgorithm::Ec(_) => SigningKeyProfile::UnsupportedEc,
     };
-    let request = match LocalSignRequest::parse(profile, &padding, basic.aiHashAlg, in_bytes) {
+    let request = match sign_dispatch::parse(profile, &padding, basic.aiHashAlg, in_bytes) {
         Ok(request) => request,
         Err(rc) => return rc,
     };
@@ -2623,7 +2617,7 @@ unsafe extern "system" fn CardSignData(
         Err(rc) => return rc,
     };
     let sig = if container.pin_id == PIN_ID_QUALIFIED_SIG {
-        match session.sign_qualified_once(|key| execute_local_sign(key, request)) {
+        match session.sign_qualified_once(|key| request.execute(key)) {
             Ok(result) => result,
             Err(rc) => return rc,
         }
@@ -2636,13 +2630,13 @@ unsafe extern "system" fn CardSignData(
             Ok(scheme) => scheme,
             Err(rc) => return rc,
         };
-        execute_local_sign(tx.authentication_key(scheme), request)
+        request.execute(tx.authentication_key(scheme))
     };
     drop(pcsc_tx);
     drop(session);
 
     let mut sig_bytes = match sig {
-        Ok(sig_bytes) => sig_bytes,
+        Ok(signature) => signature.into_bytes(),
         Err(err) => {
             if matches!(padding, ParsedSigningPadding::Pss { .. }) {
                 refineid_dev_errors::report!(CardModule, "RSA-PSS signature failed", err);
@@ -3891,8 +3885,7 @@ mod tests {
                     transport,
                 ))),
                 card: CardCapabilityModel {
-                    profile: None,
-                    readiness: refineid_card_ops::document::AuthenticationReadiness::AwaitingActivation,
+                    observation: None,
                     pending: None,
                     card_id: refineid_windows_credential_store::card_certificates::CardId::of_authentication_certificate(
                         b"fixture",

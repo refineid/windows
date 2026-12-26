@@ -246,6 +246,17 @@ key, use cached map records as evidence of a key, or interrupt an armed
 PIN2 session. Protected sessions and readers without continuity evidence
 retain discovery within the original transaction.
 
+When a handle changes, check the same reader and insertion counter and
+confirm the parsed authentication identity before rebinding a pending
+read. During explicit PIN verification the shared positive cache is
+cleared inside the transaction before deferred discovery can fail.
+Only a visible authentication file with a usable signature size can
+trigger the arrival notification.
+
+After removal, check the empty reader again after 500 ms and once more
+after 10 seconds for a late Windows write. A new insertion interrupts
+either wait.
+
 ## 6. Verification on the first run
 
 The hardware of the first run: this computer's Intel Bluetooth adapter,

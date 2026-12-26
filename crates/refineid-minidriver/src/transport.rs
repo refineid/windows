@@ -33,8 +33,6 @@ use windows_sys::Win32::Security::Credentials::{
     SCardGetStatusChangeW, SCardReconnect, SCardStatusW,
 };
 
-use crate::apdu_bridge::t0_case3_from_short_case4;
-
 use crate::ffi::{DWORD, SCARD_F_INTERNAL_ERROR, SCARD_W_WRONG_CHV, SCARDHANDLE};
 
 /// Sentinel `SCARDHANDLE` representing an absent or invalidated card handle.
@@ -215,7 +213,7 @@ pub(crate) enum CardSessionTransport {
         protocol: ScardProtocol,
         /// Physical card chip serial once read inside PACE, used to look up
         /// the card's personal CAN by physical card rather than ATR family.
-        chip_serial: Option<Vec<u8>>,
+        chip_serial: Option<refineid_pkcs15::ChipSerial>,
     },
 }
 
@@ -243,17 +241,17 @@ impl CardSessionTransport {
     }
 
     /// Record the physical card's chip serial read inside PACE.
-    pub(crate) fn set_chip_serial(&mut self, serial: Vec<u8>) {
+    pub(crate) fn set_chip_serial(&mut self, serial: refineid_pkcs15::ChipSerial) {
         if let Self::Protected { chip_serial, .. } = self {
             *chip_serial = Some(serial);
         }
     }
 
     /// Physical card chip serial when known on a protected contactless transport.
-    pub(crate) fn chip_serial(&self) -> Option<&[u8]> {
+    pub(crate) fn chip_serial(&self) -> Option<&refineid_pkcs15::ChipSerial> {
         match self {
             Self::Plain(_) => None,
-            Self::Protected { chip_serial, .. } => chip_serial.as_deref(),
+            Self::Protected { chip_serial, .. } => chip_serial.as_ref(),
         }
     }
 
@@ -824,13 +822,11 @@ impl CardTransport for WinScardTransport {
     fn transmit(&mut self, command: &CommandApdu) -> Result<TransportOutcome, Self::Error> {
         let _transaction = ScardTransaction::begin(self.h_card)?;
 
-        let bytes = command.as_bytes();
-        let t0_stripped = if self.protocol == ScardProtocol::T0 {
-            t0_case3_from_short_case4(bytes)
+        let wire = if self.protocol == ScardProtocol::T0 {
+            command.as_t0_bytes()
         } else {
-            None
+            command.as_bytes()
         };
-        let wire = t0_stripped.as_deref().unwrap_or(bytes);
 
         let Some((mut body, mut sw1, mut sw2)) = self.raw_transmit_wire(wire)? else {
             return Ok(TransportOutcome::ProtocolDesync);
@@ -861,18 +857,12 @@ impl CardTransport for WinScardTransport {
     ) -> Result<TransportOutcome, Self::Error> {
         let _transaction = ScardTransaction::begin(self.h_card)?;
 
-        // Send the exposed credential wire bytes exactly once: no 6Cxx retry,
-        // no retention, and any T=0 scratch copy is zeroized before return.
-        let raw_outcome = command.expose_wire(|wire| {
-            if self.protocol == ScardProtocol::T0
-                && let Some(stripped) = t0_case3_from_short_case4(wire)
-            {
-                let stripped = zeroize::Zeroizing::new(stripped);
-                self.raw_transmit_wire(stripped.as_slice())
-            } else {
-                self.raw_transmit_wire(wire)
-            }
-        });
+        // Both forms borrow the command's zeroizing storage exactly once.
+        let raw_outcome = if self.protocol == ScardProtocol::T0 {
+            command.expose_t0_wire(|wire| self.raw_transmit_wire(wire))
+        } else {
+            command.expose_wire(|wire| self.raw_transmit_wire(wire))
+        };
 
         let Some((body, sw1, sw2)) = raw_outcome? else {
             return Ok(TransportOutcome::ProtocolDesync);

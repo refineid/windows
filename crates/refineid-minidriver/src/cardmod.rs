@@ -20,13 +20,12 @@ use crate::ffi::{
     ROLE_USER, SCARD_E_UNSUPPORTED_FEATURE, SCARD_S_SUCCESS,
 };
 use crate::ffi::{SCARD_E_INVALID_HANDLE, SCARD_F_INTERNAL_ERROR, SCARDHANDLE};
-use crate::transport::{CardSessionSlot, CardSessionTransport, ScardTransaction};
+use crate::transport::{CardSessionSlot, CardSessionTransport};
 use core::num::NonZeroU16;
 use refineid_card_ops::document::{
-    AuthenticationCertificate, AuthenticationProfile, AuthenticationReadiness, LocalAuthentication,
+    AuthenticationCertificate, AuthenticationReadiness, LocalAuthentication,
 };
 use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm};
-use refineid_pkcs15::{CertSlot, Pkcs15Ops as _};
 use refineid_windows_credential_store::card_certificates::CardId;
 
 /// Per-`CardAcquireContext` state, stored behind `CARD_DATA`'s
@@ -185,6 +184,10 @@ impl ContainerDescriptor {
         self.cmap_flags & CONTAINER_MAP_VALID_CONTAINER != 0
     }
 
+    pub(crate) fn offers_signature_file(&self) -> bool {
+        self.is_visible() && self.reported_sig_bits > 0
+    }
+
     pub(crate) fn keyex_bits(&self) -> u16 {
         if self.is_visible() {
             self.reported_keyex_bits
@@ -239,6 +242,23 @@ impl ContactInsertion {
         Ok(())
     }
 
+    /// A replacement handle needs proof of the same document. Never
+    /// authorize a queued PIN against a different reader or insertion.
+    fn rebind(
+        &mut self,
+        current: Self,
+        prove_identity: impl FnOnce(&Self) -> Result<(), DWORD>,
+    ) -> Result<(), DWORD> {
+        if self.arrival() != current.arrival() {
+            return Err(SCARD_E_INVALID_HANDLE);
+        }
+        if self.handle != current.handle {
+            prove_identity(&current)?;
+            *self = current;
+        }
+        Ok(())
+    }
+
     pub(crate) fn arrival(&self) -> (&str, DWORD) {
         (&self.reader, DWORD::from(self.generation.get()))
     }
@@ -252,17 +272,13 @@ impl Ctx {
             return Ok(());
         }
         let slot = self.session.get_mut().map_err(|_| SCARD_F_INTERNAL_ERROR)?;
-        let CardSessionSlot::Idle(transport) = slot else {
+        if !matches!(slot, CardSessionSlot::Idle(_)) {
             return Err(SCARD_E_INVALID_HANDLE);
-        };
+        }
         let _transaction =
-            ScardTransaction::begin(cd.hScard).map_err(|_| SCARD_F_INTERNAL_ERROR)?;
-        self.card.resolve_qualified(|expected| {
-            expected.confirmed(ContactInsertion::observe(cd, transport).as_ref())?;
-            let container = CardModel::read_qualified(transport).ok_or(SCARD_F_INTERNAL_ERROR)?;
-            expected.confirmed(ContactInsertion::observe(cd, transport).as_ref())?;
-            Ok(container)
-        })
+            crate::prepare_local_transaction(slot, &mut self.pin1_authenticated, cd.hScard, false)?;
+        let transport = slot.disarm_qualified()?;
+        self.card.prepare_pending(cd, transport, true)
     }
 }
 
@@ -270,8 +286,7 @@ impl Ctx {
 #[derive(Clone, Debug)]
 pub(crate) struct CardCapabilityModel {
     pub(crate) card_id: CardId,
-    pub(crate) profile: Option<AuthenticationProfile>,
-    pub(crate) readiness: AuthenticationReadiness,
+    pub(crate) observation: Option<std::sync::Arc<LocalAuthentication>>,
     pub(crate) pending: Option<ContactInsertion>,
     pub(crate) containers: Vec<ContainerDescriptor>,
     /// CSP metadata from context acquisition. Never serialize this directly.
@@ -284,7 +299,12 @@ impl CardCapabilityModel {
     /// Keep refresh independent of `CARD_DATA` and its callbacks while the
     /// context is locked. The observed containers decide which records appear.
     pub(crate) fn refreshed(&self, mut observed: Self) -> Option<Self> {
-        if self.card_id != observed.card_id {
+        let same_identity = match (&self.observation, &observed.observation) {
+            (Some(current), Some(next)) => current.same_document(next),
+            (None, None) => self.card_id == observed.card_id,
+            _ => false,
+        };
+        if !same_identity {
             return None;
         }
         observed.cached_records.clone_from(&self.cached_records);
@@ -308,6 +328,49 @@ impl CardCapabilityModel {
         })
     }
 
+    pub(crate) fn pending_handle_changed(&self, handle: SCARDHANDLE) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|expected| expected.handle != handle)
+    }
+
+    /// The caller holds the PC/SC transaction. A PIN1 request checks
+    /// continuity without forcing the second leaf into the container map.
+    pub(crate) fn prepare_pending(
+        &mut self,
+        cd: &CARD_DATA,
+        transport: &mut CardSessionTransport,
+        require_qualified: bool,
+    ) -> Result<(), DWORD> {
+        let Some(expected) = self.pending.as_mut() else {
+            return Ok(());
+        };
+        let observation = self.observation.clone().ok_or(SCARD_F_INTERNAL_ERROR)?;
+        let current = ContactInsertion::observe(cd, transport).ok_or(SCARD_E_INVALID_HANDLE)?;
+        expected.rebind(current, |sample| {
+            let fresh = LocalAuthentication::read(
+                transport,
+                refineid_card_ops::document::AuthenticationFile::Primary,
+            )
+            .map_err(|_| SCARD_F_INTERNAL_ERROR)?;
+            if !observation.same_document(&fresh)
+                || fresh.readiness() != AuthenticationReadiness::Ready
+            {
+                return Err(SCARD_E_INVALID_HANDLE);
+            }
+            sample.confirmed(ContactInsertion::observe(cd, transport).as_ref())
+        })?;
+        if !require_qualified {
+            return Ok(());
+        }
+        self.resolve_qualified(|bound| {
+            let container = CardModel::read_qualified(&observation, transport)?
+                .ok_or(SCARD_F_INTERNAL_ERROR)?;
+            bound.confirmed(ContactInsertion::observe(cd, transport).as_ref())?;
+            Ok(container)
+        })
+    }
+
     fn resolve_qualified(
         &mut self,
         read: impl FnOnce(&ContactInsertion) -> Result<ContainerDescriptor, DWORD>,
@@ -319,6 +382,13 @@ impl CardCapabilityModel {
             self.apply_records_to_containers();
         }
         Ok(())
+    }
+
+    pub(crate) fn readiness(&self) -> AuthenticationReadiness {
+        self.observation.as_deref().map_or(
+            AuthenticationReadiness::Unavailable,
+            LocalAuthentication::readiness,
+        )
     }
 
     pub(crate) fn container(&self, index: BYTE) -> Option<&ContainerDescriptor> {
@@ -500,15 +570,23 @@ impl CardModel {
         Some(auth_container)
     }
 
-    fn read_qualified(transport: &mut CardSessionTransport) -> Option<ContainerDescriptor> {
+    fn read_qualified(
+        authentication: &LocalAuthentication,
+        transport: &mut CardSessionTransport,
+    ) -> Result<Option<ContainerDescriptor>, DWORD> {
         use refineid_dev_errors::insertion::{Stage, mark};
         mark(Stage::QualifiedRead);
-        let signature = transport.read_certificate(CertSlot::Signature).ok()?;
-        let certificate = OwnedCert::from_der(signature.as_bytes()).ok()?;
-        let algorithm = Self::detect_key_algorithm(&certificate)?;
-        let result = qualified_signature_container(certificate, algorithm)?;
+        let Some(certificate) = authentication
+            .read_qualified(transport)
+            .map_err(|_| SCARD_F_INTERNAL_ERROR)?
+        else {
+            return Ok(None);
+        };
+        let algorithm = Self::detect_key_algorithm(&certificate).ok_or(SCARD_F_INTERNAL_ERROR)?;
+        let result =
+            qualified_signature_container(certificate, algorithm).ok_or(SCARD_F_INTERNAL_ERROR)?;
         mark(Stage::QualifiedReady);
-        Some(result)
+        Ok(Some(result))
     }
 
     /// Keep a stable cardid for setup, even when no key can be published.
@@ -519,26 +597,23 @@ impl CardModel {
         transport: &mut CardSessionTransport,
         insertion: Option<ContactInsertion>,
     ) -> Option<CardCapabilityModel> {
-        let profile = authentication.profile();
         let card_id = CardId::of_authentication_certificate(&authentication.certificate().to_der());
         let mut containers = Vec::new();
-        let readiness = authentication.readiness();
-        let pending = if readiness == AuthenticationReadiness::Ready {
+        let pending = if let Some(offer) = authentication.offer() {
+            containers.push(Self::authentication_container(offer)?);
             insertion
         } else {
             None
         };
-        if let Some(offer) = authentication.into_offer() {
-            containers.push(Self::authentication_container(offer)?);
-        }
-        if pending.is_none() && readiness != AuthenticationReadiness::AwaitingActivation {
-            containers.push(Self::read_qualified(transport)?);
+        if pending.is_none()
+            && let Some(signature) = Self::read_qualified(&authentication, transport).ok()?
+        {
+            containers.push(signature);
         }
         Some(CardCapabilityModel {
-            readiness,
             pending,
             card_id,
-            profile: Some(profile),
+            observation: Some(std::sync::Arc::new(authentication)),
             cached_records: Vec::new(),
             containers,
         })
@@ -819,6 +894,32 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_requires_both_insertion_and_fresh_identity() {
+        const LIVE: u32 = 1 << u16::BITS;
+        const NEXT: u32 = 3 << u16::BITS;
+        const FIRST: usize = 1;
+        const SECOND: usize = 2;
+        let sample = |handle, events| {
+            super::ContactInsertion::new(handle, ("reader".into(), events)).expect("live")
+        };
+        let mut current = sample(FIRST, LIVE);
+        assert!(current.rebind(sample(SECOND, NEXT), |_| Ok(())).is_err());
+        assert!(
+            current
+                .rebind(sample(SECOND, LIVE), |_| Err(super::SCARD_E_INVALID_HANDLE))
+                .is_err()
+        );
+        assert_eq!(current, sample(FIRST, LIVE));
+        current
+            .rebind(sample(SECOND, LIVE), |_| Ok(()))
+            .expect("proved");
+        assert_eq!(current, sample(SECOND, LIVE));
+        current
+            .rebind(sample(SECOND, LIVE), |_| Err(super::SCARD_E_INVALID_HANDLE))
+            .expect("already verified");
+    }
+
+    #[test]
     fn qualified_read_is_retryable_and_only_success_populates_the_map() {
         let mut cached = CONTAINER_MAP_RECORD::empty();
         cached.bFlags = CONTAINER_MAP_VALID_CONTAINER;
@@ -827,8 +928,7 @@ mod tests {
         cached.write_guid(&guid);
         let mut model = CardCapabilityModel {
             card_id: CardId::of_authentication_certificate(b"fixture"),
-            profile: None,
-            readiness: super::AuthenticationReadiness::Ready,
+            observation: None,
             pending: super::ContactInsertion::new(1, ("reader".into(), 1 << u16::BITS)),
             containers: Vec::new(),
             cached_records: vec![CONTAINER_MAP_RECORD::empty(), cached],
@@ -856,6 +956,10 @@ mod tests {
             .resolve_qualified(|_| Err(super::SCARD_F_INTERNAL_ERROR))
             .expect("already loaded");
         assert_eq!(model.containers.len(), 1);
+        assert!(model.containers[0].offers_signature_file());
+        model.containers[0].reported_sig_bits = 0;
+        assert!(!model.containers[0].offers_signature_file());
+        assert!(crate::container_file_bytes(&model, super::QUALIFIED_FILE).is_none());
     }
 
     #[test]
@@ -863,8 +967,7 @@ mod tests {
         let mut stale = CONTAINER_MAP_RECORD::empty();
         stale.bFlags = CONTAINER_MAP_VALID_CONTAINER | CONTAINER_MAP_DEFAULT_CONTAINER;
         let mut card = CardCapabilityModel {
-            profile: None,
-            readiness: super::AuthenticationReadiness::AwaitingActivation,
+            observation: None,
             pending: None,
             card_id: CardId::of_authentication_certificate(b"setup"),
             containers: Vec::new(),
@@ -908,8 +1011,7 @@ mod tests {
         )
         .expect("valid descriptor");
         let visible_model = CardCapabilityModel {
-            profile: None,
-            readiness: super::AuthenticationReadiness::Unavailable,
+            observation: None,
             pending: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container.clone()],
@@ -924,8 +1026,7 @@ mod tests {
 
         container.cmap_flags = EMPTY_CMAP_FLAGS;
         let hidden_model = CardCapabilityModel {
-            profile: None,
-            readiness: super::AuthenticationReadiness::Unavailable,
+            observation: None,
             pending: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],
@@ -984,8 +1085,7 @@ mod tests {
         )
         .expect("valid descriptor");
         let mut live = CardCapabilityModel {
-            profile: None,
-            readiness: super::AuthenticationReadiness::Unavailable,
+            observation: None,
             pending: None,
             card_id: CardId::of_authentication_certificate(b"same card"),
             cached_records: super::CardModel::container_records(core::slice::from_ref(&signature)),
@@ -1016,8 +1116,7 @@ mod tests {
             qualified_signature_container(fixture_certificate(), KeyAlgorithm::Rsa { bits: 3072 })
                 .expect("valid descriptor");
         let mut model = CardCapabilityModel {
-            profile: None,
-            readiness: super::AuthenticationReadiness::Unavailable,
+            observation: None,
             pending: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],

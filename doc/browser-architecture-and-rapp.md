@@ -68,15 +68,79 @@ The preference cannot enable a backend absent from the build. With an
 activated organizational test card and the same Windows installation,
 DVV authentication succeeded with the RefineID module and failed before
 certificate selection in a clean ARM64 profile without it. The bridge
-is compiled for x64. This test did not cover Windows x64.
+is compiled for x64. The [x64 checks](../README.md#native-x64-firefox-on-windows-x64)
+cover a citizen card and an organizational test card without registering
+the RefineID PKCS#11 module.
 
 ---
 
-## 2. Target Architecture: Unified Core
+## 2. Where Windows meets Core
 
-A critical design requirement is preventing architectural divergence across operating
-systems. The smart-card minidriver and the PKCS#11 module are thin, protocol-specific
-adapters over the shared `refineid-core`.
+[Core's document model](https://github.com/refineid/core/blob/main/Documentation/architecture/document-sources.md)
+defines identity, eligibility and source selection. A Windows caller can
+already have selected a particular key or card handle. That constraint
+travels with the request. The adapter cannot silently substitute a
+different card, container or paired phone.
+
+### One local authentication, two ways to find the key
+
+```mermaid
+flowchart TD
+    Card["Local card insertion"] --> Prop["Windows Certificate Propagation"]
+    Card --> Watch["RefineID watcher"]
+    Prop --> Store["CurrentUser / My"]
+    Watch -->|reconcile eligible entries| Store
+    Store -->|certificate and provider link| Native["Edge or Firefox OS Client Certs"]
+    Native -->|use selected key| Provider["Microsoft smart card CSP or KSP"]
+    Provider --> Module["RefineID Card Module"]
+    Direct["Firefox NSS with RefineID registered"] --> Token["RefineID PKCS#11 token and session"]
+    Module -->|Windows card handle| Core["Core card operations"]
+    Token -->|selected insertion| Core
+    Core --> PCSC["PC/SC transaction on the selected card"]
+```
+
+**Publication** makes a current certificate discoverable. Windows Personal
+(`CurrentUser\My`) gives native clients a certificate and the provider
+link needed to use its key. The private key stays on the card. The
+[watcher](../crates/refineid-windows-credential-store/src/card_propagation.rs)
+can repair missing provider-linked entries when propagation policy permits.
+It also reconciles departures. The store can lag a card event. Its contents
+alone establish neither current presence nor permission to sign.
+
+**Use** starts with a selected key. The
+[Card Module](../crates/refineid-minidriver/src/lib.rs) receives the
+caller's `CARD_DATA.hScard`. It validates ABI inputs and uses that
+handle for the local transaction. Resolving a document here must respect
+the existing handle, even if another reader offers the same certificate.
+Windows `cardid` and container GUIDs serve Windows mapping and caching.
+Keep them out of the project-wide definition of document identity.
+
+**Direct PKCS#11** exposes token objects to NSS without waiting for
+Personal store publication. A session and its object handles constrain
+the selection. Both adapters need the same card eligibility checks.
+Neither adapter needs to call through the other or share a process with
+the watcher.
+
+### When does Windows need the signing certificate?
+
+The current [card model](../crates/refineid-minidriver/src/cardmod.rs)
+reads the qualified-signing certificate in `build_card_model` when
+activation is no longer pending. That puts a second card read on the
+path to authentication. The following distinction matters when separating
+the reads.
+
+| Request | Evidence needed |
+|---|---|
+| Offer authentication (`ksc00`, PIN1) | Eligible authentication certificate, its own key profile and current activation evidence |
+| Enumerate the complete `cmapfile` | Accurate metadata for every offered container, including the signing key when present |
+| Read `ksc01` or use the qualified key (PIN2) | The signing certificate and its own key profile. Each qualified signature requires a fresh card read. |
+
+An authentication-only read cannot establish that the signing container
+is absent. Keep an unexamined role distinct from an absent or ineligible
+one. A complete map must preserve valid Windows container mappings.
+Measure insertion to a usable authentication key separately from time to
+a complete map. Check both again after removal and replacement. A fast
+store update alone cannot prove a browser selected and used the right key.
 
 ### Local issuer discovery and signing
 
@@ -156,18 +220,49 @@ No PIN, signing command or protected session enters this recovery path.
 A failed contact observation cannot start a CAN flow. An unactivated
 card has its setup identity, an empty container map and no certificate files.
 
-### Why PKCS#11 Does NOT Wrap the Minidriver
-1. **Severe Impedance Mismatch**: PKCS#11 (Cryptoki) has stateful session semantics
-   (`C_OpenSession`, `C_Login`, `C_FindObjectsInit`, `C_SignInit`, token flags, object
-   handles). The minidriver operates on container and file abstractions (`CardReadFile`,
-   `CardSignData`, `CardAuthenticatePin`). Wrapping minidriver entry points introduces
-   fragile state emulation.
-2. **User-Space RAPP**: On Unix and Windows, `refineid-pkcs11` discovers paired RAPP
-   devices from the vault and registers them directly as virtual slots (`rapp:<device_id>`)
-   in user space. Wrapping the minidriver would require Windows PC/SC presence simulation
-   before Firefox could see a remote card.
-3. **Cross-Platform Parity**: `refineid_pkcs11.dll` (Windows) and `librefineid_pkcs11.so`
-   (Linux) share the exact same Rust crate logic.
+### Where to put shared work
+
+Keep the callback table, pointer checks, virtual files, container mapping
+and Windows error translation in the Card Module. Keep Cryptoki sessions,
+login state and object handles in the shared PKCS#11 crate. Put card
+profile interpretation, activation checks, certificate refinement and
+command construction in Core. Pass the typed certificate to an adapter
+and encode DER when its caller needs bytes. Re-encoding and parsing it to
+pass between Rust components adds work without checking the live card.
+
+The [registry entry points](../core/Documentation/architecture/document-sources.md#operation-entry-points)
+also serve the Windows settings app. WinUI and Win32 return the displayed
+reader name and chip serial. The native entry starts a `MaintenanceEntry`
+before copying identifiers. Core binds a `DisplayedMaintenance` to the
+current insertion before the caller copies credentials or queues work.
+`open_displayed_maintenance` checks the original prompt generation,
+insertion counter, reader and chip, then owns the retry checks and
+transaction.
+The Windows ABI cannot report a removal and return of the same chip before
+that request. A retained Core snapshot can carry the earlier insertion.
+
+| Core decision | Windows responsibility |
+| --- | --- |
+| `LocalAuthentication` supplies readiness, typed identity and qualified leaf discovery | Use the PC/SC handle supplied through `CARD_DATA` and expose the virtual files and container GUIDs |
+| `pin::preflight` resolves numbering, PIN lengths and the Estonian application | Adapt native PIN requests and translate errors |
+| `Pin1Scope` checks credential binding and live retry state | Own the cache lifetime, checkout and invalidation on handle changes |
+| `PrehashedRequest` selects a supported signature operation | Decode Windows padding and hash identifiers and return the expected signature format |
+| Core reads public key components and supplies the T=0 command form | Allocate the Windows key blob and transmit on the caller's handle |
+
+The Card Module uses the reader Windows has already selected. It never
+opens a second connection to search for a different card. For a ready contact card with a stable insertion
+counter, acquiring the context and reading `ksc00` need only the
+authentication credential. The first request for a complete map, signing
+metadata or `ksc01` loads the qualified certificate through Core. The
+minidriver checks the handle, reader and insertion before and after the
+read, then applies the cached container records. Later calls on that
+context reuse the result.
+
+Setup-only cards expose neither certificate. Protected channels and
+readers without reliable insertion evidence keep discovery in the
+original transaction. Reusing the public container map after a handle
+change requires a matching parsed authentication certificate. See the
+[measurement procedure](insertion-timing.md#separate-authentication-from-signing-discovery).
 
 ---
 
