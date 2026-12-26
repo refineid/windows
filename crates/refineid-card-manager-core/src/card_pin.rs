@@ -1332,17 +1332,28 @@ fn activation_verdict<T: CardTransport>(
 }
 
 /// Give Core all requested slots together. It checks lengths, activation
-/// and both preset retry floors before presenting the first credential.
+/// and both preset retry floors before presenting the first credential,
+/// and invokes `confirm_second` to re-verify card continuity before PIN 2.
 fn activate_requested<T: CardTransport>(
     transport: &mut T,
     lengths: &CardPinLengths,
     code: ActivationCode,
     pin1: Option<Pin1>,
     pin2: Option<Pin2>,
+    confirm_second: impl FnOnce(&mut T) -> Result<(), CardPinError>,
 ) -> Result<refineid_auth::ActivationReport, CardPinError> {
+    struct LocalError(CardPinError);
+    impl<E: fmt::Display> From<AuthError<E>> for LocalError {
+        fn from(err: AuthError<E>) -> Self {
+            Self(auth_to_card_pin(err))
+        }
+    }
+
     transport
-        .activate_card(lengths, code, pin1, pin2)
-        .map_err(auth_to_card_pin)
+        .activate_bound(lengths, code, pin1, pin2, |channel| {
+            confirm_second(channel).map_err(LocalError)
+        })
+        .map_err(|LocalError(err)| err)
 }
 
 /// Drive the `card activate` flow: bound card -> activation code -> fresh PIN1/PIN2.
@@ -1404,7 +1415,14 @@ pub fn activate_first(
             allow_reactivate,
         )?;
         re_verify_session(&mut tx, &ctx.bound_serial)?;
-        let result = activate_requested(&mut tx, &lengths, activation_code, new_pin1, new_pin2)?;
+        let result = activate_requested(
+            &mut tx,
+            &lengths,
+            activation_code,
+            new_pin1,
+            new_pin2,
+            |channel| re_verify_session(channel, &ctx.bound_serial),
+        )?;
         Ok(ActivateReport {
             reader: reader_label,
             preflight,
@@ -1602,6 +1620,7 @@ mod activate_tests {
         status: StatusWord,
         change_flag: u8,
         second_status: Option<StatusWord>,
+        credential_status: Option<StatusWord>,
         numbering: PinReferenceScheme,
         sent: Vec<ObservedCommand>,
         credential_count: usize,
@@ -1613,6 +1632,7 @@ mod activate_tests {
                 status,
                 change_flag: PIN_UNCHANGED,
                 second_status: None,
+                credential_status: None,
                 numbering: PinReferenceScheme::Citizen,
                 sent: Vec::new(),
                 credential_count: 0,
@@ -1681,6 +1701,14 @@ mod activate_tests {
             self.credential_count += 1;
             self.sent
                 .push(command.expose_wire(ObservedCommand::from_wire)?);
+            if let Some(status) = self.credential_status {
+                let [sw1, sw2] = status.as_u16().to_be_bytes();
+                return Ok(TransportOutcome::Response(ResponseApdu {
+                    body: Vec::new(),
+                    sw1,
+                    sw2,
+                }));
+            }
             Ok(self.reply())
         }
     }
@@ -1763,6 +1791,7 @@ mod activate_tests {
             code(scheme)?,
             Some(new_pin),
             None,
+            |_| Ok(()),
         )
         .and_then(|report| {
             report
@@ -1830,7 +1859,7 @@ mod activate_tests {
             let pin = Pin1::reconstruct(UnvalidatedSecret::from_owned_bytes(NEW_PIN.to_vec()))?;
             let result = activate_requested(&mut channel,
                 &CardPinLengths::not_listed(PinReferenceScheme::Organizational),
-                code(ActivationScheme::ActivationCodeIsPuk)?, Some(pin), None);
+                code(ActivationScheme::ActivationCodeIsPuk)?, Some(pin), None, |_| Ok(()));
             check_true(matches!(result, Err(CardPinError::Transport(reason)) if reason == "Pin1 is not awaiting activation"),
                 "Core must refuse reactivation before presenting a credential")
         })?
@@ -1850,6 +1879,7 @@ mod activate_tests {
             code(ActivationScheme::PresetActivationPin)?,
             Some(pin1),
             Some(pin2),
+            |_| Ok(()),
         );
         check_true(
             matches!(result, Err(CardPinError::RetryFloor(_))),
@@ -2474,6 +2504,7 @@ mod activate_tests {
             code(ActivationScheme::PresetActivationPin)?,
             Some(pin1),
             Some(pin2),
+            |_| Ok(()),
         )?;
         check_true(
             matches!(report.pin1, Some(ManageOutcome::WrongCredential { .. })),
@@ -2484,5 +2515,37 @@ mod activate_tests {
             "stop before PIN2",
         )?;
         Ok(())
+    }
+
+    #[test]
+    fn failed_second_card_confirmation_stops_before_pin2() -> TestResult {
+        let mut transport = FixedStatusTransport::new(tries(FULL_COUNTER)?);
+        transport.credential_status = Some(StatusWord::Success);
+        let pin1 = Pin1::reconstruct(UnvalidatedSecret::from_owned_bytes(NEW_PIN.to_vec()))?;
+        let pin2 = refineid_auth::Pin2::reconstruct(UnvalidatedSecret::from_owned_bytes(
+            PRESET_PIN.to_vec(),
+        ))?;
+        let err = activate_requested(
+            &mut transport,
+            &CardPinLengths::not_listed(PinReferenceScheme::Citizen),
+            code(ActivationScheme::PresetActivationPin)?,
+            Some(pin1),
+            Some(pin2),
+            |_| {
+                Err(CardPinError::CardSessionRevoked {
+                    reason: "card replaced after PIN 1".to_owned(),
+                })
+            },
+        )
+        .err()
+        .ok_or("expected confirmation refusal before PIN2")?;
+        check_true(
+            matches!(err, CardPinError::CardSessionRevoked { .. }),
+            "surface card session revocation before PIN2",
+        )?;
+        check_true(
+            transport.credential_count == 1,
+            "do not send PIN2 credential after confirmation fails",
+        )
     }
 }
