@@ -52,7 +52,7 @@ pub enum Stage {
     Primary = 21,
     /// Card model construction starts.
     Model = 22,
-    /// Both card model and virtual container cache are loaded.
+    /// The initial card model and virtual container cache are loaded.
     Acquired = 23,
     /// Container freshness verification starts.
     Refresh = 24,
@@ -86,6 +86,10 @@ pub enum Stage {
     Signalled = 38,
     /// No observer was available to the provider.
     NoListener = 39,
+    /// Physical qualified certificate read starts.
+    QualifiedRead = 40,
+    /// The qualified certificate and algorithm were decoded.
+    QualifiedReady = 41,
 }
 
 /// A timing failure must never affect a card operation.

@@ -233,6 +233,19 @@ browser for the reader until the next change or the short reconciliation
 timeout. The regular scan independently checks the Microsoft KSP and
 reconciles all reader contributions, including any interrupted early pass.
 
+### Deferred qualified certificate (W-R-22d)
+
+Reading a second leaf after acquisition risks combining credentials from
+different cards. Defer only for a Core-ready plain contact session with a
+nonzero event count. Check handle, reader, protocol, ATR and event count
+around discovery and around the later transaction. A mismatch fails the
+request. Publish a descriptor only after parsing the actual qualified
+certificate and confirming continuity. A failed read leaves discovery
+pending. Never infer the qualified key algorithm from the authentication
+key, use cached map records as evidence of a key, or interrupt an armed
+PIN2 session. Protected sessions and readers without continuity evidence
+retain discovery within the original transaction.
+
 ## 6. Verification on the first run
 
 The hardware of the first run: this computer's Intel Bluetooth adapter,

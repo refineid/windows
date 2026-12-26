@@ -720,6 +720,7 @@ impl WinScardTransport {
         if status != SCARD_S_SUCCESS {
             return Err(status);
         }
+        CardSharing::from_state(state.dwEventState)?;
         if state.rgbAtr.get(..state.cbAtr as usize) != Some(self.atr.as_slice()) {
             return Err(crate::ffi::SCARD_W_RESET_CARD);
         }

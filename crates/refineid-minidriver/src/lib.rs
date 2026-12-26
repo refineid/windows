@@ -119,8 +119,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[cfg(windows)]
 use cardmod::{
-    CardCapabilityModel, CardModel, ContainerDescriptor, Ctx, KeyAlgorithm, PIN_ID_AUTH,
-    PIN_ID_PUK, PIN_ID_QUALIFIED_SIG, create_pin_set,
+    CardCapabilityModel, CardModel, ContactInsertion, ContainerDescriptor, Ctx, KeyAlgorithm,
+    PIN_ID_AUTH, PIN_ID_PUK, PIN_ID_QUALIFIED_SIG, create_pin_set,
 };
 #[cfg(any(windows, test))]
 #[allow(
@@ -143,7 +143,7 @@ use refineid_card_ops::document::{
     AuthenticationFile, AuthenticationReadError, LocalAuthentication,
 };
 #[cfg(windows)]
-use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm, extract_rsa_public_key};
+use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm};
 #[cfg(windows)]
 use refineid_pace::{Can, OpenedByCan, PaceError, PaceSession, read_card_access, run_pace};
 #[cfg(windows)]
@@ -383,7 +383,7 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
         ScardProtocol::T1
     };
 
-    let (transport, mut card, arrival) = {
+    let (transport, mut card) = {
         let mut raw_transport = WinScardTransport {
             h_card: cd.hScard,
             atr,
@@ -469,7 +469,23 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
                 }
             };
         refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Model);
-        let Some(card) = CardModel::build_card_model(authentication, &mut transport) else {
+        let insertion = match (&transport, arrival) {
+            (CardSessionTransport::Plain(_), Some(sample)) => {
+                if let Some(before) = ContactInsertion::new(cd.hScard, sample) {
+                    if let Err(status) =
+                        before.confirmed(ContactInsertion::observe(cd, &transport).as_ref())
+                    {
+                        return status;
+                    }
+                    Some(before)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let Some(card) = CardModel::build_card_model(authentication, &mut transport, insertion)
+        else {
             refineid_dev_errors::report!(
                 CardModule,
                 "CardAcquireContext failed",
@@ -477,19 +493,15 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
             );
             return SCARD_F_INTERNAL_ERROR;
         };
-        (transport, card, arrival)
+        (transport, card)
     };
     CardModel::apply_cache(cd, &mut card);
-    let notice = if let Some((reader, state)) = arrival
-        && let CardSessionTransport::Plain(plain) = &transport
-        && let Ok((current, after)) = plain.reader_state(cd.hSCardCtx)
-        && reader == current
-        && state >> u16::BITS == after >> u16::BITS
+    let notice = if let Some(insertion) = &card.pending
         && let Some(auth) = card.visible_container(CARD_DEFAULT_CONTAINER)
         && auth.guid.as_str().eq_ignore_ascii_case(
             refineid_windows_credential_store::card_certificates::FINEID_AUTHENTICATION_CONTAINER,
         ) {
-        Some((reader, state >> u16::BITS, card.card_id))
+        Some((insertion.clone(), card.card_id))
     } else {
         None
     };
@@ -546,9 +558,10 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
     }
     // A fully constructed, visible authentication container on this
     // insertion. No credential command and no provider callback.
-    if let Some((reader, generation, id)) = notice {
+    if let Some((insertion, id)) = notice {
+        let (reader, generation) = insertion.arrival();
         refineid_windows_credential_store::card_arrival::signal(
-            &reader,
+            reader,
             generation,
             id,
             installed_observer,
@@ -713,6 +726,15 @@ enum NoSuchFile {
 
 #[cfg(any(windows, test))]
 impl CardFile {
+    #[cfg(windows)]
+    fn needs_qualified(&self) -> bool {
+        match self {
+            Self::CmapFile => true,
+            Self::Container(file) => file == cardmod::QUALIFIED_FILE,
+            Self::CardCf | Self::CardId | Self::CardApps => false,
+        }
+    }
+
     /// The file `directory` and `file` name. The root holds the three
     /// card files; `mscp` holds the container map and one certificate
     /// file per container, and answers `cardcf` too, as some callers ask
@@ -1629,11 +1651,18 @@ fn record_pin1_verify_cache_update<E>(
 #[cfg(windows)]
 fn verify_card_pin(
     ctx: &mut Ctx,
-    live_h_card: SCARDHANDLE,
+    cd: &CARD_DATA,
     slot: PinSlot,
     pin: PinBytes,
     caller: VerifyCaller,
 ) -> (DWORD, Option<DWORD>) {
+    let live_h_card = cd.hScard;
+    if slot == PinSlot::Pin2 && ctx.card.pending.is_some() {
+        reset_local_ctx_state(ctx);
+        if let Err(status) = ctx.load_qualified(cd) {
+            return (status, None);
+        }
+    }
     let mut session = lock_session(&ctx.session);
     // Any new explicit PIN operation invalidates previous positive state and
     // disarms any previously armed qualified session before fallible steps.
@@ -1925,7 +1954,7 @@ fn synth_cardcf(card: &CardCapabilityModel) -> Vec<u8> {
     const SETUP: u16 = 1;
     const SIGNATURE_ONLY: u16 = 2;
     const BOTH: u16 = 3;
-    let revision = match card.readiness() {
+    let revision = match card.readiness {
         AuthenticationReadiness::Ready => BOTH,
         AuthenticationReadiness::AwaitingActivation => SETUP,
         AuthenticationReadiness::Unavailable => SIGNATURE_ONLY,
@@ -1962,7 +1991,7 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
         transport.set_plain_h_card(cd.hScard);
     } else {
         let readiness = profile.recheck(transport).ok_or(SCARD_F_INTERNAL_ERROR)?;
-        if readiness == ctx.card.readiness() {
+        if readiness == ctx.card.readiness {
             return Ok(());
         }
     }
@@ -1970,7 +1999,7 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
     // entire observation even when both cards have the same readiness.
     let updated = LocalAuthentication::read(transport, AuthenticationFile::Primary)
         .ok()
-        .and_then(|leaf| CardModel::build_card_model(leaf, transport));
+        .and_then(|leaf| CardModel::build_card_model(leaf, transport, None));
     let Some(observed) = updated else {
         transport.invalidate_h_card();
         return Err(SCARD_F_INTERNAL_ERROR);
@@ -2050,25 +2079,25 @@ where
 
 #[cfg(windows)]
 fn build_legacy_rsa_pubkey_blob(cert: &OwnedCert, alg: u32) -> Option<Vec<u8>> {
-    let spki = cert.view().spki.to_der();
-    let pk = extract_rsa_public_key(&spki)?;
-    let mut exp = 0_u32;
-    for &b in pk.exponent.as_bytes() {
-        exp = (exp << 8) | u32::from(b);
-    }
-    let mut modulus_le = pk.modulus.as_bytes().to_vec();
-    modulus_le.reverse();
-    let bit_length = u32::try_from(pk.modulus.as_bytes().len() * 8).ok()?;
+    const HEADER_BYTES: usize = 2 * size_of::<BYTE>() + size_of::<u16>() + 4 * size_of::<DWORD>();
+    let pk = cert.view().spki.rsa_public_key()?;
+    // RSAPUBKEY.pubexp is a DWORD. Reject an unrepresentable exponent.
+    let mut exp = [0; size_of::<DWORD>()];
+    let magnitude = pk.exponent.as_bytes();
+    let offset = exp.len().checked_sub(magnitude.len())?;
+    exp[offset..].copy_from_slice(magnitude);
+    let modulus = pk.modulus.as_bytes();
+    let bit_length = DWORD::try_from(modulus.len()).ok()?.checked_mul(u8::BITS)?;
 
-    let mut out = Vec::with_capacity(8 + 12 + modulus_le.len());
+    let mut out = Vec::with_capacity(HEADER_BYTES + modulus.len());
     out.push(PUBLICKEYBLOB);
     out.push(CUR_BLOB_VERSION);
     out.extend_from_slice(&0_u16.to_le_bytes());
     out.extend_from_slice(&alg.to_le_bytes());
     out.extend_from_slice(&RSA1_MAGIC.to_le_bytes());
     out.extend_from_slice(&bit_length.to_le_bytes());
-    out.extend_from_slice(&exp.to_le_bytes());
-    out.extend_from_slice(&modulus_le);
+    out.extend(exp.into_iter().rev());
+    out.extend(modulus.iter().rev());
     Some(out)
 }
 
@@ -2181,6 +2210,11 @@ unsafe extern "system" fn CardReadFile(
     {
         return status;
     }
+    if file.needs_qualified()
+        && let Err(status) = ctx.load_qualified(cd)
+    {
+        return status;
+    }
     let Some(data) = card_file_bytes(&ctx.card, &file) else {
         return SCARD_E_FILE_NOT_FOUND;
     };
@@ -2209,7 +2243,7 @@ unsafe extern "system" fn CardEnumFiles(
     if pmszFileNames.is_null() || pdwLen.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
-    let (cd, ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
+    let (cd, mut ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
@@ -2225,6 +2259,9 @@ unsafe extern "system" fn CardEnumFiles(
             v
         }
         Some(MSCP_DIRECTORY) => {
+            if let Err(status) = ctx.load_qualified(cd) {
+                return status;
+            }
             let mut v = Vec::new();
             v.extend_from_slice(CMAPFILE_FILE.as_bytes());
             v.push(0);
@@ -2270,7 +2307,7 @@ unsafe extern "system" fn CardGetFileInfo(
     if pInfo.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
-    let (_cd, ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
+    let (cd, mut ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
@@ -2281,6 +2318,11 @@ unsafe extern "system" fn CardGetFileInfo(
         Ok(file) => file,
         Err(reason) => return no_such_file_status(reason),
     };
+    if file.needs_qualified()
+        && let Err(status) = ctx.load_qualified(cd)
+    {
+        return status;
+    }
     // The size is the size of what CardReadFile would return, from the
     // same bytes, so the two can never disagree.
     let Some(size) = card_file_bytes(&ctx.card, &file).map(|bytes| bytes.len()) else {
@@ -2306,27 +2348,20 @@ unsafe extern "system" fn CardQueryFreeSpace(
     if pInfo.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
-    let (_cd, ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
+    let (cd, mut ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
-    let info = unsafe { &mut *pInfo };
-    info.dwVersion = CARD_FREE_SPACE_INFO_CURRENT_VERSION;
-    info.dwBytesAvailable = 0;
-    info.dwKeyContainersAvailable = match try_dword_len(
-        ctx.card
-            .containers
-            .iter()
-            .filter(|container| !container.is_visible())
-            .count(),
-    ) {
-        Some(len) => len,
-        None => return SCARD_F_INTERNAL_ERROR,
+    if let Err(status) = ctx.load_qualified(cd) {
+        return status;
+    }
+    let info = match ctx.card.free_space() {
+        Ok(info) => info,
+        Err(status) => return status,
     };
-    info.dwMaxKeyContainers = match try_dword_len(ctx.card.containers.len()) {
-        Some(len) => len,
-        None => return SCARD_F_INTERNAL_ERROR,
-    };
+    unsafe {
+        *pInfo = info;
+    }
     SCARD_S_SUCCESS
 }
 
@@ -2340,10 +2375,13 @@ unsafe extern "system" fn CardQueryKeySizes(
     if pInfo.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
-    let (_cd, ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
+    let (cd, mut ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
+    if let Err(status) = ctx.load_qualified(cd) {
+        return status;
+    }
     let sizes = match dwKeySpec {
         AT_KEYEXCHANGE => aggregated_key_sizes(
             ctx.card
@@ -2416,10 +2454,15 @@ unsafe extern "system" fn CardGetContainerInfo(
     if pInfo.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
-    let (cd, ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
+    let (cd, mut ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
+    if bContainerIndex == cardmod::QUALIFIED_INDEX
+        && let Err(status) = ctx.load_qualified(cd)
+    {
+        return status;
+    }
     let Some(container) = ctx.card.visible_container(bContainerIndex) else {
         return SCARD_E_NO_KEY_CONTAINER;
     };
@@ -2465,13 +2508,8 @@ unsafe extern "system" fn CardAuthenticatePin(
     } else {
         PinSlot::Pin1
     };
-    let (status, attempts) = verify_card_pin(
-        &mut ctx,
-        cd.hScard,
-        slot,
-        pin,
-        VerifyCaller::AuthenticatePin,
-    );
+    let (status, attempts) =
+        verify_card_pin(&mut ctx, cd, slot, pin, VerifyCaller::AuthenticatePin);
     unsafe {
         write_attempts_remaining(pcAttemptsRemaining, attempts);
     }
@@ -2499,6 +2537,11 @@ unsafe extern "system" fn CardSignData(
         Err(rc) => return rc,
     };
     let basic = unsafe { &mut *pInfo.cast::<CARD_SIGNING_INFO_BASIC>() };
+    if basic.bContainerIndex == cardmod::QUALIFIED_INDEX
+        && let Err(status) = ctx.load_qualified(cd)
+    {
+        return status;
+    }
     let Some(container) = ctx.card.visible_container(basic.bContainerIndex).cloned() else {
         return SCARD_E_NO_KEY_CONTAINER;
     };
@@ -2674,6 +2717,11 @@ unsafe extern "system" fn CardRSADecrypt(pCardData: *mut CARD_DATA, pInfo: PVOID
         Err(rc) => return rc,
     };
     let basic = unsafe { &mut *pInfo.cast::<CARD_RSA_DECRYPT_INFO_BASIC>() };
+    if basic.bContainerIndex == cardmod::QUALIFIED_INDEX
+        && let Err(status) = ctx.load_qualified(cd)
+    {
+        return status;
+    }
     let Some(container) = ctx.card.visible_container(basic.bContainerIndex).cloned() else {
         return SCARD_E_NO_KEY_CONTAINER;
     };
@@ -2756,7 +2804,7 @@ unsafe extern "system" fn CardGetProperty(
     if wszProperty.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
-    let (_cd, ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
+    let (cd, mut ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
@@ -2767,23 +2815,12 @@ unsafe extern "system" fn CardGetProperty(
             &["Free Space", "CP_CARD_FREE_SPACE", "CardFreeSpace"],
         )
     } {
-        let info = CARD_FREE_SPACE_INFO {
-            dwVersion: CARD_FREE_SPACE_INFO_CURRENT_VERSION,
-            dwBytesAvailable: 0,
-            dwKeyContainersAvailable: match try_dword_len(
-                ctx.card
-                    .containers
-                    .iter()
-                    .filter(|container| !container.is_visible())
-                    .count(),
-            ) {
-                Some(len) => len,
-                None => return SCARD_F_INTERNAL_ERROR,
-            },
-            dwMaxKeyContainers: match try_dword_len(ctx.card.containers.len()) {
-                Some(len) => len,
-                None => return SCARD_F_INTERNAL_ERROR,
-            },
+        if let Err(status) = ctx.load_qualified(cd) {
+            return status;
+        }
+        let info = match ctx.card.free_space() {
+            Ok(info) => info,
+            Err(status) => return status,
         };
         return unsafe { write_struct_out(pbData, cbData, pdwDataLen, &info) };
     }
@@ -2812,6 +2849,9 @@ unsafe extern "system" fn CardGetProperty(
     }
 
     if unsafe { wstr_matches_any(wszProperty, &["Key Sizes", "CP_CARD_KEYSIZES", "KeySizes"]) } {
+        if let Err(status) = ctx.load_qualified(cd) {
+            return status;
+        }
         let bits = ctx
             .card
             .containers
@@ -2939,6 +2979,9 @@ unsafe extern "system" fn CardGetProperty(
             &["PIN List", "CP_CARD_LIST_PINS", "CardListPins"],
         )
     } {
+        if let Err(status) = ctx.load_qualified(cd) {
+            return status;
+        }
         return unsafe { write_dword_out(pbData, cbData, pdwDataLen, ctx.card.pin_set()) };
     }
 
@@ -2969,6 +3012,9 @@ unsafe extern "system" fn CardGetProperty(
             ],
         )
     } {
+        if let Err(status) = ctx.load_qualified(cd) {
+            return status;
+        }
         let algs = match dwFlags {
             CARD_ASYMMETRIC_OPERATION => encode_multisz(&ctx.card.algorithms()),
             CARD_CIPHER_OPERATION => encode_multisz(&[]),
@@ -2980,6 +3026,9 @@ unsafe extern "system" fn CardGetProperty(
     if unsafe { wstr_matches_any(wszProperty, &["Padding Schemes", "PaddingSchemes"]) } {
         return match dwFlags {
             CARD_ASYMMETRIC_OPERATION => {
+                if let Err(status) = ctx.load_qualified(cd) {
+                    return status;
+                }
                 let mut schemes = 0;
                 if ctx.card.containers.iter().any(|container| {
                     container.is_visible()
@@ -3023,10 +3072,15 @@ unsafe extern "system" fn CardGetContainerProperty(
         return SCARD_E_INVALID_PARAMETER;
     }
 
-    let (cd, ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
+    let (cd, mut ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
+    if bContainerIndex == cardmod::QUALIFIED_INDEX
+        && let Err(status) = ctx.load_qualified(cd)
+    {
+        return status;
+    }
     let Some(container) = ctx.card.visible_container(bContainerIndex) else {
         return SCARD_E_NO_KEY_CONTAINER;
     };
@@ -3161,8 +3215,7 @@ unsafe extern "system" fn CardAuthenticateEx(
         Ok(pin) => pin,
         Err(rc) => return rc,
     };
-    let (status, attempts) =
-        verify_card_pin(&mut ctx, cd.hScard, slot, pin, VerifyCaller::AuthenticateEx);
+    let (status, attempts) = verify_card_pin(&mut ctx, cd, slot, pin, VerifyCaller::AuthenticateEx);
     unsafe {
         write_attempts_remaining(pcAttemptsRemaining, attempts);
     }
@@ -3775,6 +3828,28 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn legacy_rsa_blob_matches_windows_public_key_layout() {
+        // PUBLICKEYSTRUC followed by RSAPUBKEY for DVV's 4096-bit root.
+        const HEADER: &[u8] = &[
+            0x06, 0x02, 0, 0, 0, 0x24, 0, 0, b'R', b'S', b'A', b'1', 0, 0x10, 0, 0, 1, 0, 1, 0,
+        ];
+        const MODULUS_BYTES: usize = 512;
+        const LOW_WORD: &[u8] = &[0x87, 0xde, 0x25, 0x15];
+        const HIGH_WORD: &[u8] = &[0x80, 0x02, 0x9f, 0xc1];
+        let cert = crate::OwnedCert::from_der(include_bytes!(
+            "../../../core/crates/doc-sign/test-vectors/dvv-gov-root-ca-g3-rsa.der"
+        ))
+        .expect("public DVV RSA fixture");
+        let blob = crate::build_legacy_rsa_pubkey_blob(&cert, crate::CALG_RSA_SIGN)
+            .expect("legacy RSA key");
+        let modulus = blob.strip_prefix(HEADER).expect("Windows RSA header");
+        assert_eq!(modulus.len(), MODULUS_BYTES);
+        assert!(modulus.starts_with(LOW_WORD));
+        assert!(modulus.ends_with(HIGH_WORD));
+    }
+
+    #[cfg(windows)]
     mod windows_pin_helpers {
         use std::sync::Mutex;
 
@@ -3817,6 +3892,8 @@ mod tests {
                 ))),
                 card: CardCapabilityModel {
                     profile: None,
+                    readiness: refineid_card_ops::document::AuthenticationReadiness::AwaitingActivation,
+                    pending: None,
                     card_id: refineid_windows_credential_store::card_certificates::CardId::of_authentication_certificate(
                         b"fixture",
                     ),
@@ -3825,6 +3902,22 @@ mod tests {
                 },
                 pin1_authenticated,
             }
+        }
+
+        #[test]
+        fn only_qualified_files_and_map_require_the_second_leaf() {
+            use crate::CardFile;
+            for file in [
+                CardFile::CardId,
+                CardFile::CardCf,
+                CardFile::CardApps,
+                CardFile::Container("ksc00".into()),
+                CardFile::Container("unknown".into()),
+            ] {
+                assert!(!file.needs_qualified());
+            }
+            assert!(CardFile::Container("ksc01".into()).needs_qualified());
+            assert!(CardFile::CmapFile.needs_qualified());
         }
 
         #[test]

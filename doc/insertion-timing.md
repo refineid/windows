@@ -51,3 +51,27 @@ Keep ETL files local. Standard ETW metadata still identifies processes.
   timed interval competes with the browser and changes the measurement.
 - Report browser version, elapsed time and the first result. Keep certificate
   fields, reader identifiers, session URLs and credentials out of reports.
+
+## Separate authentication from signing discovery
+
+For a ready contact card with a stable insertion counter, time acquisition
+(19 to 23) separately from the qualified certificate read (40 to 41).
+The latter can happen after acquisition. A full container map needs the
+real signing algorithm and key size, even if the caller only plans to
+authenticate. Count how often Windows actually requests that map.
+
+To isolate the cost, alternate the installed DLL and the candidate in a
+read-only Card Module harness. Use a fresh shared PC/SC connection and a
+new context each time, with the same card left in place. Compare these
+two orders using `CardReadFile` under `mscp`.
+
+1. Read `ksc00`, then `ksc01`, then `cmapfile`, then `ksc01` again.
+2. Read `cmapfile`, then `ksc00`, then `ksc01` twice.
+
+Check each certificate against its expected key usage and linked Personal
+entry without printing certificate data. Only the first signing or full
+map request should require a signing read within an unchanged context.
+Close the context and connection after each sample. No PIN is needed.
+Report acquisition and time to the first requested file separately.
+These measurements exclude physical insertion, Windows propagation and
+browser selection.
