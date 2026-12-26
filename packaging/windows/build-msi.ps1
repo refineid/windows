@@ -222,8 +222,8 @@ if ($driverDirectory) {
 
 foreach ($arch in $Architecture) {
     $rustTarget = $rustTargets[$arch]
-    Write-Host "Building refineid_minidriver.dll and refineid-agent.exe for $rustTarget"
-    & cargo build --manifest-path $manifest --locked --release --package refineid-minidriver --package refineid-agent --target $rustTarget
+    Write-Host "Building the minidriver, agent and PKCS#11 module for $rustTarget"
+    & cargo build --manifest-path $manifest --locked --release --package refineid-minidriver --package refineid-agent --package refineid-windows-pkcs11 --target $rustTarget
     if ($LASTEXITCODE -ne 0) {
         throw "cargo build failed for $rustTarget."
     }
@@ -238,11 +238,17 @@ foreach ($arch in $Architecture) {
         throw "Expected the built agent at '$agent'."
     }
 
+    $pkcs11 = Join-Path $cargoTargetDir "$rustTarget\release\refineid_pkcs11.dll"
+    if (-not (Test-Path -LiteralPath $pkcs11 -PathType Leaf)) {
+        throw "Expected the built PKCS#11 module at '$pkcs11'."
+    }
+
     # Sign the binaries before packaging so the MSI carries the signed images.
     # Signing the package afterwards would leave the loaded binaries bare.
     if ($signTool) {
         Invoke-Signing $signTool $dll
         Invoke-Signing $signTool $agent
+        Invoke-Signing $signTool $pkcs11
     }
 
     $msi = Join-Path $OutputDirectory "RefineID.CardDriver-$productVersion-$arch.msi"
@@ -251,6 +257,7 @@ foreach ($arch in $Architecture) {
         --architecture $arch `
         --minidriver $dll `
         --agent $agent `
+        --pkcs11 $pkcs11 `
         @driverArguments `
         --output $msi `
         --version $productVersion

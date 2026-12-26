@@ -111,8 +111,6 @@ macro_rules! entry {
 
 #[cfg(windows)]
 use core::mem::size_of;
-#[cfg(windows)]
-use core::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(windows)]
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -139,19 +137,21 @@ use refineid_auth::{
     check_retry_floor_with_scheme,
 };
 #[cfg(windows)]
+use refineid_card_ops::document::{
+    AuthenticationFile, AuthenticationReadError, LocalAuthentication,
+};
+#[cfg(windows)]
 use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm, extract_rsa_public_key};
 #[cfg(windows)]
 use refineid_pace::{Can, OpenedByCan, PaceError, PaceSession, read_card_access, run_pace};
 #[cfg(windows)]
-use refineid_pkcs15::{CertSlot, ChipSerial, Pkcs15Ops, render_chip_serial};
+use refineid_pkcs15::{ChipSerial, Pkcs15Ops, render_chip_serial};
 #[cfg(windows)]
 use refineid_sign::commands::DecipherAlgRef;
 #[cfg(windows)]
 use refineid_sign::{
     KeyRef, QualifiedUnlockError, RSA_3072_MODULUS_BYTES, RsaCryptogram, SignOps, SignScheme,
 };
-#[cfg(windows)]
-use refineid_windows_credential_store::card_certificates::CardId;
 #[cfg(windows)]
 use refineid_windows_credential_store::{read_can, read_can_for_serial};
 #[cfg(windows)]
@@ -272,7 +272,10 @@ fn manage_error_answer<TE>(error: &AuthError<TE>) -> DWORD {
     match error {
         AuthError::PinLength(_reason) => SCARD_E_INVALID_PARAMETER,
         AuthError::UnsupportedSlot { .. } => SCARD_E_UNSUPPORTED_FEATURE,
-        AuthError::Pin2ChangeRequired => SCARD_E_NO_ACCESS,
+        AuthError::Pin2ChangeRequired
+        | AuthError::ActivationRequired(_)
+        | AuthError::ActivationChannelRefused
+        | AuthError::ActivationUnconfirmed => SCARD_E_NO_ACCESS,
         AuthError::RetryFloor(refusal) => retry_floor_refusal_status(*refusal),
         AuthError::Transport(_)
         | AuthError::Outcome(_)
@@ -377,90 +380,99 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
         ScardProtocol::T1
     };
 
-    let (transport, auth_cert_der, signature_cert_der) = {
-        let Ok(_acquire_tx) = ScardTransaction::begin(cd.hScard) else {
-            return SCARD_F_INTERNAL_ERROR;
-        };
+    let (transport, mut card) = {
         let mut raw_transport = WinScardTransport {
             h_card: cd.hScard,
             atr,
             protocol,
         };
+        let startup = match transport::ContactStartup::prepare(&mut raw_transport, cd.hSCardCtx) {
+            Ok(startup) => startup,
+            Err(status) => return status,
+        };
+        let Ok(_acquire_tx) = ScardTransaction::begin(cd.hScard) else {
+            return SCARD_F_INTERNAL_ERROR;
+        };
 
-        let (mut transport, auth_cert_der) = match raw_transport
-            .read_certificate(CertSlot::Authentication)
-        {
-            Ok(cert) => (
-                CardSessionTransport::plain(raw_transport),
-                cert.as_bytes().to_vec(),
-            ),
-            Err(_plain_error) => {
-                let can = match read_can(&raw_transport.atr) {
-                    Ok(Some(can)) => can,
-                    Ok(None) => {
-                        refineid_dev_errors::report!(
-                            CardModule,
-                            "CardAcquireContext failed",
-                            "the certificate is sealed and no card access number is saved"
-                        );
-                        return SCARD_F_INTERNAL_ERROR;
-                    }
-                    Err(error) => {
-                        refineid_dev_errors::report!(
-                            CardModule,
-                            "card access number not read",
-                            error
-                        );
-                        return SCARD_F_INTERNAL_ERROR;
-                    }
-                };
-                let pace_session = match open_minidriver_pace(&mut raw_transport, &can) {
-                    Ok(session) => session,
-                    Err(error) => {
-                        refineid_dev_errors::report!(CardModule, "contactless PACE failed", error);
-                        return SCARD_F_INTERNAL_ERROR;
-                    }
-                };
-                let mut protected = CardSessionTransport::protected(raw_transport, pace_session);
-                if protected.select_pkcs15_application().is_ok()
-                    && let Ok(token) = protected.read_token_info()
-                    && let Some(serial_hex) = token.serial_number_hex().cloned()
+        let (mut transport, authentication) =
+            match LocalAuthentication::read(&mut raw_transport, AuthenticationFile::Primary) {
+                Ok(cert) => (CardSessionTransport::plain(raw_transport), cert),
+                Err(
+                    AuthenticationReadError::Interrupted
+                    | AuthenticationReadError::File(
+                        refineid_pkcs15::Pkcs15Error::Transport(_)
+                        | refineid_pkcs15::Pkcs15Error::Outcome(_),
+                    ),
+                ) => return SCARD_F_INTERNAL_ERROR,
+                Err(AuthenticationReadError::File(_))
+                    if matches!(startup, transport::ContactStartup::CosmoX) =>
                 {
-                    let serial = render_chip_serial(serial_hex);
-                    protected.set_chip_serial(serial.as_str().as_bytes().to_vec());
+                    return SCARD_E_COMM_DATA_LOST;
                 }
-                let cert = match protected.read_certificate(CertSlot::Authentication) {
-                    Ok(cert) => cert.as_bytes().to_vec(),
-                    Err(error) => {
+                Err(AuthenticationReadError::File(_)) => {
+                    let can = match read_can(&raw_transport.atr) {
+                        Ok(Some(can)) => can,
+                        Ok(None) => {
+                            refineid_dev_errors::report!(
+                                CardModule,
+                                "CardAcquireContext failed",
+                                "the certificate is sealed and no card access number is saved"
+                            );
+                            return SCARD_F_INTERNAL_ERROR;
+                        }
+                        Err(error) => {
+                            refineid_dev_errors::report!(
+                                CardModule,
+                                "card access number not read",
+                                error
+                            );
+                            return SCARD_F_INTERNAL_ERROR;
+                        }
+                    };
+                    let pace_session = match open_minidriver_pace(&mut raw_transport, &can) {
+                        Ok(session) => session,
+                        Err(error) => {
+                            refineid_dev_errors::report!(
+                                CardModule,
+                                "contactless PACE failed",
+                                error
+                            );
+                            return SCARD_F_INTERNAL_ERROR;
+                        }
+                    };
+                    let mut protected =
+                        CardSessionTransport::protected(raw_transport, pace_session);
+                    if protected.select_pkcs15_application().is_ok()
+                        && let Ok(token) = protected.read_token_info()
+                        && let Some(serial_hex) = token.serial_number_hex().cloned()
+                    {
+                        let serial = render_chip_serial(serial_hex);
+                        protected.set_chip_serial(serial.as_str().as_bytes().to_vec());
+                    }
+                    let Ok(cert) =
+                        LocalAuthentication::read(&mut protected, AuthenticationFile::Primary)
+                    else {
                         refineid_dev_errors::report!(
                             CardModule,
                             "authentication certificate not read",
-                            error
+                            "local document or readiness probe failed"
                         );
                         return SCARD_F_INTERNAL_ERROR;
-                    }
-                };
-                (protected, cert)
-            }
+                    };
+                    (protected, cert)
+                }
+            };
+        let Some(card) = CardModel::build_card_model(authentication, &mut transport) else {
+            refineid_dev_errors::report!(
+                CardModule,
+                "CardAcquireContext failed",
+                "card model unavailable"
+            );
+            return SCARD_F_INTERNAL_ERROR;
         };
-        let signature_cert_der = match transport.read_certificate(CertSlot::Signature) {
-            Ok(cert) => cert.as_bytes().to_vec(),
-            Err(error) => {
-                refineid_dev_errors::report!(CardModule, "signature certificate not read", error);
-                return SCARD_F_INTERNAL_ERROR;
-            }
-        };
-        (transport, auth_cert_der, signature_cert_der)
+        (transport, card)
     };
-
-    let Some(card) = CardModel::build_card_model(cd, auth_cert_der, signature_cert_der) else {
-        refineid_dev_errors::report!(
-            CardModule,
-            "CardAcquireContext failed",
-            "the card model was not built"
-        );
-        return SCARD_F_INTERNAL_ERROR;
-    };
+    CardModel::apply_cache(cd, &mut card);
 
     let ctx = Box::new(Mutex::new(Ctx {
         session: Mutex::new(CardSessionSlot::idle(transport)),
@@ -566,14 +578,6 @@ fn try_dword_len(len: usize) -> Option<DWORD> {
 }
 
 #[cfg(windows)]
-static CARDCF_VALUE: AtomicU64 = AtomicU64::new(0);
-
-#[cfg(windows)]
-fn cardcf_initial_value() -> u64 {
-    1
-}
-
-#[cfg(windows)]
 unsafe fn cspalloc(cd: &CARD_DATA, len: usize) -> PVOID {
     match cd.pfnCspAlloc {
         Some(alloc) => unsafe { alloc(len) },
@@ -583,7 +587,9 @@ unsafe fn cspalloc(cd: &CARD_DATA, len: usize) -> PVOID {
 
 #[cfg(windows)]
 unsafe fn alloc_copy(cd: &CARD_DATA, data: &[u8]) -> Option<PBYTE> {
-    let p = unsafe { cspalloc(cd, data.len()) };
+    // A setup-only card has a valid zero-length cmapfile. The caller
+    // still receives a freeable buffer even if its allocator rejects zero.
+    let p = unsafe { cspalloc(cd, data.len().max(1)) };
     if p.is_null() {
         return None;
     }
@@ -708,8 +714,8 @@ fn read_directory(p: LPSTR) -> Option<String> {
 #[cfg(windows)]
 fn card_file_bytes(card: &CardCapabilityModel, file: &CardFile) -> Option<Vec<u8>> {
     match file {
-        CardFile::CardCf => Some(synth_cardcf()),
-        CardFile::CardId => Some(synth_cardid(card.auth_cert_der().unwrap_or(&[]))),
+        CardFile::CardCf => Some(synth_cardcf(card)),
+        CardFile::CardId => Some(card.card_id.as_bytes().to_vec()),
         CardFile::CardApps => Some(synth_cardapps()),
         CardFile::CmapFile => Some(synth_cmapfile(card)),
         CardFile::Container(name) => container_file_bytes(card, name),
@@ -1035,6 +1041,14 @@ fn reverify_cached_pin1(
         Err(AuthError::RetryFloor(refusal)) => {
             clear_pin_state(pin1_authenticated);
             Err(retry_floor_refusal_status(refusal))
+        }
+        Err(
+            AuthError::ActivationRequired(_)
+            | AuthError::ActivationChannelRefused
+            | AuthError::ActivationUnconfirmed,
+        ) => {
+            clear_pin_state(pin1_authenticated);
+            Err(SCARD_E_NO_ACCESS)
         }
         Err(err @ (AuthError::Transport(_) | AuthError::Outcome(_))) => {
             let _ = with_pin_safety(|cache| checkout.restore_after_unanswered(cache));
@@ -1495,7 +1509,12 @@ fn map_verify_outcome<E: core::fmt::Debug>(
             reset_local_ctx_state(ctx);
             (SCARD_E_UNSUPPORTED_FEATURE, None)
         }
-        Err(AuthError::Pin2ChangeRequired) => {
+        Err(
+            AuthError::Pin2ChangeRequired
+            | AuthError::ActivationRequired(_)
+            | AuthError::ActivationChannelRefused
+            | AuthError::ActivationUnconfirmed,
+        ) => {
             reset_local_ctx_state(ctx);
             (SCARD_E_NO_ACCESS, None)
         }
@@ -1856,25 +1875,73 @@ fn unblock_card_pin(
 }
 
 #[cfg(windows)]
-fn synth_cardcf() -> Vec<u8> {
-    let mut v = CARDCF_VALUE.load(Ordering::Relaxed);
-    if v == 0 {
-        v = cardcf_initial_value();
-        CARDCF_VALUE.store(v, Ordering::Relaxed);
-    }
-    let b0 = (v & 0xFF) as u8;
-    let b1 = ((v >> 8) & 0xFF) as u8;
-    let b2 = ((v >> 16) & 0xFF) as u8;
-    let b3 = ((v >> 24) & 0xFF) as u8;
-    let b4 = ((v >> 32) & 0xFF) as u8;
-    vec![1_u8, b0, b1, b2, b3, b4]
+fn synth_cardcf(card: &CardCapabilityModel) -> Vec<u8> {
+    // Microsoft, Smart Card Minidriver Specification, File System
+    // Requirements, CARD_CACHE_FILE_FORMAT. Keep the PIN revision
+    // independent of container and file visibility.
+    use refineid_card_ops::document::AuthenticationReadiness;
+    const VERSION: u8 = 1;
+    const PIN_REVISION: u8 = 1;
+    const SETUP: u16 = 1;
+    const SIGNATURE_ONLY: u16 = 2;
+    const BOTH: u16 = 3;
+    let revision = match card.readiness() {
+        AuthenticationReadiness::Ready => BOTH,
+        AuthenticationReadiness::AwaitingActivation => SETUP,
+        AuthenticationReadiness::Unavailable => SIGNATURE_ONLY,
+    };
+    let [low, high] = revision.to_le_bytes();
+    vec![VERSION, PIN_REVISION, low, high, low, high]
 }
 
+/// Recheck at the CSP cache boundary. Never change applets during a
+/// verified operation or silently reopen a protected channel.
 #[cfg(windows)]
-fn synth_cardid(auth_cert: &[u8]) -> Vec<u8> {
-    CardId::of_authentication_certificate(auth_cert)
-        .as_bytes()
-        .to_vec()
+fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
+    let Some(profile) = ctx.card.profile else {
+        return Err(SCARD_F_INTERNAL_ERROR);
+    };
+    let mut slot = ctx.session.lock().map_err(|_| SCARD_F_INTERNAL_ERROR)?;
+    let CardSessionSlot::Idle(transport) = &mut *slot else {
+        return Ok(());
+    };
+    if transport.is_protected() {
+        return Ok(());
+    }
+    let reconnect = transport.h_card() != cd.hScard;
+    if ctx.pin1_authenticated && !reconnect {
+        return Ok(());
+    }
+    if cd.hScard == INVALID_SCARD_HANDLE {
+        return Err(SCARD_E_INVALID_HANDLE);
+    }
+    let transaction = ScardTransaction::begin(cd.hScard).map_err(|_| SCARD_F_INTERNAL_ERROR)?;
+    if reconnect {
+        ctx.pin1_authenticated = false;
+        transport.set_plain_h_card(cd.hScard);
+    } else {
+        let readiness = profile.recheck(transport).ok_or(SCARD_F_INTERNAL_ERROR)?;
+        if readiness == ctx.card.readiness() {
+            return Ok(());
+        }
+    }
+    // A replacement handle has no evidence of continuity. Check the
+    // entire observation even when both cards have the same readiness.
+    let updated = LocalAuthentication::read(transport, AuthenticationFile::Primary)
+        .ok()
+        .and_then(|leaf| CardModel::build_card_model(leaf, transport));
+    let Some(observed) = updated else {
+        transport.invalidate_h_card();
+        return Err(SCARD_F_INTERNAL_ERROR);
+    };
+    let Some(updated) = ctx.card.refreshed(observed) else {
+        transport.invalidate_h_card();
+        return Err(SCARD_E_INVALID_HANDLE);
+    };
+    drop(transaction);
+    drop(slot);
+    ctx.card = updated;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1885,13 +1952,13 @@ fn synth_cardapps() -> Vec<u8> {
 #[cfg(windows)]
 fn synth_cmapfile(card: &CardCapabilityModel) -> Vec<u8> {
     let record_size = size_of::<CONTAINER_MAP_RECORD>();
-    let record_count = card
-        .cmapfile_records
+    let records = card.published_records();
+    let record_count = records
         .iter()
         .rposition(|record| record.bFlags & CONTAINER_MAP_VALID_CONTAINER != 0)
         .map_or(0, |index| index + 1);
     let mut out = Vec::with_capacity(record_count * record_size);
-    for rec in card.cmapfile_records.iter().take(record_count) {
+    for rec in records.iter().take(record_count) {
         let bytes = unsafe {
             core::slice::from_raw_parts(core::ptr::from_ref(rec).cast::<u8>(), record_size)
         };
@@ -1907,12 +1974,12 @@ fn container_file_bytes(card: &CardCapabilityModel, file: &str) -> Option<Vec<u8
             continue;
         }
         if container.reported_sig_bits > 0 && file == container.sig_file {
-            return Some(container.cert_der.clone());
+            return Some(container.certificate.to_der());
         }
         if let Some(keyex_file) = container.keyex_file.as_deref()
             && file == keyex_file
         {
-            return Some(container.cert_der.clone());
+            return Some(container.certificate.to_der());
         }
     }
     None
@@ -1941,10 +2008,9 @@ where
 }
 
 #[cfg(windows)]
-fn build_legacy_rsa_pubkey_blob(cert_der: &[u8], alg: u32) -> Option<Vec<u8>> {
-    let cert = OwnedCert::from_der(cert_der).ok()?;
-    let spki = cert.view().spki.as_der();
-    let pk = extract_rsa_public_key(spki)?;
+fn build_legacy_rsa_pubkey_blob(cert: &OwnedCert, alg: u32) -> Option<Vec<u8>> {
+    let spki = cert.view().spki.to_der();
+    let pk = extract_rsa_public_key(&spki)?;
     let mut exp = 0_u32;
     for &b in pk.exponent.as_bytes() {
         exp = (exp << 8) | u32::from(b);
@@ -1966,8 +2032,7 @@ fn build_legacy_rsa_pubkey_blob(cert_der: &[u8], alg: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn build_cng_ecdsa_pubkey_blob(cert_der: &[u8]) -> Option<Vec<u8>> {
-    let cert = OwnedCert::from_der(cert_der).ok()?;
+fn build_cng_ecdsa_pubkey_blob(cert: &OwnedCert) -> Option<Vec<u8>> {
     let spki = cert.view().spki;
     let q = spki.ec_public_key_point()?;
     let field_bytes = match spki.algorithm() {
@@ -2002,12 +2067,12 @@ unsafe fn build_container_info_struct(
     match container.key_alg {
         KeyAlgorithm::Rsa { .. } => {
             let sig_blob = if container.allow_sign {
-                build_legacy_rsa_pubkey_blob(&container.cert_der, CALG_RSA_SIGN)?
+                build_legacy_rsa_pubkey_blob(&container.certificate, CALG_RSA_SIGN)?
             } else {
                 Vec::new()
             };
             let keyex_blob = if container.keyex_bits() > 0 {
-                build_legacy_rsa_pubkey_blob(&container.cert_der, CALG_RSA_KEYX)?
+                build_legacy_rsa_pubkey_blob(&container.certificate, CALG_RSA_KEYX)?
             } else {
                 Vec::new()
             };
@@ -2031,7 +2096,7 @@ unsafe fn build_container_info_struct(
             })
         }
         KeyAlgorithm::Ec(_) => {
-            let sig_blob = build_cng_ecdsa_pubkey_blob(&container.cert_der)?;
+            let sig_blob = build_cng_ecdsa_pubkey_blob(&container.certificate)?;
             let sig_ptr = unsafe { alloc_copy(cd, &sig_blob)? };
             Some(CONTAINER_INFO {
                 dwVersion: CONTAINER_INFO_CURRENT_VERSION,
@@ -2057,7 +2122,7 @@ unsafe extern "system" fn CardReadFile(
     if pszFileName.is_null() || ppbData.is_null() || pcbData.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
-    let (cd, ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
+    let (cd, mut ctx) = match unsafe { checked_card_data_and_ctx(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
@@ -2069,6 +2134,11 @@ unsafe extern "system" fn CardReadFile(
         Ok(file) => file,
         Err(reason) => return no_such_file_status(reason),
     };
+    if file == CardFile::CardCf
+        && let Err(status) = refresh_publication(cd, &mut ctx)
+    {
+        return status;
+    }
     let Some(data) = card_file_bytes(&ctx.card, &file) else {
         return SCARD_E_FILE_NOT_FOUND;
     };
@@ -2842,8 +2912,8 @@ unsafe extern "system" fn CardGetProperty(
             ],
         )
     } {
-        let serial = synth_cardid(ctx.card.auth_cert_der().unwrap_or(&[]));
-        return unsafe { write_bytes_out(pbData, cbData, pdwDataLen, &serial) };
+        let serial = ctx.card.card_id.as_bytes();
+        return unsafe { write_bytes_out(pbData, cbData, pdwDataLen, serial) };
     }
 
     if unsafe {
@@ -3703,8 +3773,12 @@ mod tests {
                     transport,
                 ))),
                 card: CardCapabilityModel {
+                    profile: None,
+                    card_id: refineid_windows_credential_store::card_certificates::CardId::of_authentication_certificate(
+                        b"fixture",
+                    ),
                     containers: Vec::new(),
-                    cmapfile_records: Vec::new(),
+                    cached_records: Vec::new(),
                 },
                 pin1_authenticated,
             }
@@ -3757,6 +3831,29 @@ mod tests {
                 (SCARD_W_CHV_BLOCKED, None)
             );
             assert!(!v6_ctx.pin1_authenticated);
+        }
+
+        #[test]
+        fn activation_refusals_clear_authentication_without_reporting_wrong_pin() {
+            for caller in [VerifyCaller::AuthenticatePin, VerifyCaller::AuthenticateEx] {
+                for error in [
+                    AuthError::<&str>::ActivationRequired(PinSlot::Pin1),
+                    AuthError::ActivationRequired(PinSlot::Pin2),
+                    AuthError::ActivationUnconfirmed,
+                    AuthError::ActivationChannelRefused,
+                ] {
+                    let mut ctx = test_ctx(true);
+                    assert_eq!(
+                        crate::manage_error_answer(&error),
+                        crate::ffi::SCARD_E_NO_ACCESS
+                    );
+                    assert_eq!(
+                        map_verify_outcome(&mut ctx, PinSlot::Pin1, caller, Err(error)),
+                        (crate::ffi::SCARD_E_NO_ACCESS, None)
+                    );
+                    assert!(!ctx.pin1_authenticated);
+                }
+            }
         }
 
         #[test]

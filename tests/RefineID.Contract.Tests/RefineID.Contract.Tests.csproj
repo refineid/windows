@@ -6,14 +6,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <DefineConstants Condition="'$(RefineIdStoreBuild)' == 'true'"
+      >$(DefineConstants);REFINEID_STORE</DefineConstants>
+    <DefineConstants Condition="'$(TestDriverApproval)' == 'true'"
+      >$(DefineConstants);TEST_DRIVER_APPROVAL</DefineConstants>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../apps/RefineID-winui/DriverDownload.cs" Link="DriverDownload.cs" />
     <EmbeddedResource
-      Include="../../apps/RefineID-winui/DriverRelease.json"
+      Condition="'$(TestDriverApproval)' == 'true'"
+      Include="DriverRelease.fixture.json"
       LogicalName="RefineID.DriverRelease.json"
     />
+    <Compile Include="../../apps/RefineID-winui/DriverDownload.cs" Link="DriverDownload.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />

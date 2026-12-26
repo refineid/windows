@@ -126,11 +126,14 @@
   <data name="MainPageBusyRing.AutomationProperties.Name" xml:space="preserve">
     <value>ID-kaardi andmete lugemine</value>
   </data>
+  <data name="DownloadSignedDriver" xml:space="preserve">
+    <value>Laadi alla allkirjastatud draiver</value>
+  </data>
   <data name="DriverLaneHint" xml:space="preserve">
     <value>FINEID-draiver puudub.</value>
   </data>
   <data name="GetDriversButton.Content" xml:space="preserve">
-    <value>Laadi draiver alla</value>
+    <value>Laadi alla draiveri allkirjastamata ööversioon</value>
   </data>
   <data name="DownloadingDriver" xml:space="preserve">
     <value>Draiveri allalaadimine…</value>

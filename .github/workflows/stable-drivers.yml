@@ -9,7 +9,8 @@ on:
       - "packaging/windows/**"
       - "apps/RefineID-winui/DriverRelease.json"
       - "apps/RefineID-winui/DriverDownload.cs"
-      - "tests/RefineID.Contract.Tests/DriverDownloadTests.cs"
+      - "tests/RefineID.Contract.Tests/**"
+      - "apps/RefineID-winui/RefineID.csproj"
   push:
     branches: [main]
     paths: ["apps/RefineID-winui/DriverRelease.json"]
@@ -33,6 +34,9 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
       - id: record
         name: Check release record
         shell: pwsh
@@ -44,6 +48,15 @@ jobs:
             'ready=false' >> $env:GITHUB_OUTPUT
             'No release approved. Publication is disabled.' >> $env:GITHUB_STEP_SUMMARY
           }
+      - name: Test release and nightly download selection
+        shell: pwsh
+        run: dotnet test tests/RefineID.Contract.Tests -c Release
+      - name: Test the Store build without an approval
+        shell: pwsh
+        run: dotnet test tests/RefineID.Contract.Tests -c Release -p:RefineIdStoreBuild=true
+      - name: Test the Store build with an embedded approval
+        shell: pwsh
+        run: dotnet test tests/RefineID.Contract.Tests -c Release -p:RefineIdStoreBuild=true -p:TestDriverApproval=true
       - name: Verify the production gate with a real unsigned MSI
         shell: pwsh
         run: |
@@ -71,18 +84,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REFINEID_DRIVER_SIGNER_SHA256: ${{ vars.REFINEID_DRIVER_SIGNER_SHA256 }}
         shell: pwsh
-        run: ./packaging/windows/publish-drivers.ps1 -Destination _drivers
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: _drivers
-
-  deploy:
-    needs: publish
-    runs-on: ubuntu-latest
-    environment: github-pages
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    steps:
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        run: ./packaging/windows/publish-drivers.ps1

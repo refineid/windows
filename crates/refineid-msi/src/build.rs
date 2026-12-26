@@ -20,6 +20,8 @@ const CABINET_NAME: &str = "payload.cab";
 const COMPONENT_FILE: &str = "MinidriverDll";
 /// The component holding the per-user agent.
 const COMPONENT_AGENT: &str = "AgentExe";
+/// The native PKCS#11 library, loaded by explicit path from Program Files.
+const COMPONENT_PKCS11: &str = "Pkcs11Dll";
 /// The Program Files directory of the machine's own architecture.
 const PROGRAM_FILES_DIRECTORY: &str = "ProgramFiles64Folder";
 /// The product's directory under Program Files; only administrators write
@@ -57,6 +59,8 @@ const REMOVE_FILE_PREFIX: &str = "RemoveStray";
 /// The `RemoveFile` key that replaces a Card Module copy in the system
 /// directory.
 const REMOVE_CARD_MODULE_COPY: &str = "RemoveCardModuleCopy";
+/// Replace an older, manually deployed PKCS#11 library on install.
+const REMOVE_PKCS11_COPY: &str = "RemovePkcs11Copy";
 /// Prefix of the `RemoveRegistry` keys.
 const REMOVE_REGISTRY_PREFIX: &str = "RemoveStrayKey";
 /// Prefix of the `Registry` keys of the rows that remove an owned key whole.
@@ -437,6 +441,8 @@ pub struct Package<'a> {
     /// The per-user agent, installed under Program Files and started at
     /// every sign-in.
     pub agent: SystemFile<'a>,
+    /// The Firefox / NSS module, installed beside the agent.
+    pub pkcs11: SystemFile<'a>,
     /// The driver package, installed beside the agent, when one is
     /// supplied.
     pub driver_package: Option<DriverPackage<'a>>,
@@ -789,6 +795,12 @@ fn component_rows<'a>(package: &Package<'a>, first_registry_key: &'a str) -> Vec
             key_path: package.agent.key,
         },
         ComponentRow {
+            component: COMPONENT_PKCS11,
+            directory: PRODUCT_DIRECTORY,
+            attributes: schema::COMPONENT_64BIT,
+            key_path: package.pkcs11.key,
+        },
+        ComponentRow {
             component: COMPONENT_REGISTRY,
             directory: SYSTEM_DIRECTORY,
             attributes: schema::COMPONENT_64BIT | schema::COMPONENT_REGISTRY_KEY_PATH,
@@ -872,6 +884,10 @@ fn payload<'a>(package: &Package<'a>) -> Vec<PayloadEntry<'a>> {
         PayloadEntry {
             file: package.agent,
             component: COMPONENT_AGENT,
+        },
+        PayloadEntry {
+            file: package.pkcs11,
+            component: COMPONENT_PKCS11,
         },
     ];
     if let Some(driver) = package.driver_package {
@@ -1082,9 +1098,8 @@ fn long_file_name(name: &str) -> String {
     }
 }
 
-/// Writes what removes the strays when the package installs: the Card
-/// Module copy in the system directory, the files and folders under
-/// `ProgramData`, and the registry keys.
+/// Remove previous DLL copies, stray files and folders under
+/// `ProgramData`, and registry keys when the package installs.
 fn write_strays(database: &Database, package: &Package<'_>) -> Result<(), BuildError> {
     let (folders, removals) = stray_rows(package.strays.program_data_files);
     for folder in &folders {
@@ -1103,17 +1118,32 @@ fn write_strays(database: &Database, package: &Package<'_>) -> Result<(), BuildE
     // Windows Installer leaves an unversioned file whose modification date
     // is later than its creation date, as a user's own; removing it first
     // makes the package's copy land whatever the earlier one's dates say.
-    insert(
-        database,
-        remove_file_sql,
-        &[
-            Value::Text(REMOVE_CARD_MODULE_COPY),
-            Value::Text(COMPONENT_FILE),
-            Value::Text(&long_file_name(package.file.name)),
-            Value::Text(SYSTEM_DIRECTORY),
-            Value::Integer(schema::REMOVE_FILE_ON_INSTALL),
-        ],
-    )?;
+    for (key, component, name, directory) in [
+        (
+            REMOVE_CARD_MODULE_COPY,
+            COMPONENT_FILE,
+            package.file.name,
+            SYSTEM_DIRECTORY,
+        ),
+        (
+            REMOVE_PKCS11_COPY,
+            COMPONENT_PKCS11,
+            package.pkcs11.name,
+            PRODUCT_DIRECTORY,
+        ),
+    ] {
+        insert(
+            database,
+            remove_file_sql,
+            &[
+                Value::Text(key),
+                Value::Text(component),
+                Value::Text(&long_file_name(name)),
+                Value::Text(directory),
+                Value::Integer(schema::REMOVE_FILE_ON_INSTALL),
+            ],
+        )?;
+    }
     for removal in &removals {
         insert(
             database,

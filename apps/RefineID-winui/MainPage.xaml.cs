@@ -20,6 +20,7 @@ using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.UI;
 using WinRT.Interop;
+using AppPickers = Microsoft.Windows.Storage.Pickers;
 
 /// <summary>
 /// The macOS-aligned single-window main screen: rounded status/identity row
@@ -46,7 +47,7 @@ internal sealed partial class MainPage : Page
     /// <summary>How long a card that could not be read is left alone.</summary>
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(30);
 
-    private DriverDownload? driverDownload;
+    private readonly DriverDownload? driverDownload = DriverDownload.ForThisComputer();
 
     private static readonly SolidColorBrush OrangeNoticeBrush = new(
         Color.FromArgb(0xFF, 0xD9, 0x77, 0x06)
@@ -88,6 +89,11 @@ internal sealed partial class MainPage : Page
     public MainPage()
     {
         this.InitializeComponent();
+        if (this.driverDownload is { IsSignedRelease: true })
+        {
+            this.GetDriversButton.Content = Strings.Get("DownloadSignedDriver");
+        }
+
         this.dispatcher = DispatcherQueue.GetForCurrentThread();
         this.cardPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         this.cardPollTimer.Tick += (s, e) => this.CheckLocalCard();
@@ -531,7 +537,6 @@ internal sealed partial class MainPage : Page
     {
         try
         {
-            this.driverDownload = DriverDownload.ForThisComputer();
             if (this.driverDownload is null)
             {
                 return;
@@ -576,25 +581,27 @@ internal sealed partial class MainPage : Page
         {
             byte[] installer = await download.FetchAsync().ConfigureAwait(true);
             this.DriverInfoBar.Message = Strings.Get("DriverLaneHint");
-            if (
-                !this.isLoaded
-                || !this.DriverInfoBar.IsOpen
-                || this.documentBusy
-                || this.modalDialogOpen
-                || App.MainWindow is not Window window
-            )
+            if (!this.isLoaded || !this.DriverInfoBar.IsOpen)
             {
                 return;
             }
 
-            FileSavePicker picker = new()
+            if (this.documentBusy || this.modalDialogOpen || App.MainWindow is not Window window)
             {
-                SuggestedStartLocation = PickerLocationId.Downloads,
-                SuggestedFileName = "RefineID.CardDriver",
+                this.DriverInfoBar.Message = Strings.Get("DriverDownloadFailed");
+                return;
+            }
+
+            // Ask for a path only. The existing file stays intact until SaveAsync succeeds.
+            AppPickers.FileSavePicker picker = new(window.AppWindow.Id)
+            {
+                SuggestedStartLocation = AppPickers.PickerLocationId.Downloads,
+                SuggestedFileName = download.SuggestedFileName,
+                DefaultFileExtension = ".msi",
+                ShowOverwritePrompt = true,
             };
             picker.FileTypeChoices.Add("Windows Installer", new List<string> { ".msi" });
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
-            StorageFile? file;
+            AppPickers.PickFileResult? file;
             this.modalDialogOpen = true;
             try
             {
@@ -607,7 +614,7 @@ internal sealed partial class MainPage : Page
 
             if (file is not null)
             {
-                await FileIO.WriteBytesAsync(file, installer);
+                await download.SaveAsync(file.Path, installer).ConfigureAwait(true);
                 this.DriverInfoBar.IsOpen = false;
             }
         }

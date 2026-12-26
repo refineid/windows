@@ -32,7 +32,9 @@ zeroize.workspace = true
 getrandom.workspace = true
 refineid-apdu.workspace = true
 refineid-agent-pipe.workspace = true
+refineid-atr.workspace = true
 refineid-auth.workspace = true
+refineid-card-ops.workspace = true
 refineid-cms.workspace = true
 refineid-dev-errors.workspace = true
 refineid-digest.workspace = true
@@ -44,12 +46,10 @@ refineid-windows-credential-store.workspace = true
 zeroize.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Security_Credentials",
     "Win32_Security_Cryptography",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
-
-[target.'cfg(windows)'.dev-dependencies]
-refineid-atr.workspace = true

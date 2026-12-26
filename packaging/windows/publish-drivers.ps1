@@ -1,9 +1,9 @@
 # Copyright 2026 Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 #requires -Version 7.3
-# Promote the approved draft on main, or re-stage the same release after a failed deployment.
+# Promote only the reviewed GitHub Release. Pages belongs to nightly builds.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Destination)
+param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -42,7 +42,7 @@ $null = Get-ApprovedRelease
 $temp = [IO.Directory]::CreateTempSubdirectory('refineid-release-').FullName
 gh release download $tag --repo $repo --pattern 'windows-drivers-stable-*.msi' --dir $temp
 if ($LASTEXITCODE) { throw 'Cannot download release assets.' }
-$checksums = foreach ($arch in 'arm64', 'x64') {
+foreach ($arch in 'arm64', 'x64') {
     $name = "windows-drivers-stable-$arch.msi"
     $file = Join-Path $temp $name
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $record[$arch]) {
@@ -50,7 +50,6 @@ $checksums = foreach ($arch in 'arm64', 'x64') {
     }
     $digest = Assert-DriverPackage $file $arch $version $signer
     if ($digest -ne $record[$arch]) { throw 'Verified package differs from the approved release.' }
-    "$digest  $name"
 }
 
 # A queued or replayed workflow cannot replace a newer release.
@@ -69,14 +68,5 @@ if ($release.draft) {
     gh api --method PATCH "repos/$repo/releases/$releaseId" -F draft=false -f make_latest=true --silent
     if ($LASTEXITCODE) { throw 'Release publication failed.' }
 }
-if ((Get-ApprovedRelease).draft) { throw 'Release is still a draft.' }
-
-$output = New-Item -ItemType Directory -Path $Destination
-foreach ($arch in 'arm64', 'x64') {
-    $file = Join-Path $temp "windows-drivers-stable-$arch.msi"
-    $copy = Copy-Item -LiteralPath $file -Destination $output.FullName -PassThru
-    if ((Get-FileHash -LiteralPath $copy.FullName -Algorithm SHA256).Hash -ne $record[$arch]) {
-        throw 'Pages asset differs from the verified release.'
-    }
-}
-Set-Content -LiteralPath (Join-Path $output.FullName 'SHA256SUMS') -Value $checksums -Encoding ascii
+$public = Get-ApprovedRelease
+if ($public.draft -or !$public.immutable) { throw 'Expected an immutable published release.' }

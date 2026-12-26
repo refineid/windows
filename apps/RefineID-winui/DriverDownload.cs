@@ -4,100 +4,316 @@
 namespace RefineID;
 
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
-/// <summary>A driver whose exact bytes were approved with this app release.</summary>
+/// <summary>Selects the native driver from the build’s distribution channel.</summary>
 internal sealed class DriverDownload
 {
-    // Current installers are about 1 MiB. Bound the response before buffering it.
+    private const string BaseUrl = "https://refineid.github.io/windows/";
+    private const string Arm64File = "windows-drivers-nightly-arm64.msi";
+    private const string X64File = "windows-drivers-nightly-x64.msi";
+    private const int MaximumChecksumBytes = 256;
     private const int MaximumInstallerBytes = 16 * 1024 * 1024;
-    private static readonly HttpClient Client = new()
-    {
-        MaxResponseContentBufferSize = MaximumInstallerBytes,
-        Timeout = TimeSpan.FromSeconds(60),
-    };
+    private static readonly Uri Checksums = new(BaseUrl + "SHA256SUMS");
+    private static readonly HttpClient Client = new(
+        new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            CheckCertificateRevocationList = true,
+            UseCookies = false,
+        }
+    );
 
-    private readonly byte[] digest;
-    private readonly Uri versionedAddress;
+    private readonly string fileName;
+    private readonly string? approvedDigest;
+    internal bool IsSignedRelease => this.approvedDigest is not null;
 
-    private DriverDownload(Version version, string platform, byte[] digest)
+    private DriverDownload(Version version, string platform, string digest)
     {
-        this.digest = digest;
+        this.approvedDigest = digest;
+        this.fileName = $"windows-drivers-stable-{platform}.msi";
         this.Address = new Uri(
-            $"https://refineid.github.io/windows/windows-drivers-stable-{platform}.msi"
+            $"https://github.com/refineid/windows/releases/download/v{version}/{this.fileName}"
         );
-        this.versionedAddress = new Uri(
-            $"https://github.com/refineid/windows/releases/download/v{version}/windows-drivers-stable-{platform}.msi"
-        );
+    }
+
+    private DriverDownload(string fileName)
+    {
+        this.fileName = fileName;
+        this.Address = new Uri(BaseUrl + fileName);
     }
 
     internal Uri Address { get; }
 
+    internal string SuggestedFileName =>
+        Path.GetFileNameWithoutExtension(this.fileName)
+            .Replace("nightly-", "nightly-unsigned-", StringComparison.Ordinal);
+
+    // An emulated x64 process on Windows on Arm needs the ARM64 minidriver.
     internal static DriverDownload? ForThisComputer()
     {
+#if REFINEID_STORE
         using Stream? input = typeof(DriverDownload).Assembly.GetManifestResourceStream(
             "RefineID.DriverRelease.json"
         );
-        if (input is null)
+        return input is null ? null : Approved(RuntimeInformation.OSArchitecture, input);
+#else
+        return Select(RuntimeInformation.OSArchitecture);
+#endif
+    }
+
+    // Only the embedded approval can identify a stable release. A missing
+    // or invalid record disables the action without consulting Pages.
+    internal static DriverDownload? Approved(Architecture os, Stream input)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(input);
+            JsonElement record = document.RootElement;
+            if (
+                record.ValueKind != JsonValueKind.Object
+                || record.EnumerateObject().Count() != 3
+                || Field(record, "version") is not string text
+                || !Version.TryParse(text, out Version? version)
+                || version.ToString() != text
+                || version.Major is < 10 or > 99
+                || version.Minor is < 1 or > 12
+                || version.Build < 1
+                || version.Build > DateTime.DaysInMonth(2000 + version.Major, version.Minor)
+                || version.Revision is < 0 or > 2359
+                || version.Revision % 100 > 59
+                || Field(record, "arm64") is not string arm
+                || !IsDigest(arm)
+                || Field(record, "x64") is not string intel
+                || !IsDigest(intel)
+                || string.Equals(arm, intel, StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                return null;
+            }
+            return os switch
+            {
+                Architecture.Arm64 => new DriverDownload(version, "arm64", arm),
+                Architecture.X64 => new DriverDownload(version, "x64", intel),
+                _ => null,
+            };
+        }
+        catch (JsonException)
         {
             return null;
         }
 
-        // An emulated x64 process on ARM64 still needs the ARM64 minidriver.
-        using JsonDocument release = JsonDocument.Parse(input);
-        return Select(RuntimeInformation.OSArchitecture, release.RootElement);
+        static string? Field(JsonElement record, string key) =>
+            record.TryGetProperty(key, out JsonElement field)
+            && field.ValueKind == JsonValueKind.String
+                ? field.GetString()
+                : null;
+        static bool IsDigest(string hex) =>
+            hex.Length == SHA256.HashSizeInBytes * 2 && hex.All(char.IsAsciiHexDigit);
     }
 
-    internal static DriverDownload? Select(Architecture architecture, JsonElement release)
-    {
-        string? platform = architecture switch
+    internal static DriverDownload? Select(Architecture os) =>
+        os switch
         {
-            Architecture.Arm64 => "arm64",
-            Architecture.X64 => "x64",
+            Architecture.Arm64 => new DriverDownload(Arm64File),
+            Architecture.X64 => new DriverDownload(X64File),
             _ => null,
         };
-        if (
-            platform is null
-            || !Version.TryParse(release.GetProperty("version").GetString(), out Version? version)
-            || version.Revision < 0
-            || release.GetProperty(platform).GetString() is not string hex
-            || hex.Length != SHA256.HashSizeInBytes * 2
-            || !hex.All(Uri.IsHexDigit)
-        )
-        {
-            return null;
-        }
-
-        return new DriverDownload(version, platform, Convert.FromHexString(hex));
-    }
 
     internal async Task<byte[]> FetchAsync(HttpClient? client = null)
     {
         client ??= Client;
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(60));
+        if (this.IsSignedRelease)
+        {
+            byte[] package = await this.FetchReleaseAsync(client, deadline.Token)
+                .ConfigureAwait(false);
+            this.VerifyRelease(package);
+            return package;
+        }
+        byte[] sums = await GetAsync(client, Checksums, MaximumChecksumBytes, deadline.Token)
+            .ConfigureAwait(false);
+        string expected = this.SelectChecksum(sums);
+        byte[] installer = await GetAsync(
+                client,
+                this.Address,
+                MaximumInstallerBytes,
+                deadline.Token
+            )
+            .ConfigureAwait(false);
+        if (
+            !string.Equals(
+                Convert.ToHexStringLower(SHA256.HashData(installer)),
+                expected,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            throw new InvalidDataException("Nightly driver checksum mismatch.");
+        }
+
+        return installer;
+    }
+
+    // The shared HTTP handler disables automatic redirects. Follow only
+    // GitHub's HTTPS release-asset redirect, with the original deadline.
+    private async Task<byte[]> FetchReleaseAsync(HttpClient client, CancellationToken token)
+    {
+        using HttpResponseMessage response = await client
+            .GetAsync(this.Address, HttpCompletionOption.ResponseHeadersRead, token)
+            .ConfigureAwait(false);
+        if (
+            response.StatusCode == HttpStatusCode.Found
+            && response.Headers.Location is { IsAbsoluteUri: true, IsDefaultPort: true } target
+            && target.Scheme == Uri.UriSchemeHttps
+            && target.UserInfo.Length == 0
+            && target.Host == "release-assets.githubusercontent.com"
+        )
+        {
+            return await GetAsync(client, target, MaximumInstallerBytes, token)
+                .ConfigureAwait(false);
+        }
+        return await ReadAsync(response, MaximumInstallerBytes, token).ConfigureAwait(false);
+    }
+
+    private void VerifyRelease(ReadOnlySpan<byte> package)
+    {
+        if (
+            this.approvedDigest is string expected
+            && !string.Equals(
+                Convert.ToHexString(SHA256.HashData(package)),
+                expected,
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            throw new InvalidDataException("Unapproved driver package.");
+        }
+    }
+
+    internal async Task SaveAsync(string path, ReadOnlyMemory<byte> installer)
+    {
+        if (
+            !Path.IsPathFullyQualified(path)
+            || !string.Equals(Path.GetExtension(path), ".msi", StringComparison.OrdinalIgnoreCase)
+        )
+        {
+            throw new InvalidDataException("Expected a local Windows Installer path.");
+        }
+
+        this.VerifyRelease(installer.Span);
+        // Keep the previous installer intact until the complete replacement,
+        // including its Internet zone marker, is ready on the same volume.
+        string temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        FileStream file = File.Open(
+            temporary,
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None
+        );
         try
         {
-            byte[] current = await client.GetByteArrayAsync(this.Address).ConfigureAwait(false);
-            if (SHA256.HashData(current).AsSpan().SequenceEqual(this.digest))
+            using (file)
             {
-                return current;
+                await File.WriteAllTextAsync(
+                        temporary + ":Zone.Identifier",
+                        $"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={this.Address.AbsoluteUri}\r\n"
+                    )
+                    .ConfigureAwait(false);
+                await file.WriteAsync(installer).ConfigureAwait(false);
             }
+
+            File.Move(temporary, path, overwrite: true);
         }
-        catch (HttpRequestException)
+        catch
         {
-            // Pages may still be deploying. The versioned asset uses the same pin.
+            File.Delete(temporary);
+            throw;
+        }
+    }
+
+    private static async Task<byte[]> GetAsync(
+        HttpClient client,
+        Uri address,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        using HttpResponseMessage response = await client
+            .GetAsync(address, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        return await ReadAsync(response, limit, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> ReadAsync(
+        HttpResponseMessage response,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            throw new HttpRequestException("Driver download failed.");
         }
 
-        // The stable URL moves when a new release lands. Older app versions
-        // accept only the exact installer approved for their release.
-        byte[] bytes = await client.GetByteArrayAsync(this.versionedAddress).ConfigureAwait(false);
-        if (!SHA256.HashData(bytes).AsSpan().SequenceEqual(this.digest))
+        await response.Content.LoadIntoBufferAsync(limit, cancellationToken).ConfigureAwait(false);
+        byte[] data = await response
+            .Content.ReadAsByteArrayAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (data.Length == 0 || data.Length > limit)
         {
-            throw new InvalidDataException("Unexpected driver package digest.");
+            throw new InvalidDataException("Unexpected download size.");
         }
 
-        return bytes;
+        return data;
+    }
+
+    // The same-origin checksums detect incomplete downloads and nightly rotations.
+    // They do not authenticate the publisher of an unsigned build.
+    private string SelectChecksum(byte[] sums)
+    {
+        string[] lines = Encoding
+            .ASCII.GetString(sums)
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Split('\n');
+        if (lines is not [string first, string second, ""])
+        {
+            throw new InvalidDataException("Expected exactly two nightly driver checksums.");
+        }
+
+        if (first.EndsWith(X64File, StringComparison.Ordinal))
+        {
+            (first, second) = (second, first);
+        }
+
+        string arm64 = ParseChecksum(first, Arm64File);
+        string x64 = ParseChecksum(second, X64File);
+        if (string.Equals(arm64, x64, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("Both driver architectures have the same checksum.");
+        }
+
+        return this.fileName == Arm64File ? arm64 : x64;
+    }
+
+    private static string ParseChecksum(string line, string fileName)
+    {
+        const int HexLength = SHA256.HashSizeInBytes * 2;
+        string suffix = "  " + fileName;
+        if (
+            line.Length != HexLength + suffix.Length
+            || !line.EndsWith(suffix, StringComparison.Ordinal)
+            || !line[..HexLength].All(char.IsAsciiHexDigitLower)
+        )
+        {
+            throw new InvalidDataException("Invalid nightly driver checksum.");
+        }
+
+        return line[..HexLength];
     }
 }

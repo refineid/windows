@@ -126,11 +126,14 @@
   <data name="MainPageBusyRing.AutomationProperties.Name" xml:space="preserve">
     <value>Luetaan henkilökortin tietoja</value>
   </data>
+  <data name="DownloadSignedDriver" xml:space="preserve">
+    <value>Lataa allekirjoitettu ajuri</value>
+  </data>
   <data name="DriverLaneHint" xml:space="preserve">
     <value>FINEID-ajuri puuttuu.</value>
   </data>
   <data name="GetDriversButton.Content" xml:space="preserve">
-    <value>Lataa ajuri</value>
+    <value>Lataa ajurin allekirjoittamaton yöversio</value>
   </data>
   <data name="DownloadingDriver" xml:space="preserve">
     <value>Ladataan ajuria…</value>

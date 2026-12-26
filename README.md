@@ -93,6 +93,46 @@ zeroized in the Rust domain types, and never enter the JSON response or event
 stream. The CAN is saved only after a live PACE proof. No PIN or recovery code
 is placed in Windows Credential Manager.
 
+## Nightly and beta builds
+
+Nightly and beta builds are for public testing. These builds can be
+unsigned, including the ARM64 and x64 Card Driver installers (`.msi`).
+Windows may display “Unknown publisher” or block an unsigned installer.
+
+When the driver is missing, RefineID offers to download the unsigned
+nightly for your Windows architecture. Windows on Arm gets ARM64 even
+when the app runs under x64 emulation. The app checks the download
+against [SHA256SUMS](https://refineid.github.io/windows/SHA256SUMS)
+before you save it. You start the installer separately.
+
+Direct unsigned test downloads are available for
+[ARM64](https://refineid.github.io/windows/windows-drivers-nightly-arm64.msi)
+and [x64](https://refineid.github.io/windows/windows-drivers-nightly-x64.msi).
+The [build record](https://refineid.github.io/windows/nightly.json) identifies
+the source revision and GitHub Actions run.
+
+### Firefox
+
+Native Windows ARM64 Firefox 162.0.2 needs a PKCS#11 module for card
+sign-in. Mozilla [excludes the Windows certificate bridge on ARM64](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/certverifier/NSSCertDBTrustDomain.cpp#L1683-L1696).
+Changing `security.osclientcerts.autoload` cannot enable it there. On
+x64 the bridge is available. The steps below use RefineID directly.
+
+The Card Driver MSI installs the native PKCS#11 module in
+`C:\Program Files\RefineID\refineid_pkcs11.dll`. Use Firefox of the same
+architecture as the module. In Firefox Settings, open **Privacy & Security
+→ Certificates → Security Devices → Load**. Enter `RefineID` and select
+the installed DLL. Register it once per profile. Insert a card and check
+that a token appears under **RefineID** before starting sign-in.
+
+Close Firefox before upgrading the MSI. Before uninstalling, select
+**RefineID → Unload** in Security Devices. The installer leaves Firefox
+profiles and enterprise policies untouched.
+
+Production Windows binaries must be Authenticode-signed. See the
+[release policy](SECURITY.md#release-policy) for the checks required
+before a public end-user release.
+
 ## Build
 
 Requirements:
@@ -202,8 +242,7 @@ dotnet publish apps/RefineID-winui/RefineID.csproj `
 
 ## Development install
 
-Production Windows binaries must be Authenticode-signed. Do not distribute an
-unsigned or test-signed DLL to end users.
+Keep test-signed DLLs on development machines.
 
 For an isolated development machine with Windows test-signing policy configured,
 build the matching architecture and run an elevated PowerShell. The script

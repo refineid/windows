@@ -38,6 +38,9 @@ foreach ($arch in 'arm64', 'x64') {
 $release | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output.FullName 'DriverRelease.json') -Encoding utf8NoBOM
 
 if ($CreateDraft) {
+    # This read requires administration access, unavailable to the CI token.
+    $immutable = gh api repos/refineid/windows/immutable-releases --jq .enabled
+    if ($LASTEXITCODE -or $immutable -cne 'true') { throw 'Enable immutable releases before staging.' }
     $files = foreach ($arch in 'arm64', 'x64') {
         Join-Path $output.FullName "windows-drivers-stable-$arch.msi"
     }

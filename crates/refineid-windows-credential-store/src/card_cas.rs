@@ -12,7 +12,7 @@
 //! the cached stores and the URL cache only, matches the server's CA names
 //! against them, and sends the intermediates of the chain it gets.
 //!
-//! So the issuing CA (`EF.4336`) of every FINEID card in a reader stands in
+//! So the verified issuing CA of each ready FINEID card in a reader stands in
 //! the user's Intermediate Certification Authorities store while the card is
 //! there, and leaves when the card does. That store makes nothing a trust
 //! anchor: it is path material, the certificate Windows would otherwise
@@ -35,7 +35,8 @@
 //! own property; any other entry, the same certificate added by Windows or
 //! another program included, is neither marked nor touched.
 
-use refineid_cms::x509::{Certificate, Name, OwnedCert, extract_basic_constraints};
+use refineid_card_ops::document::{CertBundle, IssuerPath};
+use refineid_cms::x509::{Name, OwnedCert};
 
 /// The word DVV puts in the name of every test CA, as in the issuing CA
 /// "DVV TEST Certificates - G5R" of test organization cards.
@@ -60,8 +61,8 @@ pub enum Usage {
 /// One certificate a card in a reader wants in the store, and its usage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardCa {
-    /// The certificate's DER, as the card holds it.
-    pub der: Vec<u8>,
+    /// The issuer linked to this insertion by Core.
+    pub certificate: OwnedCert,
     /// What its entry may be used for.
     pub usage: Usage,
 }
@@ -73,44 +74,23 @@ pub struct CardCa {
 pub struct CardCas(Vec<CardCa>);
 
 impl CardCas {
-    /// The CAs of a card whose root file holds `root` and whose issuing CA
-    /// file holds `issuing`, if any; `None` when `root` is no self-signed CA
-    /// or the card has nothing to present.
+    /// Only a ready insertion with a verified path can contribute store entries.
     #[must_use]
-    pub fn from_card(root: &[u8], issuing: Option<&[u8]>) -> Option<Self> {
-        Self::presented(root, issuing, PRESENTS_TEST_ROOTS)
+    pub fn from_bundle(bundle: &CertBundle) -> Option<Self> {
+        Self::presented(bundle.path(), PRESENTS_TEST_ROOTS)
     }
 
-    /// [`Self::from_card`], with a test root presented when
-    /// `presents_test_roots`.
-    fn presented(root: &[u8], issuing: Option<&[u8]>, presents_test_roots: bool) -> Option<Self> {
-        let root = OwnedCert::from_der(root).ok()?;
-        let root_view = root.view();
-        if root_view.subject != root_view.issuer
-            || !is_ca(root_view)
-            || root_view.verify_signed_by(root_view).is_err()
-        {
-            return None;
-        }
+    fn presented(path: &IssuerPath, presents_test_roots: bool) -> Option<Self> {
+        let (root, intermediates) = path.complete()?;
         let mut certificates = Vec::new();
-        if presents_test_roots && is_test_name(root_view.subject) {
+        if presents_test_roots && is_test_name(root.view().subject) {
             certificates.push(CardCa {
-                der: root.as_der().to_vec(),
+                certificate: root.clone(),
                 usage: Usage::ClientAuthentication,
             });
         }
-        let issuing = issuing
-            .and_then(|der| OwnedCert::from_der(der).ok())
-            .filter(|issuing| {
-                let view = issuing.view();
-                let root_name = root_view.subject;
-                view.issuer == root_name
-                    && view.subject != root_name
-                    && is_ca(view)
-                    && view.verify_signed_by(root_view).is_ok()
-            });
-        certificates.extend(issuing.map(|issuing| CardCa {
-            der: issuing.as_der().to_vec(),
+        certificates.extend(intermediates.iter().cloned().map(|certificate| CardCa {
+            certificate,
             usage: Usage::AsIssued,
         }));
         (!certificates.is_empty()).then_some(Self(certificates))
@@ -121,13 +101,6 @@ impl CardCas {
     pub fn certificates(&self) -> &[CardCa] {
         &self.0
     }
-}
-
-/// Whether `certificate` is a CA.
-fn is_ca(certificate: Certificate<'_>) -> bool {
-    certificate
-        .extensions
-        .is_some_and(|extensions| extract_basic_constraints(extensions).ca)
 }
 
 /// Whether `name`'s common name or organization holds [`TEST_WORD`] as a
@@ -150,7 +123,10 @@ fn is_test_name(name: Name<'_>) -> bool {
 pub fn wanted_certificates(present: &[CardCas]) -> Vec<&CardCa> {
     let mut wanted: Vec<&CardCa> = Vec::new();
     for certificate in present.iter().flat_map(CardCas::certificates) {
-        if !wanted.iter().any(|stood| stood.der == certificate.der) {
+        if !wanted
+            .iter()
+            .any(|stood| stood.certificate == certificate.certificate)
+        {
             wanted.push(certificate);
         }
     }
@@ -171,7 +147,7 @@ mod windows_store {
         X509_ASN_ENCODING, szOID_PKIX_KP_CLIENT_AUTH,
     };
 
-    use super::{CardCas, PRESENTED_MARK, Usage, wanted_certificates};
+    use super::{CardCas, OwnedCert, PRESENTED_MARK, Usage, wanted_certificates};
     use crate::CredentialStoreError;
     use crate::win_store::{CertStore, UNSPECIFIED_STORE_ERROR_CODE, last_certificate_store_error};
 
@@ -200,21 +176,24 @@ mod windows_store {
     pub fn present_card_cas(present: &[CardCas]) -> Result<(), CredentialStoreError> {
         let store = CertStore::open_current_user(INTERMEDIATE_STORE)?;
         let wanted = wanted_certificates(present);
-        let mut standing: Vec<Vec<u8>> = Vec::new();
+        let mut standing = Vec::new();
         store.try_for_each(|context| {
             if !is_presented(context.as_raw()) {
                 return Ok(());
             }
-            let certificate = context.encoded_der();
-            if wanted.iter().any(|wanted| wanted.der == certificate) {
-                standing.push(certificate.to_vec());
+            if let Ok(certificate) = OwnedCert::from_der(context.encoded_der())
+                && wanted
+                    .iter()
+                    .any(|wanted| wanted.certificate == certificate)
+            {
+                standing.push(certificate);
                 return Ok(());
             }
             context.delete_duplicated()
         })?;
         for certificate in wanted {
-            if !standing.contains(&certificate.der) {
-                add(&store, &certificate.der, certificate.usage)?;
+            if !standing.contains(&certificate.certificate) {
+                add(&store, &certificate.certificate.to_der(), certificate.usage)?;
             }
         }
         Ok(())
@@ -402,16 +381,43 @@ mod tests {
         )
     }
 
+    fn presented(root: &[u8], issuing: Option<&[u8]>, test_roots: bool) -> Option<CardCas> {
+        let root = OwnedCert::from_der(root).ok()?;
+        let mut candidates = vec![root.clone()];
+        let parent = if let Some(der) = issuing {
+            let issuer = OwnedCert::from_der(der).ok()?;
+            candidates.push(issuer.clone());
+            issuer
+        } else {
+            root
+        };
+        let parent_name = parent.view().subject.common_name()?;
+        let signing_key = if issuing.is_some() {
+            key("issuing")
+        } else {
+            key("root")
+        };
+        let leaf = OwnedCert::from_der(&ca_with(
+            "Holder",
+            parent_name.as_str(),
+            &key("holder"),
+            &signing_key,
+            Vec::new(),
+        ))
+        .ok()?;
+        CardCas::presented(&IssuerPath::select(&leaf, &candidates), test_roots)
+    }
+
     fn issuing(der: &[u8]) -> CardCa {
         CardCa {
-            der: der.to_vec(),
+            certificate: OwnedCert::from_der(der).expect("fixture CA"),
             usage: Usage::AsIssued,
         }
     }
 
     fn test_root(der: &[u8]) -> CardCa {
         CardCa {
-            der: der.to_vec(),
+            certificate: OwnedCert::from_der(der).expect("fixture CA"),
             usage: Usage::ClientAuthentication,
         }
     }
@@ -420,8 +426,8 @@ mod tests {
     fn a_production_card_presents_its_issuing_ca_alone_in_every_build() {
         let (root, issuing_ca) = production_pair();
         for presents_test_roots in [false, true] {
-            let cas = CardCas::presented(&root, Some(&issuing_ca), presents_test_roots)
-                .expect("an issuing CA");
+            let cas =
+                presented(&root, Some(&issuing_ca), presents_test_roots).expect("an issuing CA");
             assert_eq!(cas.certificates(), [issuing(&issuing_ca)]);
         }
     }
@@ -429,21 +435,21 @@ mod tests {
     #[test]
     fn a_test_root_joins_its_issuing_ca_in_development_builds_only() {
         let (root, issuing_ca) = pair();
-        let development = CardCas::presented(&root, Some(&issuing_ca), true).expect("a test card");
+        let development = presented(&root, Some(&issuing_ca), true).expect("a test card");
         assert_eq!(
             development.certificates(),
             [test_root(&root), issuing(&issuing_ca)]
         );
-        let release = CardCas::presented(&root, Some(&issuing_ca), false).expect("a test card");
+        let release = presented(&root, Some(&issuing_ca), false).expect("a test card");
         assert_eq!(release.certificates(), [issuing(&issuing_ca)]);
     }
 
     #[test]
     fn a_test_root_alone_is_presented_in_development_builds_only() {
         let (root, _) = pair();
-        let cas = CardCas::presented(&root, None, true).expect("a test root");
+        let cas = presented(&root, None, true).expect("a test root");
         assert_eq!(cas.certificates(), [test_root(&root)]);
-        assert_eq!(CardCas::presented(&root, None, false), None);
+        assert_eq!(presented(&root, None, false), None);
     }
 
     #[test]
@@ -455,7 +461,7 @@ mod tests {
             "Example test Root CA",
         ] {
             let root = ca(name, name, &root_key, &root_key);
-            assert_eq!(CardCas::presented(&root, None, true), None, "{name}");
+            assert_eq!(presented(&root, None, true), None, "{name}");
         }
     }
 
@@ -476,7 +482,7 @@ mod tests {
         ] {
             for presents_test_roots in [false, true] {
                 assert_eq!(
-                    CardCas::presented(&root, Some(&issuing_ca), presents_test_roots),
+                    presented(&root, Some(&issuing_ca), presents_test_roots),
                     None
                 );
             }
@@ -508,15 +514,15 @@ mod tests {
             Vec::new(),
         );
         for issuing_ca in [forged, issued_by_another, not_a_ca, root.clone()] {
-            assert_eq!(CardCas::presented(&root, Some(&issuing_ca), true), None);
+            assert_eq!(presented(&root, Some(&issuing_ca), true), None);
         }
-        assert_eq!(CardCas::presented(&root, None, true), None);
+        assert_eq!(presented(&root, None, true), None);
     }
 
     #[test]
     fn two_cards_of_one_root_want_each_certificate_once() {
         let (root, issuing_ca) = pair();
-        let card = CardCas::presented(&root, Some(&issuing_ca), true).expect("a test card");
+        let card = presented(&root, Some(&issuing_ca), true).expect("a test card");
         let cards = [card.clone(), card];
         let wanted = wanted_certificates(&cards);
         assert_eq!(wanted, [&test_root(&root), &issuing(&issuing_ca)]);

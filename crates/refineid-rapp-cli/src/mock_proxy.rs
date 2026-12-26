@@ -164,7 +164,7 @@ impl MockProxyOptions {
             CardPresence::Absent
         } else {
             CardPresence::Present(CertificateFingerprint::of_certificate(
-                self.certificate.as_der(),
+                &self.certificate.to_der(),
             ))
         };
         CardStatusMessage {
@@ -1045,13 +1045,13 @@ fn perform(
                 options.person_id.clone(),
                 MOCK_ISSUANCE_DATE.to_owned(),
                 MOCK_EXPIRATION_DATE.to_owned(),
-                vec![options.certificate.as_der().to_vec()],
+                vec![options.certificate.to_der()],
                 None,
             )
             .map_err(|e| format!("identity out of bounds: {e:?}"))?,
         ),
         CardOperation::ReadCertificate { .. } => {
-            CardOperationResult::Certificate(options.certificate.as_der().to_vec())
+            CardOperationResult::Certificate(options.certificate.to_der())
         }
         CardOperation::BrowserAuthenticate {
             algorithm, digest, ..

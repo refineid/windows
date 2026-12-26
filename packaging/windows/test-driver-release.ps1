@@ -18,6 +18,10 @@ function Assert-Rejection {
 }
 
 $fixture = Join-Path ([IO.Directory]::CreateTempSubdirectory('release-check-').FullName) 'record.json'
+'{"version":"","arm64":"","x64":"" /* comment */}' | Set-Content -LiteralPath $fixture
+Assert-Rejection { Read-DriverRelease $fixture } 'Invalid driver release JSON'
+'{"version":"","arm64":"","x64":"","x64":""}' | Set-Content -LiteralPath $fixture
+Assert-Rejection { Read-DriverRelease $fixture } 'Invalid driver release record'
 $record = @{ version = ''; arm64 = ''; x64 = '' }
 $record | ConvertTo-Json | Set-Content -LiteralPath $fixture
 if (Read-DriverRelease $fixture) { throw 'Empty configuration enabled a release.' }
@@ -41,7 +45,7 @@ $version = [version]$Matches[1]
 $arch = $Matches[2]
 $other = if ($arch -eq 'arm64') { 'x64' } else { 'arm64' }
 $images = @(Get-DriverPayload $file.FullName $arch $version)
-if ($images.Count -ne 2) { throw 'Missing executable payload.' }
+if ($images.Count -ne 3) { throw 'Missing executable payload.' }
 Assert-Rejection { Get-DriverPayload $file.FullName $other $version } 'Wrong MSI architecture'
 $wrongVersion = [version]::new($version.Major, ($version.Minor % 12) + 1, 1, 0)
 Assert-Rejection { Get-DriverPayload $file.FullName $arch $wrongVersion } 'Unexpected MSI product or version'
