@@ -134,6 +134,30 @@ It handles file locks during installation and removal of the earlier MSI
 and reports errors. The package check verifies the embedded DLL against
 the packaged Card Module.
 
+### Smart-card service and watcher handoff
+
+The per-user watcher keeps its reader inventory, insertion counters and
+cached presentations within one PC/SC context. Losing that context ends
+the observation. Only a live inventory can establish absence. Service
+loss alone never removes the card's certificates (W-R-22 and W-R-26).
+
+Opening a new context can start `SCardSvr` while the cached MSI is still
+waiting for it to stop. Before opening one the watcher queries SCM without
+starting a service. It defers during service transitions and while Windows
+Installer reports an [active execute sequence](https://learn.microsoft.com/en-us/windows/win32/msi/-msiexecute-mutex).
+A resident idle installer allows ordinary demand start. If installer
+status cannot be read and the resource manager is not known to be
+running, the watcher backs off as for a failed demand start and checks
+again before permitting a probe. A known transition or active installer
+always defers the probe. The watcher discovers the cards afresh after
+restart or rollback. The RAPP request thread stays available.
+
+The check coordinates reconnects across sessions without a privileged
+control channel. It observes service state, takes no lock and cannot
+prevent another client from starting the service. An upgrade from a
+watcher without this behavior can still incur the delay because the old
+watcher runs through removal of its MSI.
+
 After a major upgrade commits, the installed executable queues behind
 any active request on the user's existing agent pipe. The old watcher
 checks the replacement's installed path, user and session and verifies
@@ -156,6 +180,14 @@ Firefox PID, creation time and module base stay unchanged and that a single
 watcher maps the installed executable. Check the MSI log for file dialogs,
 failed actions and the exit code. A second Firefox profile can verify that
 a new process loads the new file without interrupting the first one.
+
+For a timing comparison, keep a test card seated through consecutive
+upgrades. Sample service status and process IDs for `SCardSvr` and
+`msiserver` with `QueryServiceStatusEx` only. A PC/SC probe can itself
+restart the service. Measure each `ServiceControl` stop to the next
+operation in the verbose MSI log. During the stop the service should stay
+down until `StartServices`. After exit verify both provider links and
+compare all three installed images against the packaged payloads.
 
 ## Per-user state
 

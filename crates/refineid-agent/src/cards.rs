@@ -28,14 +28,13 @@ use refineid_windows_credential_store::card_certificates::{
 use refineid_windows_credential_store::card_reading::{
     read_card, read_ready_card, served_by_card_module,
 };
+use refineid_windows_credential_store::card_service::Reconnect;
 
 /// How long the watcher waits before judging again after a pass that
 /// left the decision to a later one, unless a card arrives or leaves
 /// first.
 const RETRY_PAUSE: Duration = Duration::from_secs(10);
-/// How long it waits before asking again for a smart card service that
-/// is not running. Windows runs the service only while a reader is
-/// attached.
+/// Back off after a failed ordinary demand start (e.g. no readers).
 const SERVICE_PAUSE: Duration = Duration::from_secs(5);
 /// The least time between two readings of the readers while it waits,
 /// so a reader that reports a change and then the same state again
@@ -118,16 +117,76 @@ fn empty_checks_are_prompt_then_delayed_then_idle() {
 /// Removes the entries of absent cards now, and again after every
 /// change of the readers.
 pub fn watch() {
-    let mut readers = PcscReaders::default();
+    loop {
+        if may_connect(Reconnect::observe, sleep) {
+            let Ok(context) = Context::establish(Scope::User) else {
+                sleep(SERVICE_PAUSE);
+                continue;
+            };
+            let Err(Interrupted) = watch_connected(&context);
+        }
+        // No context, certificate store or reader handle survives this wait.
+        sleep(READING_INTERVAL);
+    }
+}
+
+/// A restricted SCM must neither trigger an immediate demand start nor
+/// permanently disable recovery. After normal service backoff, check again.
+/// A known transition or active installer always takes precedence.
+fn may_connect(mut observe: impl FnMut() -> Reconnect, wait: impl FnOnce(Duration)) -> bool {
+    match observe() {
+        Reconnect::Connect => true,
+        Reconnect::Defer => false,
+        Reconnect::Unconfirmed => {
+            wait(SERVICE_PAUSE);
+            observe() != Reconnect::Defer
+        }
+    }
+}
+
+#[test]
+fn restricted_status_backs_off_and_rechecks_before_demand_start() {
+    for (second, allowed) in [
+        (Reconnect::Defer, false),
+        (Reconnect::Connect, true),
+        (Reconnect::Unconfirmed, true),
+    ] {
+        let mut observations = [Reconnect::Unconfirmed, second].into_iter();
+        let mut waited = None;
+        assert_eq!(
+            may_connect(
+                || observations.next().expect("two observations"),
+                |delay| waited = Some(delay)
+            ),
+            allowed
+        );
+        assert_eq!(waited, Some(SERVICE_PAUSE));
+    }
+}
+
+/// End this inventory lifetime before trying a new connection.
+struct Interrupted;
+
+/// A reader event count is meaningful only within one resource manager
+/// lifetime. Lose the context and we must rediscover every insertion and
+/// provider binding, even if the reader name, ATR and count all recur.
+fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Interrupted> {
+    let mut readers = PcscReaders {
+        context,
+        before: None,
+        observed: None,
+    };
     let mut presentations = crate::card_cas::Presentations::default();
     let mut retry = Retry::default();
     let mut empty_checks = EmptyChecks::default();
     loop {
+        context.is_valid().map_err(|_| Interrupted)?;
         mark(Stage::Scan);
         readers.observed = None;
         let judged = pass(&mut readers);
         let observed = readers.observed.take();
         mark(Stage::Judged);
+        context.is_valid().map_err(|_| Interrupted)?;
         let gaps = match &judged {
             Some(Pass::Judged { gaps, .. }) => gaps.as_slice(),
             _ => &[],
@@ -137,7 +196,7 @@ pub fn watch() {
                 readers.reading().as_ref() == Some(seen)
             }) == crate::card_cas::Publication::Retry
         {
-            wait_for_change_or(seen, retry.pause(seen));
+            wait_for_change_or(context, seen, retry.pause(seen))?;
             continue;
         }
         match judged {
@@ -150,20 +209,20 @@ pub fn watch() {
                         .map_or(REGISTRATION_REFRESH, |expiry| {
                             expiry.min(REGISTRATION_REFRESH)
                         });
-                    wait_for_change_or(&seen, delay);
+                    wait_for_change_or(context, &seen, delay)?;
                 } else {
                     let deadline = empty_checks
                         .next_pause()
                         .map(|delay| Instant::now() + delay);
-                    if let Some(slot) = wait_until(&seen, deadline) {
+                    if let Some(slot) = wait_until(context, &seen, deadline)? {
                         empty_checks = EmptyChecks::default();
-                        on_arrival(&slot, presentations.returning.as_ref());
+                        on_arrival(context, &slot, presentations.returning.as_ref())?;
                     }
                 }
             }
             Some(Pass::Deferred {
                 readers: Some(seen),
-            }) => wait_for_change_or(&seen, retry.pause(&seen)),
+            }) => wait_for_change_or(context, &seen, retry.pause(&seen))?,
             Some(Pass::Deferred { readers: None }) | None => sleep(RETRY_PAUSE),
         }
     }
@@ -172,19 +231,14 @@ pub fn watch() {
 /// Give Windows and the browser the reader. Any removal interrupts this
 /// wait. Failed or unavailable notifications get only the settling delay.
 fn on_arrival(
+    context: &Context,
     slot: &ReaderReading,
     route: Option<&refineid_windows_credential_store::card_reading::ReturningCard>,
-) {
+) -> Result<(), Interrupted> {
     let pause = route
         .and_then(|candidate| {
-            // Establish the context only after the notification. Every check
-            // reads all slots afresh, including the insertion counters.
-            let mut context = None;
             candidate.arrive(slot, || {
-                let current = context
-                    .get_or_insert_with(|| Context::establish(Scope::User).ok())
-                    .as_ref()
-                    .and_then(read_states)
+                let current = read_states(context)
                     .is_some_and(|(reading, _)| single_card(&reading) == Some(slot));
                 mark(if current {
                     Stage::InventoryChecked
@@ -195,16 +249,17 @@ fn on_arrival(
             })
         })
         .map_or(READING_INTERVAL, |remaining| remaining.min(RETRY_PAUSE));
-    if let Some(current) = inventory()
+    if let Some(current) = inventory(context)
         && single_card(&current) == Some(slot)
     {
-        wait_for_change_or(&current, pause);
+        wait_for_change_or(context, &current, pause)?;
     }
+    Ok(())
 }
 
 /// One pass over the user's Personal store; `None` when the store did
 /// not open or failed.
-fn pass(readers: &mut PcscReaders) -> Option<Pass> {
+fn pass(readers: &mut PcscReaders<'_>) -> Option<Pass> {
     let mut entries = match PersonalCardEntries::open() {
         Ok(entries) => entries,
         Err(error) => {
@@ -221,53 +276,60 @@ fn pass(readers: &mut PcscReaders) -> Option<Pass> {
     }
 }
 
+/// A timeout leaves the context usable. Losing the service does not.
+const fn check_wait(wake: Result<(), PcscError>) -> Result<(), Interrupted> {
+    match wake {
+        Ok(()) | Err(PcscError::Timeout) => Ok(()),
+        Err(_) => Err(Interrupted),
+    }
+}
+
 /// Waits until the readers differ from `seen`, or `pause` passed.
-fn wait_for_change_or(seen: &ReadersReading, pause: Duration) {
-    let _ = wait_until(seen, Some(Instant::now() + pause));
+fn wait_for_change_or(
+    context: &Context,
+    seen: &ReadersReading,
+    pause: Duration,
+) -> Result<(), Interrupted> {
+    wait_until(context, seen, Some(Instant::now() + pause))?;
+    Ok(())
 }
 
 /// Waits until the readers differ from `seen`, or `deadline` passed.
-/// Every return follows a reading of the readers that differs from
-/// `seen`, or the deadline, so a change between the pass's reading and
-/// this wait is never missed: the card events count it.
-fn wait_until(seen: &ReadersReading, deadline: Option<Instant>) -> Option<ReaderReading> {
+/// A failed wait ends the connection before any further reader calls.
+fn wait_until(
+    context: &Context,
+    seen: &ReadersReading,
+    deadline: Option<Instant>,
+) -> Result<Option<ReaderReading>, Interrupted> {
     loop {
         let remaining = match deadline {
             Some(deadline) => match deadline.checked_duration_since(Instant::now()) {
                 Some(remaining) if !remaining.is_zero() => Some(remaining.min(MAX_STATUS_WAIT)),
-                _ => return None,
+                _ => return Ok(None),
             },
             None => None,
-        };
-        let Ok(context) = Context::establish(Scope::User) else {
-            if *seen != ReadersReading::default() {
-                return None;
-            }
-            sleep(remaining.map_or(SERVICE_PAUSE, |rest| rest.min(SERVICE_PAUSE)));
-            continue;
         };
         // Subscribe to changes in the set of readers before enumerating.
         // Otherwise an attached reader can fall between the two baselines.
         let mut pnp = ReaderState::new(PNP_NOTIFICATION(), State::UNAWARE);
-        let _baseline = context.get_status_change(Duration::ZERO, core::slice::from_mut(&mut pnp));
-        let (reading, mut states) = read_states(&context)?;
+        check_wait(context.get_status_change(Duration::ZERO, core::slice::from_mut(&mut pnp)))?;
+        let (reading, mut states) = read_states(context).ok_or(Interrupted)?;
         if reading != *seen {
-            return arrival(seen, &reading);
+            return Ok(arrival(seen, &reading));
         }
         states.push(pnp);
         for state in &mut states {
             state.sync_current_state();
         }
-        // A change, a timeout and a stopped service all end the wait
-        // alike: the next reading says what happened.
         mark(Stage::Waiting);
-        let _wake = context.get_status_change(remaining, &mut states);
+        let wake = context.get_status_change(remaining, &mut states);
         mark(Stage::Wake);
+        check_wait(wake)?;
         // The wait array only describes previously known slots. A newly
         // attached reader may already contain the only card in the system.
-        let (current, _) = read_states(&context)?;
+        let (current, _) = read_states(context).ok_or(Interrupted)?;
         if current != *seen {
-            return arrival(seen, &current);
+            return Ok(arrival(seen, &current));
         }
         // Throttle only duplicate notifications.
         let pause = deadline.map_or(READING_INTERVAL, |end| {
@@ -324,8 +386,8 @@ fn arrival_uses_the_new_inventory_even_for_an_already_occupied_usb_reader() {
 
 /// The readers of this computer, read through PC/SC, and their cards,
 /// read through the Smart Card Key Storage Provider.
-#[derive(Default)]
-struct PcscReaders {
+struct PcscReaders<'a> {
+    context: &'a Context,
     before: Option<ReadersReading>,
     observed: Option<(
         ReaderReading,
@@ -378,17 +440,13 @@ fn only_one_occupied_slot_with_an_event_count_can_use_an_early_read() {
     );
 }
 
-fn inventory() -> Option<ReadersReading> {
-    match Context::establish(Scope::User) {
-        Ok(context) => read_states(&context).map(|(reading, _)| reading),
-        Err(PcscError::NoService | PcscError::ServiceStopped) => Some(ReadersReading::default()),
-        Err(_) => None,
-    }
+fn inventory(context: &Context) -> Option<ReadersReading> {
+    read_states(context).map(|(reading, _)| reading)
 }
 
-impl CardReaders for PcscReaders {
+impl CardReaders for PcscReaders<'_> {
     fn reading(&mut self) -> Option<ReadersReading> {
-        self.before = inventory();
+        self.before = inventory(self.context);
         self.before.clone()
     }
 
@@ -475,17 +533,33 @@ fn local_authentication(reader: &ReaderName) -> Option<LocalAuthentication> {
     }
 }
 
+/// A stopped resource manager cannot attest that a reader left.
+fn reader_names(result: Result<Vec<CString>, PcscError>) -> Option<Vec<CString>> {
+    match result {
+        Ok(names) => Some(names),
+        Err(PcscError::NoReadersAvailable) => Some(Vec::new()),
+        Err(_) => None,
+    }
+}
+
+#[test]
+fn service_loss_interrupts_the_wait_without_reporting_departure() {
+    for error in [PcscError::NoService, PcscError::ServiceStopped] {
+        assert!(check_wait(Err(error)).is_err());
+        assert_eq!(reader_names(Err(error)), None);
+    }
+    assert!(check_wait(Err(PcscError::Timeout)).is_ok());
+    assert_eq!(
+        reader_names(Err(PcscError::NoReadersAvailable)),
+        Some(Vec::new())
+    );
+}
+
 /// Every reader's state now, touching no card, with the states it was
 /// read from; `None` when a reader's state is not known.
 fn read_states(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>)> {
     mark(Stage::Inventory);
-    let names: Vec<CString> = match context.list_readers_owned() {
-        Ok(names) => names,
-        Err(PcscError::NoReadersAvailable | PcscError::NoService | PcscError::ServiceStopped) => {
-            Vec::new()
-        }
-        Err(_) => return None,
-    };
+    let names = reader_names(context.list_readers_owned())?;
     let mut states: Vec<ReaderState> = names
         .into_iter()
         .map(|name| ReaderState::new(name, State::UNAWARE))

@@ -40,6 +40,8 @@ mod card_propagation;
 #[cfg(any(windows, test))]
 pub mod card_reading;
 pub mod card_roots;
+#[cfg(windows)]
+pub mod card_service;
 mod certstore;
 mod pairing;
 #[cfg(any(windows, test))]
