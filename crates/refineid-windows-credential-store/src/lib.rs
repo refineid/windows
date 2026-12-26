@@ -33,6 +33,8 @@ use zeroize::Zeroize as _;
 
 pub mod card_cas;
 pub mod card_certificates;
+#[cfg(windows)]
+mod card_propagation;
 #[cfg(any(windows, test))]
 pub mod card_reading;
 pub mod card_roots;

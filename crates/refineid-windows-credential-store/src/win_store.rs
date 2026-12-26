@@ -134,6 +134,14 @@ impl core::fmt::Debug for CertStore {
 
 #[cfg(windows)]
 impl CertStore {
+    /// Takes exclusive responsibility for closing a store returned by the KSP.
+    ///
+    /// # Safety
+    /// The caller transfers a valid, owned Windows certificate store handle.
+    pub(crate) const unsafe fn from_provider(store: HCERTSTORE) -> Self {
+        Self(store)
+    }
+
     /// Opens an existing `CurrentUser` system store named `store_name` (such as
     /// `"My"` or `"CA"`).
     pub fn open_current_user(store_name: &str) -> Result<Self, CredentialStoreError> {

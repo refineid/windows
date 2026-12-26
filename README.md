@@ -125,13 +125,17 @@ On Windows 11 x64 with Firefox 162.0.2 and an ACS ACR39U, an ECC citizen
 card worked on Suomi.fi and DVV. An RSA organizational test card also
 worked on DVV. Neither card needed RefineID PKCS#11 registration.
 
-**After a card swap**, if Firefox offers no certificate, first check
-that the new authentication certificate appears in the current user's
-Personal store (`certmgr.msc`). In the organizational card test, Windows
-published the certificates after a Certificate Propagation service
-restart. Opening another private window still failed. Fully exiting
-Firefox and reopening it then allowed sign-in. [Windows #73](https://github.com/refineid/windows/issues/73)
-tracks first-attempt failures and the separate 32-bit Firefox test.
+**After a card swap**, wait for the authentication certificate to appear
+in the current user's Personal store (`certmgr.msc`). The RefineID watcher
+allows Windows six seconds to publish a ready card's certificates before
+checking for missing entries. Recovery can take longer. Leave the card
+in the reader. If an earlier attempt failed, close the previous private
+windows and start a fresh sign-in after the certificate appears.
+
+Both swap directions passed on the first attempt with Firefox running
+once Windows had published the new certificates. An earlier failed
+attempt required a full Firefox restart. [Windows #73](https://github.com/refineid/windows/issues/73)
+tracks that intermittent failure and the separate 32-bit Firefox test.
 
 #### Native ARM64 Firefox
 

@@ -19,8 +19,8 @@ use refineid_card_ops::document::{
 };
 use refineid_pcsc::{PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId};
 use refineid_windows_credential_store::card_certificates::{
-    AnswerToReset, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName, ReaderReading,
-    ReadersReading, remove_entries_of_absent_cards,
+    AnswerToReset, CardRead, CardReaders, Pass, PersonalCardEntries, PropagationGap, ReaderName,
+    ReaderReading, ReadersReading, remove_entries_of_absent_cards,
 };
 use refineid_windows_credential_store::card_reading::{read_card, served_by_card_module};
 
@@ -44,18 +44,84 @@ const MAX_STATUS_WAIT: Duration = Duration::from_hours(24);
 /// Registration changes are independent of PC/SC insertion events.
 const REGISTRATION_REFRESH: Duration = Duration::from_mins(5);
 
+/// Allow normal Windows propagation to finish. A contact RSA card on
+/// Windows 11 took just over five seconds to publish its second entry.
+const PROPAGATION_GRACE: Duration = Duration::from_secs(6);
+
+/// Keep a separate deadline per insertion and missing set. An unread
+/// inventory forgets every deadline. A busy second reader cannot reset
+/// the first reader's clock.
+fn observe<T: Clone + Eq>(
+    pending: &mut Vec<(T, Instant)>,
+    gaps: &[T],
+    now: Instant,
+) -> (Vec<T>, Option<Duration>) {
+    pending.retain(|(gap, _)| gaps.contains(gap));
+    for gap in gaps {
+        if !pending.iter().any(|(old, _)| old == gap) {
+            pending.push((gap.clone(), now));
+        }
+    }
+    let mut due = Vec::new();
+    let next = pending
+        .iter()
+        .filter_map(|(gap, first)| {
+            let left = PROPAGATION_GRACE.saturating_sub(now.duration_since(*first));
+            if left.is_zero() {
+                due.push(gap.clone());
+                None
+            } else {
+                Some(left)
+            }
+        })
+        .min();
+    (due, next)
+}
+
+#[test]
+fn grace_is_independent_and_lost_on_unread_inventory() {
+    const HALF_DIVISOR: u32 = 2;
+    let now = Instant::now();
+    let half = PROPAGATION_GRACE / HALF_DIVISOR;
+    let mut pending = Vec::new();
+    assert_eq!(
+        observe(&mut pending, &["a"], now),
+        (vec![], Some(PROPAGATION_GRACE))
+    );
+    assert_eq!(
+        observe(&mut pending, &["a", "b"], now + half),
+        (vec![], Some(half))
+    );
+    assert_eq!(
+        observe(&mut pending, &["a", "b"], now + PROPAGATION_GRACE),
+        (vec!["a"], Some(half))
+    );
+    let later = now + PROPAGATION_GRACE + half;
+    assert_eq!(observe(&mut pending, &[], later), (vec![], None));
+    assert_eq!(
+        observe(&mut pending, &["a"], later),
+        (vec![], Some(PROPAGATION_GRACE))
+    );
+}
+
 /// Removes the entries of absent cards now, and again after every
 /// change of the readers.
 pub fn watch() {
     let mut readers = PcscReaders;
     let mut presentations = crate::card_cas::Presentations::default();
+    let mut pending: Vec<(PropagationGap, Instant)> = Vec::new();
     loop {
         let judged = pass(&mut readers);
+        let gaps = match &judged {
+            Some(Pass::Judged { gaps, .. }) => gaps.as_slice(),
+            _ => &[],
+        };
+        let (recover, grace) = observe(&mut pending, gaps, Instant::now());
         if let Some(seen) = judged.as_ref().and_then(Pass::readers)
-            && presentations.present(seen, || readers.reading().as_ref() == Some(seen))
+            && presentations.present(seen, &recover, || readers.reading().as_ref() == Some(seen))
                 == crate::card_cas::Publication::Retry
         {
-            wait_for_change_or(seen, RETRY_PAUSE);
+            wait_for_change_or(seen, grace.unwrap_or(RETRY_PAUSE));
             continue;
         }
         match judged {
@@ -66,7 +132,7 @@ pub fn watch() {
                         .map_or(REGISTRATION_REFRESH, |expiry| {
                             expiry.min(REGISTRATION_REFRESH)
                         });
-                    wait_for_change_or(&seen, delay);
+                    wait_for_change_or(&seen, grace.map_or(delay, |wait| wait.min(delay)));
                 } else {
                     wait_for_change(&seen);
                 }
@@ -220,10 +286,13 @@ fn read_states(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>)> 
     for state in &states {
         let event = state.event_state();
         let reported = answered || event.contains(State::CHANGED);
-        if !reported || event.contains(State::UNAVAILABLE) {
+        if !reported
+            || event.intersects(State::UNAVAILABLE | State::UNKNOWN | State::IGNORE)
+            || event.contains(State::PRESENT) == event.contains(State::EMPTY)
+        {
             return None;
         }
-        let present = event.contains(State::PRESENT) && !event.contains(State::EMPTY);
+        let present = event.contains(State::PRESENT);
         readers.push(ReaderReading {
             name: ReaderName::new(state.name().to_string_lossy().into_owned()),
             card_events: state.event_count(),

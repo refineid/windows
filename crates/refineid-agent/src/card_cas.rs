@@ -11,7 +11,9 @@ use refineid_card_ops::document::{AuthenticationReadiness, IdentityDocument, Loc
 use refineid_cms::x509::OwnedCert;
 use refineid_pcsc::PcscBackend;
 use refineid_windows_credential_store::card_cas::{CardCas, present_card_cas};
-use refineid_windows_credential_store::card_certificates::{ReaderReading, ReadersReading};
+use refineid_windows_credential_store::card_certificates::{
+    PropagationGap, ReaderReading, ReadersReading,
+};
 use refineid_windows_credential_store::card_reading::served_by_card_module;
 use std::time::{Duration, SystemTime};
 
@@ -56,7 +58,8 @@ impl Presentations {
     pub fn present(
         &mut self,
         readers: &ReadersReading,
-        unchanged: impl FnOnce() -> bool,
+        recover: &[PropagationGap],
+        mut unchanged: impl FnMut() -> bool,
     ) -> Publication {
         let mut result = Publication::Current;
         let mut registered = Vec::new();
@@ -123,6 +126,11 @@ impl Presentations {
                 result = Publication::Retry;
                 continue;
             };
+            if let Some(gap) = recover.iter().find(|gap| gap.applies_to(reading))
+                && !gap.recover(bundle, &mut unchanged)
+            {
+                result = Publication::Retry;
+            }
             if bundle.path().complete().is_none() {
                 self.previous.retain(|entry| {
                     entry.reading.name != reading.name || &entry.leaf == bundle.certificate()
@@ -148,6 +156,10 @@ impl Presentations {
                 });
             }
         }
+        self.publish(result)
+    }
+
+    fn publish(&self, result: Publication) -> Publication {
         let wanted: Vec<_> = self
             .previous
             .iter()

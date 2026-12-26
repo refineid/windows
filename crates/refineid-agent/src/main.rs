@@ -8,7 +8,8 @@
 //! key storage provider's signature requests on the agent pipe (Windows
 //! STPA section 5, W-R-1, W-R-3, W-R-6, W-R-8, W-R-15), and it watches the
 //! smart card readers so a FINEID card's certificates stand in the user's
-//! Personal store only while that card is in a reader (W-R-22).
+//! Personal store only while that card is in a reader (W-R-22). A missed
+//! propagation can be recovered for a confirmed ready insertion (W-R-22d).
 //!
 //! The pipe thread accepts one provider at a time, reads its request, and
 //! hands it to the session thread, which owns the requester, the pairing

@@ -195,6 +195,7 @@ requirement; an empty cell records no state.
 | W-R-22a | The card module answers `CP_CARD_CACHE_MODE` with session-only, which the minidriver specification (v7.07, Cache Modes) describes as per-process and cleared when the card is removed or reinserted, and designs for read-only cards. The Base CSP and KSP keep no card file in the global cache keyed by the card. | W-UCA-37 | | Not yet run with a card. |
 | W-R-22b | A locked `cardcf` refresh performs no CSP cache calls. Re-entry can stall certificate propagation and cleanup. Only a matching card identity may inherit the context's map and only freshly offered containers may remain visible. | W-UCA-37 | | Host test `refresh_preserves_only_the_same_cards_live_containers`. On Windows ARM64 a contact RSA card passed the [replacement handle check](browser-architecture-and-rapp.md#local-certificate-eligibility). |
 | W-R-22c | Only a Cosmo X contact card's initial PKCS#15 SELECT refusal `6B00` permits one warm reset. Discard positive PIN state, restore the transaction and rediscover the document before publishing. A setup card offers no containers. | W-UCA-37 | | [Contact startup](browser-architecture-and-rapp.md#cosmo-x-contact-startup), exact ATR and refusal tests, and an unactivated contact card on Windows ARM64. |
+| W-R-22d | Recover missing Personal certificates only from the Microsoft smart card provider on the same ready insertion. Honor certificate propagation policy and a stopped service. Never overwrite another writer or write trust. | W-UCA-42, W-UCA-43, W-UCA-44 | | In-memory race and policy tests, and an opt-in Windows reader test in `card_propagation`. |
 | W-R-23 | A holder's face photo is held in memory and displayed from there; no file holds it, and the GUI removes at start any `refineid-photo` file left in the temp directory. | W-UCA-38 | | |
 | W-R-24 | The card module serves no `msroots`: `CardReadFile` and `CardGetFileInfo` answer `SCARD_E_FILE_NOT_FOUND` for `mscp\msroots` and `CardEnumFiles` does not list it, as the minidriver specification (v7.07) allows a read-only card and prescribes for a nonexistent file. RefineID never adds a trust anchor. Windows can discover an intermediate through Authority Information Access or the temporary presentation in W-R-26. Unlike Unix, where the PKCS#11 module presents the card's CAs to NSS only while the card is present and with trust records that limit them to TLS client authentication and e-mail, Windows has no record that narrows a propagated root's purposes. | W-UCA-39 | | Host test `mscp_has_no_roots_bundle` in `refineid-minidriver`. Not yet run with a card. |
 | W-R-25 | The driver package's `RemoveCardRoots` custom action runs as `LocalSystem` on install, repair, upgrade and uninstall and, in every loaded user profile, removes from `SmartCardRoot` an entry only when every card Windows recorded as propagating it (`CERT_SMART_CARD_ROOT_INFO_PROP_ID`) carries the `cardid` the card module derives from a FINEID authentication certificate in that user's Personal store. It never opens the user's own Root registry store, a machine store or `AuthRoot`, and a failure never fails the installation. No user process removes these entries: Windows lets only `SYSTEM` change them. | W-UCA-40, W-UCA-41 | | Decision and property parsing in host tests of `refineid-windows-credential-store` (`card_roots`). The property's layout, `cardid` then logon session per card, is Windows' undocumented one as read on two computers, where every recorded `cardid` matched the card module's. Deletion as `LocalSystem` through the registry provider observed on a test computer; denied to the user, elevated or not. The package's action is not yet run. |
@@ -290,8 +291,7 @@ with the Calais database makes Windows' Certificate Propagation Service read
 each inserted card through the minidriver and write its certificates to the
 user's Personal store, and Microsoft documents that "they remain in the user's
 certificate store" when the card is removed. On one shared Windows user, that
-store would accumulate every holder who inserted a card; RefineID does not
-write these entries. By the owner's decision, an entry stands only while its
+store would accumulate every holder who inserted a card. An entry stands only while its
 card is in a reader of this computer, and the agent removes it when the
 card leaves (W-R-22). What stays outside its reach: a card it cannot read
 holds back every removal while it is in a reader; propagation writes an
@@ -301,6 +301,24 @@ is not closed; an entry of a card that left while no user process of the
 holder ran, such as one left at sign-out, stays until the next sign-in; and the
 installer's root removal (W-R-25) finds a card's propagated root only while
 that card's authentication certificate is in the Personal store, so for a card
-that has left it now finds none. A running agent keeps the build it started
-with until the user signs out: an upgrade replaces its file and the next
-sign-in starts the new one.
+that has left it now finds none.
+
+**Missing Personal entries (W-R-22d).** On Windows 11 x64 the Microsoft
+smart card provider could read both certificates of a ready card while
+Personal stayed empty. The watcher allows six seconds for normal propagation
+and takes a fresh inventory. A different gap or insertion restarts the
+wait. An unread inventory discards pending recovery. For a persistent gap
+the watcher requires a nonzero PC/SC generation, Core's eligible bundle
+and a matching authentication certificate in the reader-specific KSP
+store. It checks propagation policy, service status and reader inventory
+before and after each addition. Windows cannot make a reader check atomic
+with a store write. On a detected change the watcher rolls back its own
+new contexts immediately and retries the inventory. An application can
+still see a transient entry during a write.
+
+The watcher honors [Windows certificate propagation policy](https://learn.microsoft.com/en-us/windows/security/identity-protection/smart-cards/smart-card-group-policy-and-registry-settings)
+and requires a running Certificate Propagation service. It copies only
+missing, provider-linked FINEID leaves with
+[`CERT_STORE_ADD_NEW`](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certaddcertificatecontexttostore).
+An existing entry wins. No root trust changes. Applications may retain a
+previous TLS client certificate decision even after Personal recovers.

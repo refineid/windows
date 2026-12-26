@@ -218,6 +218,45 @@ mod windows_reading {
         Some(false)
     }
 
+    /// Ask the Microsoft provider for its own certificate contexts and key
+    /// links on this reader only. No UI, PIN, signing or default reader.
+    pub fn provider_store(reader: &ReaderName) -> Option<crate::win_store::CertStore> {
+        use windows_sys::Win32::Security::Cryptography::{
+            HCERTSTORE, NCRYPT_READER_PROPERTY, NCRYPT_USER_CERTSTORE_PROPERTY, NCryptSetProperty,
+        };
+        let provider = Handle::provider()?;
+        let name = wide(reader.as_str());
+        let bytes = u32::try_from(size_of_val(name.as_slice())).ok()?;
+        let capacity = u32::try_from(size_of::<HCERTSTORE>()).ok()?;
+        let mut store: HCERTSTORE = core::ptr::null_mut();
+        let mut written = 0;
+        // SAFETY: name includes its UTF-16 terminator. The provider and input
+        // buffer live through both calls. The output holds one store handle.
+        unsafe {
+            if NCryptSetProperty(
+                provider.0,
+                NCRYPT_READER_PROPERTY,
+                name.as_ptr().cast(),
+                bytes,
+                NCRYPT_SILENT_FLAG,
+            ) != S_OK
+                || NCryptGetProperty(
+                    provider.0,
+                    NCRYPT_USER_CERTSTORE_PROPERTY,
+                    (&raw mut store).cast(),
+                    capacity,
+                    &raw mut written,
+                    NCRYPT_SILENT_FLAG,
+                ) != S_OK
+                || store.is_null()
+                || written != capacity
+            {
+                return None;
+            }
+            Some(crate::win_store::CertStore::from_provider(store))
+        }
+    }
+
     /// A key storage provider object, freed on drop.
     struct Handle(NCRYPT_HANDLE);
 
@@ -291,7 +330,8 @@ mod windows_reading {
             if certificate.is_empty() {
                 return ContainerRead::Absent;
             }
-            ContainerRead::Certificate(CardCertificate::new(certificate))
+            CardCertificate::from_der(&certificate)
+                .map_or(ContainerRead::Unread, ContainerRead::Certificate)
         }
     }
 
@@ -313,13 +353,16 @@ mod windows_reading {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use windows_reading::provider_store;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::card_certificates::{FINEID_AUTHENTICATION_CONTAINER, FINEID_QUALIFIED_CONTAINER};
 
     fn certificate(text: &str) -> CardCertificate {
-        CardCertificate::new(text.as_bytes().to_vec())
+        crate::card_certificates::sample_leaf(text)
     }
 
     #[test]
