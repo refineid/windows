@@ -553,8 +553,9 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
     }
     // A fully constructed, visible authentication container on this
     // insertion. No credential command and no provider callback.
-    if let Some((insertion, id)) = notice {
-        let (reader, generation) = insertion.arrival();
+    if let Some((insertion, id)) = notice
+        && let Some((reader, generation)) = insertion.arrival()
+    {
         refineid_windows_credential_store::card_arrival::signal(
             reader,
             generation,

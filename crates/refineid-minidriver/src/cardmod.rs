@@ -395,7 +395,7 @@ impl ContactInsertion {
         Some(Self {
             handle,
             slot: ContactSlot {
-                reader: ReaderName::new(reader),
+                reader: ReaderName::try_from(reader).ok()?,
                 generation,
             },
         })
@@ -435,11 +435,11 @@ impl ContactInsertion {
         Ok(())
     }
 
-    pub(crate) fn arrival(&self) -> (&str, DWORD) {
-        (
-            self.slot.reader.as_str(),
+    pub(crate) fn arrival(&self) -> Option<(&str, DWORD)> {
+        Some((
+            self.slot.reader.as_str()?,
             DWORD::from(self.slot.generation.get()),
-        )
+        ))
     }
 }
 

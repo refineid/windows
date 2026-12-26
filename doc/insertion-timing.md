@@ -109,3 +109,10 @@ reader to Windows. Measure USB interface arrival, PC/SC presence, listener
 creation, service confirmation and linked authentication separately.
 Record the first click and a same-page retry after publication. A TCP
 connection timestamp alone cannot identify a click or a TLS handshake.
+
+On a system with Windows Hello for Business, leave its virtual slot
+present throughout. With just one contact card, verify listener creation
+(37), service notification (38), confirmation (28) and a fresh inventory
+(44) before publication. Check both removal and reinsertion with the USB
+reader attached. A second physical card must prevent the single-card
+shortcut. Report Windows store timing separately from Firefox PKCS#11.

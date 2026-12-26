@@ -41,8 +41,8 @@ fn names_card_module(value: &str) -> bool {
 /// The name the Smart Card Key Storage Provider opens a key container on a
 /// reader by: `\\.\<reader>\<container>` (Microsoft, "Smart Card Key
 /// Storage Provider", fully qualified container names).
-fn qualified_container(reader: &ReaderName, container: &str) -> String {
-    format!(r"\\.\{}\{container}", reader.as_str())
+fn qualified_container(reader: &str, container: &str) -> String {
+    format!(r"\\.\{reader}\{container}")
 }
 
 /// What reading one container gave.
@@ -138,7 +138,7 @@ mod windows_reading {
     const NO_FLAGS: u32 = 0;
     /// The provider's answers for a container or certificate it did not
     /// find.
-    const NOT_FOUND: [HRESULT; 7] = [
+    const NOT_FOUND: &[HRESULT] = &[
         NTE_BAD_KEYSET,
         NTE_NO_KEY,
         NTE_NOT_FOUND,
@@ -161,6 +161,9 @@ mod windows_reading {
             Some(false) => return CardRead::NotServed,
             None => return CardRead::Unread,
         }
+        let Some(reader) = reader.as_str() else {
+            return CardRead::Unread;
+        };
         let Some(provider) = Handle::provider() else {
             return CardRead::Unread;
         };
@@ -176,10 +179,11 @@ mod windows_reading {
     /// answer to reset to the Card Module; `None` when it does not answer.
     #[must_use]
     pub fn served_by_card_module(card: &AnswerToReset) -> Option<bool> {
-        let atr = card.as_bytes();
-        if atr.is_empty() {
-            return Some(false);
-        }
+        let atr = match card {
+            AnswerToReset::Reported(response) => response.to_wire_bytes(),
+            AnswerToReset::Missing => return Some(false),
+            AnswerToReset::Malformed => return None,
+        };
         let mut units = 0u32;
         // SAFETY: a size query with no context, a readable answer to reset
         // and no output buffer.
@@ -249,7 +253,7 @@ mod windows_reading {
             HCERTSTORE, NCRYPT_READER_PROPERTY, NCRYPT_USER_CERTSTORE_PROPERTY, NCryptSetProperty,
         };
         let provider = Handle::provider()?;
-        let name = wide(reader.as_str());
+        let name = wide(reader.as_str()?);
         let bytes = u32::try_from(size_of_val(name.as_slice())).ok()?;
         let capacity = u32::try_from(size_of::<HCERTSTORE>()).ok()?;
         let mut store: HCERTSTORE = core::ptr::null_mut();
@@ -402,13 +406,13 @@ mod tests {
 
     #[test]
     fn a_container_is_opened_on_its_reader() {
-        let reader = ReaderName::new("Synthetic Reader 0".to_owned());
+        let reader = "Synthetic Reader 0";
         assert_eq!(
-            qualified_container(&reader, FINEID_QUALIFIED_CONTAINER),
+            qualified_container(reader, FINEID_QUALIFIED_CONTAINER),
             format!(r"\\.\Synthetic Reader 0\{FINEID_QUALIFIED_CONTAINER}")
         );
         assert!(
-            qualified_container(&reader, FINEID_AUTHENTICATION_CONTAINER)
+            qualified_container(reader, FINEID_AUTHENTICATION_CONTAINER)
                 .ends_with(FINEID_AUTHENTICATION_CONTAINER)
         );
     }

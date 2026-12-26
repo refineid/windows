@@ -19,7 +19,7 @@ use refineid_card_ops::document::{
 };
 use refineid_dev_errors::insertion::{Stage, mark};
 use refineid_pcsc::{
-    DocumentSession as _, PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId,
+    DocumentSession as _, PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId, ReaderStatus,
 };
 use refineid_windows_credential_store::card_certificates::{
     AnswerToReset, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName, ReaderReading,
@@ -72,8 +72,10 @@ fn retry_is_prompt_only_once_per_insertion() {
     assert_eq!(retry.pause(&first), READING_INTERVAL);
     assert_eq!(retry.pause(&first), RETRY_PAUSE);
     let next = ReadersReading::new(vec![ReaderReading {
-        name: ReaderName::new("contact".into()),
-        card: Some(AnswerToReset::new(vec![1])),
+        name: ReaderName::try_from("contact".to_owned()).expect("reader"),
+        card: Some(AnswerToReset::Reported(
+            refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("fixture ATR"),
+        )),
         card_events: 1,
     }]);
     assert_eq!(retry.pause(&next), READING_INTERVAL);
@@ -297,8 +299,10 @@ fn newly_occupied<'a>(
 fn arrival_uses_the_new_inventory_even_for_an_already_occupied_usb_reader() {
     let none = ReadersReading::default();
     let occupied = ReaderReading {
-        name: ReaderName::new("contact".into()),
-        card: Some(AnswerToReset::new(vec![1])),
+        name: ReaderName::try_from("contact".to_owned()).expect("reader"),
+        card: Some(AnswerToReset::Reported(
+            refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("fixture ATR"),
+        )),
         card_events: 1,
     };
     let empty = ReadersReading::new(vec![ReaderReading {
@@ -312,7 +316,7 @@ fn arrival_uses_the_new_inventory_even_for_an_already_occupied_usb_reader() {
     assert_eq!(newly_occupied(&attached, &none), None);
     assert_eq!(newly_occupied(&attached, &attached), None);
     let replacement = ReadersReading::new(vec![ReaderReading {
-        name: ReaderName::new("another".into()),
+        name: ReaderName::try_from("another".to_owned()).expect("reader"),
         ..occupied
     }]);
     assert_eq!(newly_occupied(&attached, &replacement), None);
@@ -332,14 +336,20 @@ struct PcscReaders {
 fn single_card(readers: &ReadersReading) -> Option<&ReaderReading> {
     let mut occupied = readers.readers().iter().filter(|r| r.card.is_some());
     let reader = occupied.next()?;
+    reader.name.as_str()?;
+    let Some(AnswerToReset::Reported(_)) = reader.card else {
+        return None;
+    };
     (reader.card_events != 0 && occupied.next().is_none()).then_some(reader)
 }
 
 #[test]
 fn only_one_occupied_slot_with_an_event_count_can_use_an_early_read() {
     let slot = |name: &str, card_events| ReaderReading {
-        name: ReaderName::new(name.into()),
-        card: Some(AnswerToReset::new(vec![1])),
+        name: ReaderName::try_from(name.to_owned()).expect("reader"),
+        card: Some(AnswerToReset::Reported(
+            refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("fixture ATR"),
+        )),
         card_events,
     };
     let a = slot("A", 1);
@@ -350,6 +360,17 @@ fn only_one_occupied_slot_with_an_event_count_can_use_an_early_read() {
         single_card(&ReadersReading::new(vec![a.clone(), b.clone()])),
         None
     );
+    for response in [AnswerToReset::Missing, AnswerToReset::Malformed] {
+        let other = ReaderReading {
+            card: Some(response),
+            ..b.clone()
+        };
+        assert_eq!(single_card(&ReadersReading::new(vec![other.clone()])), None);
+        assert_eq!(
+            single_card(&ReadersReading::new(vec![a.clone(), other])),
+            None
+        );
+    }
     let empty = ReaderReading { card: None, ..b };
     assert_eq!(
         single_card(&ReadersReading::new(vec![a.clone(), empty])),
@@ -429,7 +450,7 @@ impl refineid_apdu::CardTransport for TimedRead<'_> {
 
 fn local_authentication(reader: &ReaderName) -> Option<LocalAuthentication> {
     mark(Stage::Readiness);
-    let reader_id = ReaderId::new(reader.as_str().to_owned());
+    let reader_id = ReaderId::new(reader.as_str()?.to_owned());
     let channel = PcscBackend
         .open_session(&reader_id, ReaderAccessCap::Read)
         .ok()?;
@@ -479,21 +500,26 @@ fn read_states(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>)> 
             Err(_) => return None,
         }
     }
+    // Keep every native state in the PC/SC wait set. Only Core's physical
+    // slots belong to the inventory used for selection and reconciliation.
     let mut readers = Vec::with_capacity(states.len());
     for state in &states {
-        let event = state.event_state();
-        let reported = answered || event.contains(State::CHANGED);
-        if !reported
-            || event.intersects(State::UNAVAILABLE | State::UNKNOWN | State::IGNORE)
-            || event.contains(State::PRESENT) == event.contains(State::EMPTY)
-        {
-            return None;
-        }
-        let present = event.contains(State::PRESENT);
+        let Some(slot) = ReaderStatus::from_pcsc(state, answered).ok()? else {
+            continue;
+        };
+        let card = if slot.card_present() {
+            Some(match state.atr() {
+                [] => AnswerToReset::Missing,
+                wire => refineid_atr::Atr::new(wire)
+                    .map_or(AnswerToReset::Malformed, AnswerToReset::Reported),
+            })
+        } else {
+            None
+        };
         readers.push(ReaderReading {
-            name: ReaderName::new(state.name().to_string_lossy().into_owned()),
-            card_events: state.event_count(),
-            card: present.then(|| AnswerToReset::new(state.atr().to_vec())),
+            name: ReaderName::from_pcsc(state.name()),
+            card_events: slot.card_events(),
+            card,
         });
     }
     Some((ReadersReading::new(readers), states))

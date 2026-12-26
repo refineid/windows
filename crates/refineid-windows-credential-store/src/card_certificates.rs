@@ -45,7 +45,7 @@ pub const FINEID_QUALIFIED_CONTAINER: &str = "{7A6D5E7C-FE1D-4F1A-B8C2-FA1B1B7C3
 
 /// The providers that hold a card's keys for Windows: the Calais registration
 /// of the FINEID cards names both (`refineid-msi`).
-const SMART_CARD_PROVIDERS: [&str; 2] = [
+const SMART_CARD_PROVIDERS: &[&str] = &[
     "Microsoft Base Smart Card Crypto Provider",
     "Microsoft Smart Card Key Storage Provider",
 ];
@@ -144,39 +144,41 @@ pub(crate) fn sample_leaf(text: &str) -> CardCertificate {
 
 /// A reader's name as PC/SC reports it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ReaderName(String);
+pub struct ReaderName(std::ffi::CString);
 
 impl ReaderName {
-    /// The reader PC/SC names `name`.
+    /// Keep the native PC/SC name intact even if it cannot be routed
+    /// through a Unicode provider. Never alias it to a replacement string.
     #[must_use]
-    pub const fn new(name: String) -> Self {
-        Self(name)
+    pub fn from_pcsc(name: &std::ffi::CStr) -> Self {
+        Self(name.to_owned())
     }
 
-    /// The name.
+    /// The exact provider name, if representable.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn as_str(&self) -> Option<&str> {
+        self.0.to_str().ok()
     }
 }
 
-/// The answer to reset a reader reports for the card in it: transit bytes
-/// handed to Windows' card database unread.
+impl TryFrom<String> for ReaderName {
+    type Error = std::ffi::NulError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        std::ffi::CString::new(name).map(Self)
+    }
+}
+
+/// Evidence from an occupied slot. Missing and malformed responses both
+/// count for the multiple-card guard. Neither can identify a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AnswerToReset(Vec<u8>);
-
-impl AnswerToReset {
-    /// The answer to reset whose bytes are `bytes`.
-    #[must_use]
-    pub const fn new(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    /// Its bytes.
-    #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
+pub enum AnswerToReset {
+    /// Parsed reset response, re-encoded only for the Windows card database.
+    Reported(refineid_atr::Atr),
+    /// No response was returned.
+    Missing,
+    /// The response was present but could not be decoded.
+    Malformed,
 }
 
 /// One reader, as one reading of the readers found it. Reading a reader's
@@ -572,12 +574,34 @@ mod tests {
     }
 
     fn atr(text: &str) -> AnswerToReset {
-        AnswerToReset::new(text.as_bytes().to_vec())
+        // Synthetic T=0 cards with the label as the historical bytes
+        // (ISO/IEC 7816-3 section 8). No interface bytes or checksum.
+        let [ts, _] = refineid_atr::MINIMAL_DIRECT_ATR;
+        let length = u8::try_from(text.len()).expect("fixture length");
+        let mut wire = vec![ts, length];
+        wire.extend_from_slice(text.as_bytes());
+        AnswerToReset::Reported(refineid_atr::Atr::new(wire).expect("fixture ATR"))
+    }
+
+    #[test]
+    fn native_names_without_a_unicode_route_do_not_alias() {
+        const NON_UTF8: &std::ffi::CStr = c"slot\xff";
+        let native = ReaderName::from_pcsc(NON_UTF8);
+        let lossy = ReaderName::try_from(NON_UTF8.to_string_lossy().into_owned()).expect("Unicode");
+        assert_ne!(native, lossy);
+        assert!(native.as_str().is_none());
+        assert_eq!(native, ReaderName::from_pcsc(NON_UTF8));
+    }
+
+    #[test]
+    fn provider_names_cannot_be_truncated_by_windows() {
+        const EMBEDDED_NUL: &str = "slot\0other";
+        assert!(ReaderName::try_from(EMBEDDED_NUL.to_owned()).is_err());
     }
 
     fn reader(name: &str, card_events: u32, card: Option<&str>) -> ReaderReading {
         ReaderReading {
-            name: ReaderName::new(name.to_owned()),
+            name: ReaderName::try_from(name.to_owned()).expect("reader"),
             card_events,
             card: card.map(atr),
         }
@@ -667,7 +691,7 @@ mod tests {
     #[test]
     fn a_fineid_entry_needs_provider_container_and_arc() {
         let fineid = certificate_with(DVV_ARC_DER);
-        for provider in SMART_CARD_PROVIDERS {
+        for &provider in SMART_CARD_PROVIDERS {
             for container in [FINEID_AUTHENTICATION_CONTAINER, FINEID_QUALIFIED_CONTAINER] {
                 assert!(is_fineid_entry(provider, container, &fineid));
             }
@@ -713,26 +737,16 @@ mod tests {
                 ]),
             )],
         );
-        let mut entries = store(&[
-            "present authentication",
-            "present signature",
-            "absent authentication",
-            "absent signature",
-        ]);
+        let present = ["present authentication", "present signature"];
+        let absent = ["absent authentication", "absent signature"];
+        let mut entries = store(&[present.as_slice(), absent.as_slice()].concat());
         let pass = remove_entries_of_absent_cards(&mut readers, &mut entries);
-        assert_eq!(pass.as_ref().map(removed), Ok(Some(2)));
-        assert_eq!(
-            entries.entries,
-            vec![
-                certificate("present authentication"),
-                certificate("present signature")
-            ]
-        );
+        assert_eq!(pass.as_ref().map(removed), Ok(Some(absent.len())));
+        assert_eq!(entries.entries, present.map(certificate));
     }
 
     #[test]
     fn setup_only_insertion_retires_stale_entries_but_preserves_the_other_reader() {
-        const STALE_AND_FACTORY_ENTRIES: usize = 2;
         let mut readers = FakeReaders::new(
             vec![readers(vec![
                 reader(READER, EVENTS, Some("factory")),
@@ -743,12 +757,10 @@ mod tests {
                 ("active", CardRead::Certificates(vec![certificate("keep")])),
             ],
         );
-        let mut entries = store(&["old", "factory", "keep"]);
+        let withdrawn = ["old", "factory"];
+        let mut entries = store(&[withdrawn.as_slice(), &["keep"]].concat());
         let pass = remove_entries_of_absent_cards(&mut readers, &mut entries);
-        assert_eq!(
-            pass.as_ref().map(removed),
-            Ok(Some(STALE_AND_FACTORY_ENTRIES))
-        );
+        assert_eq!(pass.as_ref().map(removed), Ok(Some(withdrawn.len())));
         assert_eq!(entries.entries, vec![certificate("keep")]);
     }
 
@@ -782,8 +794,9 @@ mod tests {
     fn with_no_reader_every_entry_goes() {
         let mut readers = FakeReaders::new(vec![readers(Vec::new())], Vec::new());
         let mut entries = store(&["one card", "another card"]);
+        let previous_count = entries.entries.len();
         let pass = remove_entries_of_absent_cards(&mut readers, &mut entries);
-        assert_eq!(pass.as_ref().map(removed), Ok(Some(2)));
+        assert_eq!(pass.as_ref().map(removed), Ok(Some(previous_count)));
         assert!(entries.entries.is_empty());
     }
 
@@ -817,7 +830,10 @@ mod tests {
         let mut entries = store(&["present", "absent"]);
         let pass = remove_entries_of_absent_cards(&mut readers, &mut entries);
         assert_eq!(pass.as_ref().map(removed), Ok(None));
-        assert_eq!(entries.entries.len(), 2);
+        assert_eq!(
+            entries.entries,
+            vec![certificate("present"), certificate("absent")]
+        );
     }
 
     #[test]

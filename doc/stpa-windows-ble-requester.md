@@ -232,6 +232,15 @@ deadline. The pipe wait performs no PC/SC inventory. Receipt alone grants
 no right to publish. After receipt each check reads a fresh inventory on
 one context and rejects removal, changed counters and additional cards.
 
+The watcher retains all native slots in its wait set. Core classifies each
+slot in that same observation. Only a present, non-mute Windows Hello
+software credential matching both the numbered system reader and the
+complete reset response is outside the physical inventory. An uncertain
+state or malformed physical response defers the decision. A mute slot
+without an answer remains occupied but supplies no certificate. Native
+names that cannot be routed exactly never select a provider by a lossy name. A second
+physical card prevents early publication even if unsupported.
+
 The watcher samples Plug and Play before listing readers and enumerates
 again on wake. A reader attached with a card already seated can start
 the same listener as an insertion into an empty slot. A restarted reader

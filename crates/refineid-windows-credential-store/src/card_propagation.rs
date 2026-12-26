@@ -166,7 +166,7 @@ impl ReturningCard {
             return None;
         }
         let listener =
-            crate::card_arrival::Listener::open(self.reader.as_str(), slot.card_events, pid)?;
+            crate::card_arrival::Listener::open(self.reader.as_str()?, slot.card_events, pid)?;
         if !listener.wait(self.id) {
             return None;
         }
@@ -474,7 +474,8 @@ mod tests {
         use crate::card_certificates::ReaderName;
         const AUTH_AND_SIGNING: usize = 2;
         const IDEMPOTENCE_PASSES: usize = 2;
-        let reader = ReaderName::new(std::env::var("REFINEID_TEST_READER").expect("reader"));
+        let reader = ReaderName::try_from(std::env::var("REFINEID_TEST_READER").expect("reader"))
+            .expect("reader name");
         assert_eq!(
             propagation(),
             Propagation::Running,

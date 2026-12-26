@@ -12,7 +12,7 @@ use refineid_cms::x509::OwnedCert;
 use refineid_pcsc::PcscBackend;
 use refineid_windows_credential_store::card_cas::{CardCas, present_card_cas};
 use refineid_windows_credential_store::card_certificates::{
-    PropagationGap, ReaderReading, ReadersReading,
+    AnswerToReset, PropagationGap, ReaderReading, ReadersReading,
 };
 use refineid_windows_credential_store::card_reading::served_by_card_module;
 use std::time::{Duration, SystemTime};
@@ -73,10 +73,12 @@ impl Presentations {
             let Some(atr) = reader.card.as_ref() else {
                 continue;
             };
-            match served_by_card_module(atr) {
-                Some(true) => registered.push((reader.name.as_str(), atr)),
-                Some(false) => withdrawn.push(&reader.name),
-                None => result = Publication::Retry,
+            match (served_by_card_module(atr), reader.name.as_str(), atr) {
+                (Some(true), Some(name), AnswerToReset::Reported(response)) => {
+                    registered.push((name, response));
+                }
+                (Some(false), _, _) => withdrawn.push(&reader.name),
+                _ => result = Publication::Retry,
             }
         }
         // A departure is evidence even when another reader changes during
@@ -92,9 +94,9 @@ impl Presentations {
         let Ok(registry) = discovery.refresh_bundles(
             |id| registered.iter().any(|(name, _)| *name == id.as_str()),
             |id, card| {
-                registered
-                    .iter()
-                    .any(|(name, atr)| *name == id.as_str() && atr.as_bytes() == card.atr_bytes())
+                registered.iter().any(|(name, atr)| {
+                    *name == id.as_str() && card.atr().is_ok_and(|observed| *atr == &observed)
+                })
             },
         ) else {
             return Publication::Retry;
@@ -108,7 +110,7 @@ impl Presentations {
             let mut matching = readers
                 .readers()
                 .iter()
-                .filter(|reader| reader.name.as_str() == name);
+                .filter(|reader| reader.name.as_str() == Some(name));
             let Some(reading) = matching.next() else {
                 continue;
             };
@@ -228,9 +230,11 @@ mod tests {
     fn only_a_continuous_insertion_can_retain_prior_issuers() {
         const NEXT_INSERTION: u32 = 2;
         let reading = |name: &str, card_events| ReaderReading {
-            name: ReaderName::new(name.to_owned()),
+            name: ReaderName::try_from(name.to_owned()).expect("reader"),
             card_events,
-            card: Some(AnswerToReset::new(vec![1])),
+            card: Some(AnswerToReset::Reported(
+                refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("fixture ATR"),
+            )),
         };
         let first = reading("A", 1);
         let current = ReadersReading::new(vec![first.clone(), reading("B", 1)]);
