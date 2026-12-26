@@ -31,6 +31,8 @@ use refineid_pace::{CAN_DIGITS, Can, Personal};
 #[cfg(windows)]
 use zeroize::Zeroize as _;
 
+#[cfg(windows)]
+pub mod card_arrival;
 pub mod card_cas;
 pub mod card_certificates;
 #[cfg(windows)]

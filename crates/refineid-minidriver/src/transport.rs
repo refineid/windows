@@ -672,6 +672,14 @@ impl WinScardTransport {
     }
 
     fn contact_sharing(&self, context: crate::ffi::SCARDCONTEXT) -> Result<CardSharing, DWORD> {
+        let (_, state) = self.reader_state(context)?;
+        CardSharing::from_state(state)
+    }
+
+    pub(crate) fn reader_state(
+        &self,
+        context: crate::ffi::SCARDCONTEXT,
+    ) -> Result<(String, DWORD), DWORD> {
         const READER_NAME_UNITS: usize = 512;
         const POLL: DWORD = 0;
         const ONE_READER: DWORD = 1;
@@ -715,7 +723,13 @@ impl WinScardTransport {
         if state.rgbAtr.get(..state.cbAtr as usize) != Some(self.atr.as_slice()) {
             return Err(crate::ffi::SCARD_W_RESET_CARD);
         }
-        CardSharing::from_state(state.dwEventState)
+        let end = names
+            .iter()
+            .position(|unit| *unit == 0)
+            .ok_or(crate::ffi::SCARD_E_COMM_DATA_LOST)?;
+        let reader =
+            String::from_utf16(&names[..end]).map_err(|_| crate::ffi::SCARD_E_COMM_DATA_LOST)?;
+        Ok((reader, state.dwEventState))
     }
 
     /// One raw `SCardTransmit`. Returns the response body (status

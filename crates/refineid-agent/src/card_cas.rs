@@ -36,6 +36,7 @@ struct Contribution {
 #[derive(Default)]
 pub struct Presentations {
     previous: Vec<Contribution>,
+    pub(super) returning: Option<refineid_windows_credential_store::card_reading::ReturningCard>,
 }
 
 fn time_left(expires: Duration, now: SystemTime) -> Duration {
@@ -59,6 +60,10 @@ impl Presentations {
         &mut self,
         readers: &ReadersReading,
         recover: &[PropagationGap],
+        observed: Option<&(
+            ReaderReading,
+            refineid_windows_credential_store::card_certificates::ProviderPair,
+        )>,
         mut unchanged: impl FnMut() -> bool,
     ) -> Publication {
         let mut result = Publication::Current;
@@ -82,6 +87,7 @@ impl Presentations {
                 && !withdrawn.contains(&&entry.reading.name)
                 && !time_left(entry.expires, now).is_zero()
         });
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Discovery);
         let mut discovery = LocalDocumentReader::new(PcscBackend);
         let Ok(registry) = discovery.refresh_bundles(
             |id| registered.iter().any(|(name, _)| *name == id.as_str()),
@@ -93,6 +99,7 @@ impl Presentations {
         ) else {
             return Publication::Retry;
         };
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Discovered);
         if !unchanged() {
             return Publication::Retry;
         }
@@ -148,6 +155,7 @@ impl Presentations {
                     .map(|ca| ca.view().not_after.unix_duration())
                     .min()
             {
+                self.remember(observed, reading, bundle);
                 self.previous.push(Contribution {
                     reading: reading.clone(),
                     leaf: bundle.certificate().clone(),
@@ -157,6 +165,24 @@ impl Presentations {
             }
         }
         self.publish(result)
+    }
+
+    fn remember(
+        &mut self,
+        observed: Option<&(
+            ReaderReading,
+            refineid_windows_credential_store::card_certificates::ProviderPair,
+        )>,
+        reading: &ReaderReading,
+        bundle: &refineid_card_ops::document::CertBundle,
+    ) {
+        if let Some((snapshot, pair)) = observed
+            && snapshot == reading
+        {
+            self.returning = refineid_windows_credential_store::card_reading::ReturningCard::learn(
+                reading, pair, bundle,
+            );
+        }
     }
 
     fn publish(&self, result: Publication) -> Publication {

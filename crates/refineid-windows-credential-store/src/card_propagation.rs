@@ -12,6 +12,7 @@ use crate::card_certificates::{
 use crate::card_reading::provider_store;
 use crate::win_store::{CertStore, delete_duplicated_context, encode_wide};
 use refineid_card_ops::document::CertBundle;
+use refineid_dev_errors::insertion::{Stage, mark};
 use windows_sys::Win32::Foundation::{
     CRYPT_E_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError,
 };
@@ -25,9 +26,9 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
-    SERVICE_CONTINUE_PENDING, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING,
-    SERVICE_STATUS,
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+    SC_STATUS_PROCESS_INFO, SERVICE_CONTINUE_PENDING, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_START_PENDING, SERVICE_STATUS_PROCESS,
 };
 use windows_sys::core::w;
 
@@ -58,6 +59,10 @@ const fn service_state(state: u32) -> Propagation {
 }
 
 fn propagation() -> Propagation {
+    service().0
+}
+
+fn service() -> (Propagation, u32) {
     let mut enabled = 0u32;
     let mut size = DWORD_SIZE;
     // SAFETY: static, terminated names and an output DWORD of the requested type.
@@ -73,29 +78,149 @@ fn propagation() -> Propagation {
         )
     };
     if !policy_allows(status, enabled, size) {
-        return Propagation::Blocked;
+        return (Propagation::Blocked, 0);
     }
     // SAFETY: query only. Each successful open has one close and status
     // remains writable through the call. Never start or restart the service.
     unsafe {
         let manager = OpenSCManagerW(core::ptr::null(), core::ptr::null(), SC_MANAGER_CONNECT);
         if manager.is_null() {
-            return Propagation::Blocked;
+            return (Propagation::Blocked, 0);
         }
         let service = OpenServiceW(manager, w!("CertPropSvc"), SERVICE_QUERY_STATUS);
         CloseServiceHandle(manager);
         if service.is_null() {
-            return Propagation::Blocked;
+            return (Propagation::Blocked, 0);
         }
-        let mut state = SERVICE_STATUS::default();
-        let ok = QueryServiceStatus(service, &raw mut state);
+        let mut state = SERVICE_STATUS_PROCESS::default();
+        let size = u32::try_from(size_of_val(&state)).unwrap_or_default();
+        let mut needed = 0;
+        let ok = QueryServiceStatusEx(
+            service,
+            SC_STATUS_PROCESS_INFO,
+            (&raw mut state).cast(),
+            size,
+            &raw mut needed,
+        );
         CloseServiceHandle(service);
         if ok == 0 {
-            Propagation::Blocked
+            (Propagation::Blocked, 0)
         } else {
-            service_state(state.dwCurrentState)
+            (service_state(state.dwCurrentState), state.dwProcessId)
         }
     }
+}
+
+/// One public provider binding learned from a live pair and Core bundle.
+pub struct ReturningCard {
+    reader: crate::card_certificates::ReaderName,
+    atr: crate::card_certificates::AnswerToReset,
+    leaf: CardCertificate,
+    id: crate::card_certificates::CardId,
+    issuers: refineid_card_ops::document::IssuerPath,
+}
+
+impl core::fmt::Debug for ReturningCard {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.write_str("ReturningCard")
+    }
+}
+
+impl ReturningCard {
+    /// Learn only from the same complete, ready Core path and key association.
+    #[must_use]
+    pub fn learn(
+        reading: &crate::card_certificates::ReaderReading,
+        pair: &ProviderPair,
+        bundle: &CertBundle,
+    ) -> Option<Self> {
+        bundle.path().complete()?;
+        if reading.card_events == 0 || &pair.authentication != bundle.certificate() {
+            return None;
+        }
+        Some(Self {
+            reader: reading.name.clone(),
+            atr: reading.card.clone()?,
+            leaf: pair.authentication.clone(),
+            id: crate::card_certificates::CardId::of_authentication_certificate(
+                &pair.authentication.to_der(),
+            ),
+            issuers: bundle.path().clone(),
+        })
+    }
+
+    /// A successful arrival allows a short pause, bounded by the current
+    /// leaf and issuer lifetimes. Failure falls through to reconciliation.
+    #[must_use]
+    pub fn arrive(
+        &self,
+        slot: &crate::card_certificates::ReaderReading,
+        mut stable: impl FnMut() -> bool,
+    ) -> Option<std::time::Duration> {
+        use crate::card_cas::{CardCas, present_card_cas};
+        use crate::card_reading::served_by_card_module;
+        let (Propagation::Running, pid) = service() else {
+            return None;
+        };
+        if slot.name != self.reader
+            || slot.card.as_ref() != Some(&self.atr)
+            || !crate::card_arrival::wait(
+                self.reader.as_str(),
+                slot.card_events,
+                self.id,
+                pid,
+                &mut stable,
+            )
+        {
+            return None;
+        }
+        mark(Stage::Confirmed);
+        let mut current = || {
+            stable()
+                && service() == (Propagation::Running, pid)
+                && served_by_card_module(&self.atr) == Some(true)
+        };
+        let (cas, expires) = CardCas::revalidate(&self.leaf, &self.issuers)?;
+        let store = CertStore::open_personal().ok()?;
+        // A failed pass returns to full inventory. Only that reconciliation
+        // knows which issuers the other readers still need.
+        if !current() || present_card_cas(&[cas]).is_err() || !current() {
+            return None;
+        }
+        mark(Stage::Quick);
+        let mut batch = Publication {
+            store: &store,
+            added: Vec::new(),
+        };
+        if !batch.add_new(&self.leaf, FINEID_AUTHENTICATION_CONTAINER, &mut current)
+            || (batch.added.is_empty() && !linked_in_store(&store, &self.leaf))
+            || !current()
+        {
+            return None;
+        }
+        batch.commit();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some(expires.saturating_sub(now))
+    }
+}
+
+/// A racing writer owns its entry. Never repair it in place or extend
+/// the browser grace period for an unrelated or unlinked entry.
+fn linked_in_store(store: &CertStore, leaf: &CardCertificate) -> bool {
+    let mut found = false;
+    store.for_each(|ctx| {
+        if let Some((provider, container)) = ctx.key_provider_info()
+            && provider == KSP
+            && container.eq_ignore_ascii_case(FINEID_AUTHENTICATION_CONTAINER)
+            && CardCertificate::from_der(ctx.encoded_der())
+                .is_ok_and(|candidate| &candidate == leaf)
+        {
+            found = true;
+        }
+    });
+    found
 }
 
 impl PropagationGap {
@@ -104,6 +229,8 @@ impl PropagationGap {
     /// fresh inventory. Service policy is never changed.
     #[must_use]
     pub fn recover(&self, bundle: &CertBundle, mut unchanged: impl FnMut() -> bool) -> bool {
+        let leaf = bundle.certificate();
+        mark(Stage::Recovery);
         match propagation() {
             Propagation::Blocked => return true,
             Propagation::Starting => return false,
@@ -117,23 +244,12 @@ impl PropagationGap {
         };
         let mut current = || propagation() == Propagation::Running && unchanged();
         if let Some(pair) = &self.pair {
-            return pair.publish(
-                &destination,
-                bundle.certificate(),
-                &self.missing,
-                &mut current,
-            );
+            return pair.publish(&destination, leaf, &self.missing, &mut current);
         }
         let Some(source) = provider_store(&self.reader.name) else {
             return false;
         };
-        copy_missing(
-            &source,
-            &destination,
-            bundle.certificate(),
-            &self.missing,
-            &mut current,
-        )
+        copy_missing(&source, &destination, leaf, &self.missing, &mut current)
     }
 }
 
@@ -198,6 +314,11 @@ impl Publication<'_> {
         let Some(added) = core::ptr::NonNull::new(added) else {
             return false;
         };
+        mark(if container == FINEID_AUTHENTICATION_CONTAINER {
+            Stage::AuthAdded
+        } else {
+            Stage::SigningAdded
+        });
         self.added.push(added);
         true
     }
@@ -388,6 +509,25 @@ mod tests {
         });
         assert_eq!(found, leaves.len());
         assert!(empty.close_checked());
+    }
+
+    #[test]
+    fn only_a_matching_authentication_link_permits_the_browser_pause() {
+        use crate::card_certificates::sample_leaf;
+        let store = CertStore::open_memory().expect("private store");
+        let leaf = sample_leaf("auth");
+        let other = sample_leaf("other");
+        assert!(!linked_in_store(&store, &leaf));
+        let mut batch = Publication {
+            store: &store,
+            added: Vec::new(),
+        };
+        assert!(batch.add_new(&leaf, FINEID_AUTHENTICATION_CONTAINER, &mut || true));
+        assert!(batch.add_new(&other, FINEID_QUALIFIED_CONTAINER, &mut || true));
+        assert!(linked_in_store(&store, &leaf));
+        assert!(!linked_in_store(&store, &other));
+        drop(batch);
+        assert!(!linked_in_store(&store, &leaf));
     }
 
     #[test]

@@ -386,6 +386,7 @@ where
                 }
             }
         }
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::PersonalRead);
         let stored = entries.certificates()?;
         let absent: Vec<_> = stored
             .iter()

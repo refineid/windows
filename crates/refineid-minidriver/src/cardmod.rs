@@ -101,7 +101,7 @@ impl Guid {
     }
 
     /// The canonical container-GUID string.
-    fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }

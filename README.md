@@ -132,6 +132,14 @@ for certificates before the scan finishes. If that happens, leave the
 card inserted, check the current user's Personal store (`certmgr.msc`)
 and start a fresh sign-in once the certificate appears.
 
+When a previously verified card returns to the same empty reader, the
+watcher can use the Windows propagation service's fresh read. It checks
+the current insertion and key container, revalidates the public issuer
+path and publishes only the authentication certificate early. Windows
+can finish the signing certificate while the browser uses the reader.
+A new card or a missed notification still goes through full discovery.
+See [insertion timing](doc/insertion-timing.md) for the diagnostic procedure.
+
 Both swap directions passed on the first attempt with Firefox running
 once Windows had published the new certificates. An earlier failed
 attempt required a full Firefox restart. [Windows #73](https://github.com/refineid/windows/issues/73)

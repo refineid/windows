@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
 refineid-agent-pipe.workspace = true
+refineid-apdu.workspace = true
 refineid-card-ops.workspace = true
 refineid-cms.workspace = true
 refineid-dev-errors.workspace = true
