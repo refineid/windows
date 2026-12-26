@@ -128,7 +128,9 @@ else
 fi
 
 if [ "$RUN_CSHARP" = "1" ] && command -v dotnet > /dev/null 2>&1; then
-    run_lane "dotnet csharpier check" dotnet csharpier check apps/RefineID-winui tests/RefineID.Contract.Tests
+    run_lane "dotnet csharpier check" dotnet csharpier check apps/RefineID-winui tests/RefineID.Contract.Tests tests/BrowserTls
+    # A running card experiment keeps its Release DLL open on Windows.
+    run_lane "browser TLS lab build" dotnet build tests/BrowserTls --configuration Release --verbosity quiet --output tests/BrowserTls/bin/verify
 fi
 
 if { [ "$RUN_CSHARP" = "1" ] || [ "$RUN_RUST" = "1" ]; } && command -v dotnet > /dev/null 2>&1; then

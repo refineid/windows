@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Copyright 2026 Petri Koistinen
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RefineID · @Browser@ TLS test</title>
+<link rel="icon" href="data:,">
+<style>
+body{font:1rem/1.5 system-ui;color:#17233c;background:#f2f6fa;margin:6vh auto;padding:0 4vw;max-width:52rem}
+header{color:#145c63;font-weight:650;letter-spacing:.08em;text-transform:uppercase;font-size:.8rem}
+h1{font-size:clamp(1.7rem,4vw,2.4rem);letter-spacing:-.03em;line-height:1.2}
+section{padding:1.1rem 1.5rem;background:white;border-radius:1rem;border:1px solid #d5e0e6}
+div{display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;padding:.9rem 0}
+div+div{border-top:1px solid #dae2e9}
+output{font-size:.92em;color:#3d536c;font-variant-numeric:tabular-nums}
+button{border:0;border-radius:.5rem;padding:.8rem 1.2rem;background:#006961;color:white;font:inherit;font-weight:650;cursor:pointer}
+button:disabled{background:#516173;cursor:default}
+strong{color:#006961}
+small{display:block;color:#475872;margin-top:1.5rem}
+</style>
+<header>RefineID &nbsp; / &nbsp; Browser lab</header>
+<h1>@Browser@ · Client authentication</h1>
+<section aria-live="polite">
+<div>Keep connection <output id="keep">Preparing…</output></div>
+<div>Close connection <output id="close">Preparing…</output></div>
+<div>Untouched origin <output id="cold">Waiting</output></div>
+</section>
+<p id="note" role="status">Preparing two connections…</p>
+<button disabled>Authenticate</button>
+<small>@Protocol@ · HTTP/1.1 · Loopback only<br>Each row shows the first request → immediate repeat. Matched means this connection used the selected test card. No PIN belongs on this page.</small>
+<script>
+const button = document.querySelector("button");
+const note = document.querySelector("#note");
+const targets = {keep:"@Keep@",close:"@Close@",cold:"@Cold@"};
+async function request(mode, phase) {
+  const view = document.getElementById(mode);
+  view.textContent = "Waiting for TLS…";
+  try {
+    const response = await fetch(targets[mode] + phase, {credentials:"include", cache:"no-store", redirect:"error"});
+    if (!response.ok) throw new Error();
+    const result = await response.text();
+    view.textContent = result;
+    return result;
+  } catch {
+    view.textContent = "Request failed";
+    return null;
+  }
+}
+async function prepare() {
+  const rows = await Promise.all(["keep","close"].map(m => request(m, "Warm")));
+  if (rows.some(x => x !== "Initial · Anonymous")) {
+    note.textContent = "Preparation failed. Start a new run and check the warmup mode.";
+    return;
+  }
+  note.textContent = "Ready. @Instruction@, then authenticate.";
+  button.disabled = false;
+}
+button.addEventListener("click", async () => {
+  button.disabled = true;
+  note.textContent = "Testing each origin in order. Use only the system or browser card prompt.";
+  for (const mode of Object.keys(targets)) {
+    const first = await request(mode, "Probe");
+    if (first === null) continue;
+    const second = await request(mode, "Retry");
+    document.getElementById(mode).textContent = first + " → " + (second ?? "Request failed");
+  }
+  note.textContent = "Finished. Leave the card inserted.";
+  button.textContent = "Complete";
+}, {once:true});
+prepare();
+</script>
+</html>

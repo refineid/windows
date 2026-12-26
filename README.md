@@ -330,6 +330,11 @@ python3 scripts/test-browser-edge.py --url https://card.refineid.fi `
   --expect-title "Card-authenticated guestbook"
 ```
 
+The [loopback browser test](tests/BrowserTls/README.md) compares Firefox, Edge
+and Chrome with a card already present or inserted after page load. It records
+which requests share a TLS connection and whether the browser presented the
+test card on TLS 1.2 or TLS 1.3. No external login service is involved.
+
 Remove the development installation, and any RefineID Card Driver MSI:
 
 ```powershell
