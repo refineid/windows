@@ -244,13 +244,14 @@ fn wait_until(seen: &ReadersReading, deadline: Option<Instant>) -> Option<Reader
             sleep(remaining.map_or(SERVICE_PAUSE, |rest| rest.min(SERVICE_PAUSE)));
             continue;
         };
-        let (reading, mut states) = read_states(&context)?;
-        if reading != *seen {
-            return None;
-        }
+        // Subscribe to changes in the set of readers before enumerating.
+        // Otherwise an attached reader can fall between the two baselines.
         let mut pnp = ReaderState::new(PNP_NOTIFICATION(), State::UNAWARE);
         let _baseline = context.get_status_change(Duration::ZERO, core::slice::from_mut(&mut pnp));
-        pnp.sync_current_state();
+        let (reading, mut states) = read_states(&context)?;
+        if reading != *seen {
+            return arrival(seen, &reading);
+        }
         states.push(pnp);
         for state in &mut states {
             state.sync_current_state();
@@ -258,19 +259,15 @@ fn wait_until(seen: &ReadersReading, deadline: Option<Instant>) -> Option<Reader
         // A change, a timeout and a stopped service all end the wait
         // alike: the next reading says what happened.
         mark(Stage::Waiting);
-        let changed = context.get_status_change(remaining, &mut states);
+        let _wake = context.get_status_change(remaining, &mut states);
         mark(Stage::Wake);
-        if changed.is_ok() && seen.readers().iter().all(|reading| reading.card.is_none()) {
-            states.pop();
-            if let Some(slot) = inserted(&states) {
-                return Some(slot);
-            }
+        // The wait array only describes previously known slots. A newly
+        // attached reader may already contain the only card in the system.
+        let (current, _) = read_states(&context)?;
+        if current != *seen {
+            return arrival(seen, &current);
         }
-        // Only throttle duplicate notifications. A real insertion must not
-        // spend the first half second waiting for the debounce timer.
-        if !matches!(read_states(&context), Some((current, _)) if current == *seen) {
-            return None;
-        }
+        // Throttle only duplicate notifications.
         let pause = deadline.map_or(READING_INTERVAL, |end| {
             end.saturating_duration_since(Instant::now())
                 .min(READING_INTERVAL)
@@ -279,31 +276,46 @@ fn wait_until(seen: &ReadersReading, deadline: Option<Instant>) -> Option<Reader
     }
 }
 
-/// Take the read-only observation immediately at an empty-to-present
-/// transition. Only the next matching full inventory may consume it.
-fn inserted(states: &[ReaderState]) -> Option<ReaderReading> {
-    let mut occupied = states
-        .iter()
-        .filter(|s| s.event_state().contains(State::PRESENT));
-    let state = occupied.next()?;
-    if occupied.next().is_some()
-        || !state.event_state().contains(State::CHANGED)
-        || state.event_count() == 0
-        || state
-            .event_state()
-            .intersects(State::UNAVAILABLE | State::UNKNOWN | State::IGNORE | State::EMPTY)
-    {
+/// An inventory change is only a reason to listen. The current service
+/// must still confirm the live document before anything is published.
+fn arrival(seen: &ReadersReading, current: &ReadersReading) -> Option<ReaderReading> {
+    let candidate = newly_occupied(seen, current)?;
+    (served_by_card_module(candidate.card.as_ref()?) == Some(true)).then(|| candidate.clone())
+}
+
+fn newly_occupied<'a>(
+    seen: &ReadersReading,
+    current: &'a ReadersReading,
+) -> Option<&'a ReaderReading> {
+    if seen.readers().iter().any(|reader| reader.card.is_some()) {
         return None;
     }
-    let atr = AnswerToReset::new(state.atr().to_vec());
-    if served_by_card_module(&atr) != Some(true) {
-        return None;
-    }
-    Some(ReaderReading {
-        name: ReaderName::new(state.name().to_str().ok()?.to_owned()),
-        card_events: state.event_count(),
-        card: Some(atr),
-    })
+    single_card(current)
+}
+
+#[test]
+fn arrival_uses_the_new_inventory_even_for_an_already_occupied_usb_reader() {
+    let none = ReadersReading::default();
+    let occupied = ReaderReading {
+        name: ReaderName::new("contact".into()),
+        card: Some(AnswerToReset::new(vec![1])),
+        card_events: 1,
+    };
+    let empty = ReadersReading::new(vec![ReaderReading {
+        card: None,
+        ..occupied.clone()
+    }]);
+    let attached = ReadersReading::new(vec![occupied.clone()]);
+    assert_eq!(newly_occupied(&none, &attached), Some(&occupied));
+    assert_eq!(newly_occupied(&empty, &attached), Some(&occupied));
+    assert_eq!(newly_occupied(&none, &empty), None);
+    assert_eq!(newly_occupied(&attached, &none), None);
+    assert_eq!(newly_occupied(&attached, &attached), None);
+    let replacement = ReadersReading::new(vec![ReaderReading {
+        name: ReaderName::new("another".into()),
+        ..occupied
+    }]);
+    assert_eq!(newly_occupied(&attached, &replacement), None);
 }
 
 /// The readers of this computer, read through PC/SC, and their cards,

@@ -102,3 +102,10 @@ window. Verify that the second request uses the parsed qualified leaf,
 that a hit does not renew the timer and that Windows unloads the DLL once
 the timer releases the final reference. Check the two roles again after
 reloading. The test only reads public files.
+
+For USB attachment, disconnect the reader with the card still seated.
+After the Personal entries disappear, load the test page and attach the
+reader to Windows. Measure USB interface arrival, PC/SC presence, listener
+creation, service confirmation and linked authentication separately.
+Record the first click and a same-page retry after publication. A TCP
+connection timestamp alone cannot identify a click or a TLS handshake.

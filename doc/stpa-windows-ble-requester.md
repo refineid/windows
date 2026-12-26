@@ -232,6 +232,11 @@ deadline. The pipe wait performs no PC/SC inventory. Receipt alone grants
 no right to publish. After receipt each check reads a fresh inventory on
 one context and rejects removal, changed counters and additional cards.
 
+The watcher samples Plug and Play before listing readers and enumerates
+again on wake. A reader attached with a card already seated can start
+the same listener as an insertion into an empty slot. A restarted reader
+may reuse its event count. Only the live service confirmation and the
+subsequent inventory checks permit early publication.
 A missed notification, failed check or ambiguous inventory falls back to
 normal discovery. After successful recovery, avoid competing with the
 browser for the reader until the next change or the short reconciliation
