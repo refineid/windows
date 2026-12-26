@@ -1,6 +1,12 @@
 
 # cargo-vet audits file
 
+[[audits.if-addrs]]
+who = "Petri Koistinen"
+criteria = "safe-to-deploy"
+delta = "0.15.0 -> 0.16.0"
+notes = "Adds MacAddr([u8; 6]) and Interface::mac_addr (reads 6-byte PhysicalAddress from IP_ADAPTER_ADDRESSES on Windows and AF_PACKET/AF_LINK with sdl_len bounds check on POSIX), plus Android API < 24 netlink fallback compiled only on target_os = android. No new dependencies."
+
 [[audits.winnow]]
 who = "Petri Koistinen"
 criteria = "safe-to-deploy"
