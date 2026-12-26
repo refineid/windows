@@ -39,6 +39,8 @@
     allow(unsafe_code, reason = "the Windows Event Log boundary")
 )]
 
+pub mod insertion;
+
 #[cfg(debug_assertions)]
 mod cause;
 #[cfg(all(windows, debug_assertions))]

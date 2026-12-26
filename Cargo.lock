@@ -595,6 +595,8 @@ version = "26.12.26"
 dependencies = [
  "pcsc",
  "refineid-agent-pipe",
+ "refineid-apdu",
+ "refineid-atr",
  "refineid-card-ops",
  "refineid-cms",
  "refineid-dev-errors",
@@ -992,6 +994,7 @@ version = "26.12.26"
 name = "refineid-windows-credential-store"
 version = "26.12.26"
 dependencies = [
+ "refineid-atr",
  "refineid-card-ops",
  "refineid-cms",
  "refineid-dev-errors",

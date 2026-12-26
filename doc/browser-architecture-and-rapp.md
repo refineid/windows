@@ -250,10 +250,19 @@ that request. A retained Core snapshot can carry the earlier insertion.
 | Core reads public key components and supplies the T=0 command form | Allocate the Windows key blob and transmit on the caller's handle |
 
 The Card Module uses the reader Windows has already selected. It never
-opens a second connection to search for a different card. It still requests
-the qualified leaf when building the container list. A setup-only card
-skips that read. Reusing the public container map after a handle change
-requires a matching parsed authentication certificate.
+opens a second connection to search for a different card. For a ready contact card with a stable insertion
+counter, acquiring the context and reading `ksc00` need only the
+authentication credential. The first request for a complete map, signing
+metadata or `ksc01` loads the qualified certificate through Core. The
+minidriver checks the handle, reader and insertion before and after the
+read, then applies the cached container records. Later calls on that
+context reuse the result.
+
+Setup-only cards expose neither certificate. Protected channels and
+readers without reliable insertion evidence keep discovery in the
+original transaction. Reusing the public container map after a handle
+change requires a matching parsed authentication certificate. See the
+[measurement procedure](insertion-timing.md#separate-authentication-from-signing-discovery).
 
 ---
 

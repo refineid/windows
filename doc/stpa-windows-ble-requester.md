@@ -191,7 +191,7 @@ requirement; an empty cell records no state.
 | W-R-19 | This computer names itself `Windows - ` and its host name, shortened at a character boundary to 256 bytes, in `pairing.hello` and in `session.hello` at the start of every session; the phone's name from `session.ready` replaces the stored one when it changed, and the one line that names the phone, after its `pairing_revoked` close, uses the stored name. No pairing is found by a name. | | CC-119, CC-120 | |
 | W-R-20 | Remote qualified signing without a document name is refused (`in_process_operation` returns `None` for `RemoteKey::QualifiedSignature`): a platform signing call carries only a hash and cannot present a trustworthy document name on the phone. Document signing with a paired phone goes through `refineid-windows-doc-sign`, which names the document (`refineid-core` `doc-sign`). | W-UCA-33 | | Host tests in `refineid-agent-pipe` (`an_unnamed_remote_qualified_signature_is_refused`). |
 | W-R-21 | A computer keeps a holder's certificates in memory only (refineid-core `doc/security/certificate-custody.md`): no pairing record, file or credential holds one. The card's authentication certificate is read from the phone at every session and held by the process that holds the session while the offer stands (W-R-8); the `CurrentUser\My` entry of W-R-8 is the one copy outside a process, and stands only while the phone is present. A pairing record of an earlier revision, which could hold the certificate, is refused at load and paired again. Every load and written change of the pairing store, in any process, judges by the store's clock: every `CurrentUser\My` entry of the RefineID provider whose pairing does not serve or for whose certificate no sighting within the grace stands leaves that store, a card sighting whose pairing does not serve or whose grace passed is deleted, and a temporary file a stopped write left is deleted. A record this computer revoked or that expired is erased; one the phone revoked keeps the phone's name only, for the notice of RAPP §4.7, for `REVOCATION_NOTICE_DAYS` (7). | W-UCA-34, W-UCA-35, W-UCA-36 | | Tests in `refineid-rapp-core` (`store`, `persistence`) and `refineid-windows-credential-store`. The store acts only when a RefineID process of this user runs; the agent (W-R-22) runs from every sign-in: see section 7. |
-| W-R-22 | A FINEID card's propagated entries are in `CurrentUser\My` only while that card is in a reader of this computer. The agent, started at every sign-in by the machine's `Run` value `RefineIDAgent` that the installer writes and removes, loads the protected pairing set, which applies W-R-21, checks idle expiry, and stays in the user's session until sign-out; its card thread, at its start and whenever a reader's state changes (`SCardGetStatusChange` on every reader and on the Plug and Play notification reader) it removes every FINEID entry whose certificate no card in a reader holds. An entry is FINEID's only by its smart card provider, its Card Module container and DVV's object identifier arc 1.2.246.517 in the certificate together, the DVV TEST arc 1.2.246.517.99 included; no other entry is touched. A card is in a reader when the reader reports it present; the card database (`SCardListCards`, `SCardGetCardTypeProviderName`) says by its answer to reset whether the Card Module serves it, and a card it serves is read through the Smart Card Key Storage Provider, silently, for the certificates of the Card Module's two containers, the bytes propagation wrote. A pass judges by one reading of the readers with their insertion and removal counts, and removes only when a second reading, taken after the store was read, equals it; otherwise it judges again, at most `JUDGEMENTS_PER_PASS` (3) times. A card it cannot read, a card the Card Module serves from which no certificate came, a reader whose state is unavailable, or readers it cannot read keep every entry, and it tries again within `RETRY_PAUSE` (10 seconds). The watch waits from the pass's own reading, so a change in between is not missed. No service runs; the card thread opens no pipe and no listener of its own. | W-UCA-35, W-UCA-42, W-UCA-43, W-UCA-44 | | The decision with a fake reader source and a fake store, the store adapter over an in-memory store, and the container answers in host and Windows tests of `refineid-windows-credential-store` (`card_certificates`, `card_reading`). Needs a card: propagation's entry bytes equal the provider's answer; a card's removal removes its entries within a second; a card inserted while another leaves keeps its entries; the provider's answer for an unactivated card. |
+| W-R-22 | A FINEID card's propagated entries are in `CurrentUser\My` only while that card is in a reader of this computer. The agent, started at every sign-in by the machine's `Run` value `RefineIDAgent` that the installer writes and removes, loads the protected pairing set, which applies W-R-21, checks idle expiry, and stays in the user's session until sign-out; its card thread, at its start and whenever a reader's state changes (`SCardGetStatusChange` on every reader and on the Plug and Play notification reader) it removes every FINEID entry whose certificate no card in a reader holds. An entry is FINEID's only by its smart card provider, its Card Module container and DVV's object identifier arc 1.2.246.517 in the certificate together, the DVV TEST arc 1.2.246.517.99 included; no other entry is touched. A card is in a reader when the reader reports it present; the card database (`SCardListCards`, `SCardGetCardTypeProviderName`) says by its answer to reset whether the Card Module serves it, and a card it serves is read through the Smart Card Key Storage Provider, silently, for the certificates of the Card Module's two containers, the bytes propagation wrote. A pass judges by one reading of the readers with their insertion and removal counts, and removes only when a second reading, taken after the store was read, equals it; otherwise it judges again, at most `JUDGEMENTS_PER_PASS` (3) times. A card it cannot read, a card the Card Module serves from which no certificate came, a reader whose state is unavailable, or readers it cannot read keep every entry, and it tries again within `RETRY_PAUSE` (10 seconds). The watch waits from the pass's own reading, so a change in between is not missed. The card thread can briefly listen for a local notification from the Windows propagation service on a single returning insertion. | W-UCA-35, W-UCA-42, W-UCA-43, W-UCA-44 | | The decision with a fake reader source and a fake store, the store adapter over an in-memory store, and the container answers in host and Windows tests of `refineid-windows-credential-store` (`card_certificates`, `card_reading`). Needs a card: propagation's entry bytes equal the provider's answer; a card's removal removes its entries within a second; a card inserted while another leaves keeps its entries; the provider's answer for an unactivated card. |
 | W-R-22a | The card module answers `CP_CARD_CACHE_MODE` with session-only, which the minidriver specification (v7.07, Cache Modes) describes as per-process and cleared when the card is removed or reinserted, and designs for read-only cards. The Base CSP and KSP keep no card file in the global cache keyed by the card. | W-UCA-37 | | Not yet run with a card. |
 | W-R-22b | A locked `cardcf` refresh performs no CSP cache calls. Re-entry can stall certificate propagation and cleanup. Only a matching card identity may inherit the context's map and only freshly offered containers may remain visible. | W-UCA-37 | | Host test `refresh_preserves_only_the_same_cards_live_containers`. On Windows ARM64 a contact RSA card passed the [replacement handle check](browser-architecture-and-rapp.md#local-certificate-eligibility). |
 | W-R-22c | Only a Cosmo X contact card's initial PKCS#15 SELECT refusal `6B00` permits one warm reset. Discard positive PIN state, restore the transaction and rediscover the document before publishing. A setup card offers no containers. | W-UCA-37 | | [Contact startup](browser-architecture-and-rapp.md#cosmo-x-contact-startup), exact ATR and refusal tests, and an unactivated contact card on Windows ARM64. |
@@ -205,6 +205,96 @@ Residual, accepted (core STPA section 28): a session whose handshake is
 still in flight when the agent quits closes without a notice, as RAPP
 §4.5 item 8 allows, and the phone shows it lost rather than off, as it
 does a close not written within the quit bound.
+
+### Returning contact card (W-R-22d, W-R-26)
+
+The watcher can retain one public authentication certificate and its issuer
+candidates in memory after a full match between a reader-scoped Microsoft
+KSP pair and a ready Core document. It never retains PIN status, a key
+handle or permission to authenticate across removal. Only an inventory
+transition from empty to one occupied, registered reader with a nonzero
+insertion counter qualifies for early recovery.
+
+The minidriver observes the reader and event count around the new contact
+read. Only a fresh Core offer and the expected visible authentication
+container after cache application can signal. The endpoint name depends on
+the service process, reader and insertion, never the card. The client opens
+once with anonymous impersonation level and checks the installed agent
+image before sending a fixed-size digest of the insertion and card ID.
+The local first-instance pipe accepts no commands. The watcher checks the
+kernel-reported client PID against the running Certificate Propagation
+service and compares the binding with the known certificate. It rechecks
+the current reader, service, registration, propagation policy and issuer
+path before adding a missing Personal entry. No root trust changes.
+
+The listener accepts only a complete message received before the wait
+deadline. The pipe wait performs no PC/SC inventory. Receipt alone grants
+no right to publish. After receipt each check reads a fresh inventory on
+one context and rejects removal, changed counters and additional cards.
+
+The watcher retains all native slots in its wait set. Core classifies each
+slot in that same observation. Only a present, non-mute Windows Hello
+software credential matching both the numbered system reader and the
+complete reset response is outside the physical inventory. An uncertain
+state or malformed physical response defers the decision. A mute slot
+without an answer remains occupied but supplies no certificate. Native
+names that cannot be routed exactly never select a provider by a lossy name. A second
+physical card prevents early publication even if unsupported.
+
+The watcher samples Plug and Play before listing readers and enumerates
+again on wake. A reader attached with a card already seated can start
+the same listener as an insertion into an empty slot. A restarted reader
+may reuse its event count. Only the live service confirmation and the
+subsequent inventory checks permit early publication.
+A missed notification, failed check or ambiguous inventory falls back to
+normal discovery. After successful recovery, avoid competing with the
+browser for the reader until the next change or the short reconciliation
+timeout. The regular scan independently checks the Microsoft KSP and
+reconciles all reader contributions, including any interrupted early pass.
+
+### Deferred qualified certificate (W-R-22d)
+
+Reading a second leaf after acquisition risks combining credentials from
+different cards. Defer only for a Core-ready plain contact session with a
+nonzero event count. Check handle, reader, protocol, ATR and event count
+around discovery and around the later transaction. A mismatch fails the
+request. Publish a descriptor only after parsing the actual qualified
+certificate and confirming continuity. A failed read leaves discovery
+pending. Never infer the qualified key algorithm from the authentication
+key, use cached map records as evidence of a key, or interrupt an armed
+PIN2 session. Protected sessions and readers without continuity evidence
+retain discovery within the original transaction.
+
+When a handle changes, check the same reader and insertion counter and
+confirm the parsed authentication identity before rebinding a pending
+read. During explicit PIN verification the shared positive cache is
+cleared inside the transaction before deferred discovery can fail.
+Only a visible authentication file with a usable signature size can
+trigger the arrival notification.
+
+One process can retain the last parsed qualified certificate and algorithm
+for a ready contact document. Reuse requires matching reader, nonzero event
+count and structured authentication certificate, with live continuity
+checks before and after the lookup. Never cache a handle, PIN decision or
+customized container. A failed or interrupted read cannot populate the
+cache. Separate processes each obtain their own evidence. Reuse across
+contexts expires ten seconds after the physical read, with no renewal on
+a cache hit. A one-shot Windows thread-pool timer owns a counted DLL
+reference for this interval so that releasing one CSP context cannot
+discard the observation before the next context. The callback expires only
+its own observation, closes the timer and releases the reference on return.
+The callback has no card handle or credential. Closing the final card
+context clears positive PIN state even if the DLL remains mapped. Only a
+verified handle can report PIN authentication. Local logout remains
+available after an interrupted observation. Failed timer setup skips
+reuse. The deadline check also applies when callback scheduling is delayed.
+A setup observation invalidates both offers, a blocked PIN1
+withdraws authentication independently, and an interrupted authentication
+read retires the channel until a fresh context is acquired.
+
+After removal, check the empty reader again after 500 ms and once more
+after 10 seconds for a late Windows write. A new insertion interrupts
+either wait.
 
 ## 6. Verification on the first run
 
