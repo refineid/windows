@@ -186,6 +186,12 @@ its own complete revision on GitHub, including the pinned core submodule.
 
 ## Building for the Windows target from macOS or Linux
 
+The minidriver, PKCS#11 module and watcher share a build script that
+compiles their VERSIONINFO resource. MSVC targets use the Windows SDK's
+`rc.exe` or `llvm-rc` on other hosts. Override that tool with `RC`.
+MinGW targets use `<arch>-w64-mingw32-windres` from the toolchain to
+generate a COFF object. Override the tool path with `WINDRES`.
+
 The Rust components cross-build without a Windows machine using the LLVM MinGW
 toolchain and the `*-pc-windows-gnullvm` targets. With the `llvm-mingw` `bin`
 directory on `PATH`:

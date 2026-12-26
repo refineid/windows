@@ -23,5 +23,6 @@ refineid-atr.workspace = true
 # The package writer is `#[cfg(windows)]`; the Windows Installer database
 # API exists only there.
 [target.'cfg(windows)'.dependencies]
+refineid-stamp.workspace = true
 sha1.workspace = true
 windows-sys.workspace = true

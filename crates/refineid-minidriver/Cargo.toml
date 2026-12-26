@@ -1,4 +1,5 @@
 [package]
+build = "../refineid-stamp/driver-resource.rs"
 name = "refineid-minidriver"
 description = "Windows smart-card minidriver for FINEID -- a Card Module hooking the card into the Microsoft Base CSP/KSP, so Edge / Chrome / Schannel / .NET / VPN / RDP / Wi-Fi EAP-TLS reach it via the OS smart-card stack. Sibling to the PKCS#11 adapter. Windows-only; empty on other targets."
 version.workspace = true
@@ -53,3 +54,6 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
+
+[build-dependencies]
+refineid-stamp.workspace = true

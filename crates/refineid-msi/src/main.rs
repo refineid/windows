@@ -239,11 +239,13 @@ mod windows_main {
 
     /// The INF's `DriverVer` for a build stamped `version`.
     fn driver_version(version: Version) -> DriverVersion {
+        let stamp = version.stamp();
+        let (year, month, day) = stamp.date();
         DriverVersion {
-            year: version.year,
-            month: version.month,
-            day: version.day,
-            time_of_day: version.time_of_day(),
+            year,
+            month,
+            day,
+            time_of_day: u32::from(stamp.time_of_day()),
         }
     }
 

@@ -1,4 +1,5 @@
 [package]
+build = "../refineid-stamp/driver-resource.rs"
 name = "refineid-agent"
 description = "The per-user RefineID agent, started at sign-in: holds the paired phone's RAPP session over Bluetooth, signs for the key storage provider, and removes the certificates of cards that left their reader"
 version.workspace = true
@@ -27,3 +28,6 @@ windows-sys = { workspace = true, features = ["Win32_System_Console"] }
 
 [lints]
 workspace = true
+
+[build-dependencies]
+refineid-stamp.workspace = true

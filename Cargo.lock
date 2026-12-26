@@ -603,6 +603,7 @@ dependencies = [
  "refineid-rapp",
  "refineid-rapp-ble",
  "refineid-rapp-core",
+ "refineid-stamp",
  "refineid-windows-credential-store",
  "windows-sys 0.101.0",
 ]
@@ -795,6 +796,7 @@ dependencies = [
  "refineid-pkcs15",
  "refineid-rapp-core",
  "refineid-sign",
+ "refineid-stamp",
  "refineid-windows-credential-store",
  "windows-sys 0.101.0",
  "zeroize",
@@ -805,6 +807,7 @@ name = "refineid-msi"
 version = "26.12.26"
 dependencies = [
  "refineid-atr",
+ "refineid-stamp",
  "sha1",
  "windows-sys 0.101.0",
 ]
@@ -1039,6 +1042,7 @@ dependencies = [
  "refineid-pkcs11",
  "refineid-rapp-core",
  "refineid-remote",
+ "refineid-stamp",
  "refineid-windows-credential-store",
 ]
 

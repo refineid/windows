@@ -15,9 +15,9 @@ use std::path::Path;
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
     MSIDBSTATE, MSIHANDLE, MsiCloseHandle, MsiCreateRecord, MsiDatabaseCommit,
-    MsiDatabaseOpenViewW, MsiGetSummaryInformationW, MsiOpenDatabaseW, MsiRecordSetInteger,
-    MsiRecordSetStreamW, MsiRecordSetStringW, MsiSummaryInfoPersist, MsiSummaryInfoSetPropertyW,
-    MsiViewExecute,
+    MsiDatabaseOpenViewW, MsiGetFileVersionW, MsiGetSummaryInformationW, MsiOpenDatabaseW,
+    MsiRecordSetInteger, MsiRecordSetStreamW, MsiRecordSetStringW, MsiSummaryInfoPersist,
+    MsiSummaryInfoSetPropertyW, MsiViewExecute,
 };
 
 /// Windows Installer opened the database for direct creation.
@@ -88,6 +88,40 @@ fn wide_path(value: &Path) -> Vec<u16> {
         .encode_wide()
         .chain(core::iter::once(0))
         .collect()
+}
+
+/// Ask the installer for the exact File.Version and File.Language strings.
+/// Our images have four 16-bit version fields and one English translation.
+pub fn file_metadata(path: &Path) -> Result<(String, String), MsiError> {
+    const VERSION_CAPACITY: u32 = 24; // 65535.65535.65535.65535 and NUL
+    const LANGUAGE_CAPACITY: u32 = 6; // one language ID and NUL
+    let path = wide_path(path);
+    let mut version = [0_u16; VERSION_CAPACITY as usize];
+    let mut language = [0_u16; LANGUAGE_CAPACITY as usize];
+    let mut version_len = VERSION_CAPACITY;
+    let mut language_len = LANGUAGE_CAPACITY;
+    // SAFETY: path is NUL terminated. Both writable buffers and their
+    // character counts remain live and disjoint for the synchronous call.
+    let code = unsafe {
+        MsiGetFileVersionW(
+            path.as_ptr(),
+            version.as_mut_ptr(),
+            &raw mut version_len,
+            language.as_mut_ptr(),
+            &raw mut language_len,
+        )
+    };
+    if code != SUCCESS {
+        return Err(MsiError::new("MsiGetFileVersionW", code));
+    }
+    let text = |units: &[u16]| {
+        let end = units
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(units.len());
+        String::from_utf16_lossy(&units[..end])
+    };
+    Ok((text(&version), text(&language)))
 }
 
 /// An owned `MSIHANDLE` closed on drop.

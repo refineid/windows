@@ -7,6 +7,11 @@ on:
     paths:
       - ".github/workflows/stable-drivers.yml"
       - "packaging/windows/**"
+      - "crates/refineid-msi/**"
+      - "crates/refineid-stamp/**"
+      - "crates/refineid-minidriver/Cargo.toml"
+      - "crates/refineid-pkcs11/Cargo.toml"
+      - "crates/refineid-agent/Cargo.toml"
       - "apps/RefineID-winui/DriverRelease.json"
       - "apps/RefineID-winui/DriverDownload.cs"
       - "tests/RefineID.Contract.Tests/**"

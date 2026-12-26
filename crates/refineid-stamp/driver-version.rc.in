@@ -1,0 +1,30 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
+#define VFT_APP 1
+#define VFT_DLL 2
+#define VOS_NT_WINDOWS32 0x00040004
+LANGUAGE 9, 1
+1 VERSIONINFO
+FILEVERSION {year},{month},{day},{time}
+PRODUCTVERSION {year},{month},{day},{time}
+FILEOS VOS_NT_WINDOWS32
+FILETYPE {kind}
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "RefineID\0"
+      VALUE "FileDescription", "{description}\0"
+      VALUE "OriginalFilename", "{name}\0"
+      VALUE "ProductName", "RefineID Card Driver\0"
+      VALUE "FileVersion", "{stamp}\0"
+      VALUE "ProductVersion", "{stamp}\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
