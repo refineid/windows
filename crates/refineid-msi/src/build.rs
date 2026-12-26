@@ -678,9 +678,9 @@ fn write_identity(
         ("SecureCustomProperties", SECURE_CUSTOM_PROPERTIES),
         // Per-machine: the module lands in a system directory.
         ("ALLUSERS", "1"),
-        // Allow installed images to move to MSI rollback storage. Do not
-        // ask Restart Manager to close browsers or reboot Windows.
-        ("MSIRESTARTMANAGERCONTROL", "Disable"),
+        // Keep Restart Manager's file detection without closing browsers.
+        // Disable would force a slow legacy scan in each InstallValidate.
+        ("MSIRESTARTMANAGERCONTROL", "DisableShutdown"),
         ("REBOOT", "ReallySuppress"),
         // There are no optional features, so offer no Change button.
         ("ARPNOMODIFY", "1"),
