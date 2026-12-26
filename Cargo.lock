@@ -595,6 +595,7 @@ version = "26.12.26"
 dependencies = [
  "pcsc",
  "refineid-agent-pipe",
+ "refineid-apdu",
  "refineid-card-ops",
  "refineid-cms",
  "refineid-dev-errors",

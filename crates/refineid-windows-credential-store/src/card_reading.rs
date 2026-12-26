@@ -75,6 +75,8 @@ fn card_read(containers: Vec<ContainerRead>) -> CardRead {
 }
 
 #[cfg(windows)]
+pub use crate::card_propagation::ReturningCard;
+#[cfg(windows)]
 pub use windows_reading::{read_card, served_by_card_module};
 
 /// Prefer a single provider read on a ready insertion. An incomplete
@@ -87,11 +89,14 @@ pub fn read_ready_card(
     offer: &refineid_card_ops::document::AuthenticationCertificate,
 ) -> CardRead {
     use crate::card_certificates::ProviderPair;
+    refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Provider);
     if let Some(source) = provider_store(reader)
         && let Some(pair) = ProviderPair::matching(&source, offer.certificate())
     {
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Pair);
         return CardRead::Linked(pair);
     }
+    refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Fallback);
     read_card(reader, card)
 }
 

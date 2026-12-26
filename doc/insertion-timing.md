@@ -1,0 +1,53 @@
+# Timing Windows card insertion
+
+Measure from the PC/SC notification to a usable client authentication
+certificate. Record the first DVV result separately. A published entry
+alone does not prove that the browser saw it or signed successfully.
+
+## Capture
+
+Use a development build on a test machine. For release-equivalent Rust
+optimization, enable debug assertions only for `refineid-dev-errors` in
+a local Cargo configuration. Never ship this configuration. Install the
+matching minidriver and per-user agent. Check the process ID of
+`CertPropSvc` and the interactive user's agent before each capture.
+
+Run an elevated PowerShell session with a fresh file name.
+
+```powershell
+$provider = '{73257fc0-7c6d-48ef-b203-cda8df506467}'
+$trace = Join-Path $env:TEMP ('insertion-' + [guid]::NewGuid() + '.etl')
+logman.exe start RefineIDInsertion -p $provider 0xffffffffffffffff 5 -o $trace -ets
+```
+
+Open DVV authentication in Firefox Private with the main process running.
+Record the first attempt after removing the card for five seconds and
+reinserting it. Keep PIN entry local. Run another capture without browser
+traffic for comparison. Stop the trace after the watcher returns to its wait.
+
+```powershell
+logman.exe stop RefineIDInsertion -ets
+Get-WinEvent -Path $trace -Oldest |
+    Where-Object ProviderId -eq ([guid]$provider) |
+    Select-Object TimeCreated, ProcessId, ThreadId, Id
+```
+
+## Interpretation
+
+[Stage IDs](../crates/refineid-dev-errors/src/insertion.rs) carry no payload.
+Use PID to distinguish Windows propagation from the watcher's independent
+provider query. Timings are wall clock and include scheduling and tracing.
+Keep ETL files local. Standard ETW metadata still identifies processes.
+
+- Use the wake after the empty inventory as the insertion origin. Check it
+  against an independent PC/SC observer that sends no card commands.
+- Compare channel entry to read completion with the sum of exchange to
+  response intervals. These include USB, reader, card, VM and transport work.
+- Compare the first provider acquisition, live container, issuer publication,
+  authentication entry and signing entry separately. Windows can win the
+  store race. Observe the user's Personal store independently for that case.
+- Verify that the client authentication certificate and private key association
+  match the reader after timing. A diagnostic provider query during the
+  timed interval competes with the browser and changes the measurement.
+- Report browser version, elapsed time and the first result. Keep certificate
+  fields, reader identifiers, session URLs and credentials out of reports.

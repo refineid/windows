@@ -80,6 +80,36 @@ impl CardCas {
         Self::presented(bundle.path(), PRESENTS_TEST_ROOTS)
     }
 
+    #[cfg(windows)]
+    /// Rebuild the complete issuer chain from public candidates on a fresh offer.
+    #[must_use]
+    pub(crate) fn revalidate(
+        leaf: &OwnedCert,
+        previous: &IssuerPath,
+    ) -> Option<(Self, std::time::Duration)> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        let candidates = previous.certificates();
+        if candidates.iter().chain(std::iter::once(leaf)).any(|cert| {
+            let view = cert.view();
+            now < view.not_before.unix_duration() || now > view.not_after.unix_duration()
+        }) {
+            return None;
+        }
+        let path = IssuerPath::select(leaf, candidates);
+        let ends = path
+            .certificates()
+            .iter()
+            .chain(core::iter::once(leaf))
+            .map(|cert| cert.view().not_after.unix_duration())
+            .min()?;
+        Some((
+            Self::presented(&path, PRESENTS_TEST_ROOTS)?,
+            ends.saturating_add(std::time::Duration::from_secs(1)),
+        ))
+    }
+
     fn presented(path: &IssuerPath, presents_test_roots: bool) -> Option<Self> {
         let (root, intermediates) = path.complete()?;
         let mut certificates = Vec::new();
@@ -174,6 +204,7 @@ mod windows_store {
     /// # Errors
     /// A Windows certificate store failure.
     pub fn present_card_cas(present: &[CardCas]) -> Result<(), CredentialStoreError> {
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Issuers);
         let store = CertStore::open_current_user(INTERMEDIATE_STORE)?;
         let wanted = wanted_certificates(present);
         let mut standing = Vec::new();
@@ -196,6 +227,7 @@ mod windows_store {
                 add(&store, &certificate.certificate.to_der(), certificate.usage)?;
             }
         }
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Published);
         Ok(())
     }
 

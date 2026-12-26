@@ -333,6 +333,7 @@ pub(crate) unsafe extern "system" fn CardAcquireContext(
     reason = "CardAcquireContext validates the CARD_DATA ABI header, reads both local card certificates, and installs the full minidriver function table in one initialization sequence"
 )]
 unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD) -> DWORD {
+    refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Acquire);
     if pCardData.is_null() {
         refineid_dev_errors::report!(CardModule, "CardAcquireContext failed", "no card data");
         return SCARD_E_INVALID_PARAMETER;
@@ -382,7 +383,7 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
         ScardProtocol::T1
     };
 
-    let (transport, mut card) = {
+    let (transport, mut card, arrival) = {
         let mut raw_transport = WinScardTransport {
             h_card: cd.hScard,
             atr,
@@ -392,10 +393,13 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
             Ok(startup) => startup,
             Err(status) => return status,
         };
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Transaction);
         let Ok(_acquire_tx) = ScardTransaction::begin(cd.hScard) else {
             return SCARD_F_INTERNAL_ERROR;
         };
 
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Primary);
+        let arrival = raw_transport.reader_state(cd.hSCardCtx).ok();
         let (mut transport, authentication) =
             match LocalAuthentication::read(&mut raw_transport, AuthenticationFile::Primary) {
                 Ok(cert) => (CardSessionTransport::plain(raw_transport), cert),
@@ -464,6 +468,7 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
                     (protected, cert)
                 }
             };
+        refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Model);
         let Some(card) = CardModel::build_card_model(authentication, &mut transport) else {
             refineid_dev_errors::report!(
                 CardModule,
@@ -472,9 +477,23 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
             );
             return SCARD_F_INTERNAL_ERROR;
         };
-        (transport, card)
+        (transport, card, arrival)
     };
     CardModel::apply_cache(cd, &mut card);
+    let notice = if let Some((reader, state)) = arrival
+        && let CardSessionTransport::Plain(plain) = &transport
+        && let Ok((current, after)) = plain.reader_state(cd.hSCardCtx)
+        && reader == current
+        && state >> u16::BITS == after >> u16::BITS
+        && let Some(auth) = card.visible_container(CARD_DEFAULT_CONTAINER)
+        && auth.guid.as_str().eq_ignore_ascii_case(
+            refineid_windows_credential_store::card_certificates::FINEID_AUTHENTICATION_CONTAINER,
+        ) {
+        Some((reader, state >> u16::BITS, card.card_id))
+    } else {
+        None
+    };
+    refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Acquired);
 
     let ctx = Box::new(Mutex::new(Ctx {
         session: Mutex::new(CardSessionSlot::idle(transport)),
@@ -525,8 +544,27 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
         cd.pfnCardGetProperty = Some(entry!(CardGetProperty));
         cd.pfnCardSetProperty = Some(unsupported_set_property);
     }
+    // A fully constructed, visible authentication container on this
+    // insertion. No credential command and no provider callback.
+    if let Some((reader, generation, id)) = notice {
+        refineid_windows_credential_store::card_arrival::signal(
+            &reader,
+            generation,
+            id,
+            installed_observer,
+        );
+    }
 
     SCARD_S_SUCCESS
+}
+
+#[cfg(windows)]
+fn installed_observer(pid: u32) -> bool {
+    use refineid_agent_pipe::identity::{ProcessIdentity, installed_agent_image};
+    let (Ok(server), Some(installed)) = (ProcessIdentity::of(pid), installed_agent_image()) else {
+        return false;
+    };
+    server.session != 0 && refineid_agent_pipe::is_same_image(&server.image, &installed)
 }
 
 #[cfg(windows)]
@@ -1900,6 +1938,7 @@ fn synth_cardcf(card: &CardCapabilityModel) -> Vec<u8> {
 /// verified operation or silently reopen a protected channel.
 #[cfg(windows)]
 fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
+    refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Refresh);
     let Some(profile) = ctx.card.profile else {
         return Err(SCARD_F_INTERNAL_ERROR);
     };
@@ -2121,6 +2160,7 @@ unsafe extern "system" fn CardReadFile(
     ppbData: *mut PBYTE,
     pcbData: PDWORD,
 ) -> DWORD {
+    refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::ReadFile);
     if pszFileName.is_null() || ppbData.is_null() || pcbData.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
@@ -2372,6 +2412,7 @@ unsafe extern "system" fn CardGetContainerInfo(
     _flags: DWORD,
     pInfo: *mut CONTAINER_INFO,
 ) -> DWORD {
+    refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Container);
     if pInfo.is_null() {
         return SCARD_E_INVALID_PARAMETER;
     }
