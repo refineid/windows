@@ -1037,12 +1037,12 @@ mod tests {
         use super::{ContactInsertion, QualifiedCache, SCARD_E_INVALID_HANDLE};
         const LIVE: u32 = 1 << u16::BITS;
         const NEXT: u32 = 3 << u16::BITS;
+        const REPLACEMENT_HANDLE: usize = 2;
+        const AFTER_BURST: std::time::Duration = std::time::Duration::from_secs(11);
         let sample = |handle, reader: &str, count| {
             ContactInsertion::new(handle, (reader.to_owned(), count)).expect("live")
         };
         let first = sample(1, "contact", LIVE);
-        const REPLACEMENT_HANDLE: usize = 2;
-        const AFTER_BURST: std::time::Duration = std::time::Duration::from_secs(11);
         let rebound = sample(REPLACEMENT_HANDLE, "contact", LIVE);
         let cache = QualifiedCache::default();
         let auth = fixture_certificate();
