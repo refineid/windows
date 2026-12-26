@@ -16,12 +16,7 @@ pub trait SignatureAlgorithmExt {
 
 impl SignatureAlgorithmExt for SignatureAlgorithm {
     fn digest_length(self) -> usize {
-        match self {
-            Self::EcdsaSha224 => 28,
-            Self::EcdsaSha256 | Self::RsaPkcs1Sha256 | Self::RsaPssSha256 => 32,
-            Self::EcdsaSha384 | Self::RsaPkcs1Sha384 => 48,
-            Self::EcdsaSha512 | Self::RsaPkcs1Sha512 => 64,
-        }
+        self.digest_size()
     }
 }
 
@@ -33,13 +28,6 @@ pub trait CardOperationExt {
 
 impl CardOperationExt for CardOperation {
     fn action(&self) -> &'static str {
-        match self {
-            Self::InspectCard => "inspect_card",
-            Self::ReadIdentity => "read_identity",
-            Self::ReadCertificate { .. } => "read_certificate",
-            Self::BrowserAuthenticate { .. } => "browser_authenticate",
-            Self::SignDocument { .. } => "sign_document",
-            Self::BatchSignDocuments { .. } => "batch_sign_documents",
-        }
+        self.action_name()
     }
 }

@@ -1817,6 +1817,20 @@ fn start_pin_execute() {
     let Some((reader, serial, lengths, mode, field_count, edits)) = snapshot else {
         return;
     };
+    let prompt = match refineid_card_manager_core::service::begin_maintenance(reader) {
+        Ok(prompt) => prompt,
+        Err(error) => {
+            reset_pin_edit_handles(&edits);
+            STATE.with(|cell| {
+                if let Some(state) = cell.borrow_mut().as_mut() {
+                    state.pin_result_text = error.to_string();
+                    state.pin_result_ok = Some(false);
+                }
+            });
+            sync_and_relayout();
+            return;
+        }
+    };
     let buffers: Vec<Vec<u8>> = edits[..field_count]
         .iter()
         .map(|&edit| edit_secret(edit))
@@ -1845,7 +1859,7 @@ fn start_pin_execute() {
     });
     sync_and_relayout();
     std::thread::spawn(move || {
-        let outcome = pin::run_job(job, &reader, &serial);
+        let outcome = pin::run_job(job, prompt, &serial);
         inbox_post(InboxItem::PinDone(outcome));
     });
 }

@@ -14,9 +14,9 @@ use refineid_auth::{
     Pin1, Pin2, Puk, UnvalidatedSecret,
 };
 use refineid_card_manager_core::card_pin::{
-    ActivateOptions, ActivatePreflightOutcome, ActivateReport, ActivationInput, CardPinError,
-    ChangePinCredentials, ChangePinOptions, ChangePinReport, UnblockPinOptions, UnblockPinReport,
-    UnblockPinTarget,
+    ActivateOptions, ActivatePreflightOutcome, ActivateReport, ActivationInput, ActivationMode,
+    CardPinError, ChangePinCredentials, ChangePinOptions, ChangePinReport, MaintenancePrompt,
+    UnblockPinOptions, UnblockPinReport, UnblockPinTarget,
 };
 use refineid_card_manager_core::service;
 use refineid_pkcs15::ChipSerial;
@@ -203,7 +203,11 @@ pub fn prepare(
 /// Run a prepared job against one reader. The caller supplies the displayed
 /// card serial captured before credential entry so the card service verifies
 /// the live card matches before any credential command goes out.
-pub fn run_job(job: PinJob, reader: &str, expected_serial: &str) -> Result<String, String> {
+pub fn run_job(
+    job: PinJob,
+    prompt: MaintenancePrompt,
+    expected_serial: &str,
+) -> Result<String, String> {
     if expected_serial.is_empty() {
         return Err(String::from(
             "Card status must be read before running a PIN operation.",
@@ -211,9 +215,9 @@ pub fn run_job(job: PinJob, reader: &str, expected_serial: &str) -> Result<Strin
     }
     let serial = ChipSerial::new(expected_serial.to_owned());
     match job {
-        PinJob::Change(credentials) => run_change(credentials, reader, &serial),
-        PinJob::Unblock { puk, new } => run_unblock(puk, new, reader, &serial),
-        PinJob::Activate { code, pin1, pin2 } => run_activate(reader, &serial, code, pin1, pin2),
+        PinJob::Change(credentials) => run_change(credentials, prompt, &serial),
+        PinJob::Unblock { puk, new } => run_unblock(puk, new, prompt, &serial),
+        PinJob::Activate { code, pin1, pin2 } => run_activate(prompt, &serial, code, pin1, pin2),
     }
 }
 
@@ -430,10 +434,12 @@ fn take_code_buffer(fields: &mut [Vec<u8>], index: usize) -> Result<ActivationIn
     let min_scheme_digits = ActivationScheme::PresetActivationPin.activation_entry_digit_count();
     let bytes = take_raw_buffer(fields, index)?;
     let digit_count = bytes.len();
-    let code = ActivationInput::new(bytes).map_err(|error| {
-        zeroize_all(fields);
-        role_error(LABEL, HINT, error)
-    })?;
+    let code = ActivationInput::reconstruct(UnvalidatedSecret::from_owned_bytes(bytes)).map_err(
+        |error| {
+            zeroize_all(fields);
+            role_error(LABEL, HINT, error)
+        },
+    )?;
     if digit_count < min_scheme_digits {
         zeroize_all(fields);
         return Err(format!("{LABEL} is too short ({HINT})."));
@@ -469,12 +475,12 @@ fn zeroize_all(fields: &mut [Vec<u8>]) {
 
 fn run_change(
     credentials: ChangePinCredentials,
-    reader: &str,
+    prompt: MaintenancePrompt,
     serial: &ChipSerial,
 ) -> Result<String, String> {
     let options = ChangePinOptions {
         credentials,
-        reader_filter: Some(reader.to_owned()),
+        prompt,
     };
     let report = service::change_pin(serial, options).map_err(|error| op_error(&error))?;
     Ok(render_change(&report))
@@ -483,34 +489,33 @@ fn run_change(
 fn run_unblock(
     puk: Puk,
     new: UnblockPinTarget,
-    reader: &str,
+    prompt: MaintenancePrompt,
     serial: &ChipSerial,
 ) -> Result<String, String> {
     let options = UnblockPinOptions {
         puk,
         new_pin: new,
-        reader_filter: Some(reader.to_owned()),
+        prompt,
     };
     let report = service::unblock_pin(serial, options).map_err(|error| op_error(&error))?;
     Ok(render_unblock(&report))
 }
 
 fn run_activate(
-    reader: &str,
+    prompt: MaintenancePrompt,
     serial: &ChipSerial,
     code: ActivationInput,
     pin1: Option<Pin1>,
     pin2: Option<Pin2>,
 ) -> Result<String, String> {
-    let filter = service::reader_filter(reader.to_owned());
     let options = ActivateOptions {
+        mode: ActivationMode::AllAwaiting,
         activation_code: code,
         new_pin1: pin1,
         new_pin2: pin2,
         allow_reactivate: false,
     };
-    let report =
-        service::activate(serial, Some(&filter), options).map_err(|error| op_error(&error))?;
+    let report = service::activate(serial, prompt, options).map_err(|error| op_error(&error))?;
     Ok(render_activate(&report))
 }
 

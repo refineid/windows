@@ -21,10 +21,9 @@ use crate::ffi::{
 };
 use crate::transport::CardSessionSlot;
 use refineid_card_ops::document::{
-    AuthenticationCertificate, AuthenticationProfile, AuthenticationReadiness, LocalAuthentication,
+    AuthenticationCertificate, AuthenticationReadiness, LocalAuthentication,
 };
 use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm};
-use refineid_pkcs15::{CertSlot, Pkcs15Ops as _};
 use refineid_windows_credential_store::card_certificates::CardId;
 
 /// Per-`CardAcquireContext` state, stored behind `CARD_DATA`'s
@@ -193,7 +192,7 @@ impl ContainerDescriptor {
 #[derive(Clone, Debug)]
 pub(crate) struct CardCapabilityModel {
     pub(crate) card_id: CardId,
-    pub(crate) profile: Option<AuthenticationProfile>,
+    pub(crate) observation: Option<std::sync::Arc<LocalAuthentication>>,
     pub(crate) containers: Vec<ContainerDescriptor>,
     /// CSP metadata from context acquisition. Never serialize this directly.
     pub(crate) cached_records: Vec<CONTAINER_MAP_RECORD>,
@@ -205,7 +204,12 @@ impl CardCapabilityModel {
     /// Keep refresh independent of `CARD_DATA` and its callbacks while the
     /// context is locked. The observed containers decide which records appear.
     pub(crate) fn refreshed(&self, mut observed: Self) -> Option<Self> {
-        if self.card_id != observed.card_id {
+        let same_identity = match (&self.observation, &observed.observation) {
+            (Some(current), Some(next)) => current.same_document(next),
+            (None, None) => self.card_id == observed.card_id,
+            _ => false,
+        };
+        if !same_identity {
             return None;
         }
         observed.cached_records.clone_from(&self.cached_records);
@@ -214,13 +218,10 @@ impl CardCapabilityModel {
     }
 
     pub(crate) fn readiness(&self) -> AuthenticationReadiness {
-        if self.containers.is_empty() {
-            AuthenticationReadiness::AwaitingActivation
-        } else if self.visible_container(CARD_DEFAULT_CONTAINER).is_some() {
-            AuthenticationReadiness::Ready
-        } else {
-            AuthenticationReadiness::Unavailable
-        }
+        self.observation.as_deref().map_or(
+            AuthenticationReadiness::Unavailable,
+            LocalAuthentication::readiness,
+        )
     }
 
     pub(crate) fn container(&self, index: BYTE) -> Option<&ContainerDescriptor> {
@@ -409,15 +410,12 @@ impl CardModel {
         authentication: LocalAuthentication,
         transport: &mut crate::transport::CardSessionTransport,
     ) -> Option<CardCapabilityModel> {
-        let profile = authentication.profile();
         let card_id = CardId::of_authentication_certificate(&authentication.certificate().to_der());
         let mut containers = Vec::new();
-        if authentication.readiness() != AuthenticationReadiness::AwaitingActivation {
-            if let Some(offer) = authentication.into_offer() {
-                containers.push(Self::authentication_container(offer)?);
-            }
-            let signature = transport.read_certificate(CertSlot::Signature).ok()?;
-            let signature_cert = OwnedCert::from_der(signature.as_bytes()).ok()?;
+        if let Some(offer) = authentication.offer() {
+            containers.push(Self::authentication_container(offer)?);
+        }
+        if let Some(signature_cert) = authentication.read_qualified(transport).ok()? {
             let signature_key_alg = Self::detect_key_algorithm(&signature_cert)?;
             containers.push(qualified_signature_container(
                 signature_cert,
@@ -426,7 +424,7 @@ impl CardModel {
         }
         Some(CardCapabilityModel {
             card_id,
-            profile: Some(profile),
+            observation: Some(std::sync::Arc::new(authentication)),
             cached_records: Vec::new(),
             containers,
         })
@@ -683,7 +681,7 @@ mod tests {
         let mut stale = CONTAINER_MAP_RECORD::empty();
         stale.bFlags = CONTAINER_MAP_VALID_CONTAINER | CONTAINER_MAP_DEFAULT_CONTAINER;
         let mut card = CardCapabilityModel {
-            profile: None,
+            observation: None,
             card_id: CardId::of_authentication_certificate(b"setup"),
             containers: Vec::new(),
             cached_records: vec![stale, stale],
@@ -726,7 +724,7 @@ mod tests {
         )
         .expect("valid descriptor");
         let visible_model = CardCapabilityModel {
-            profile: None,
+            observation: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container.clone()],
             cached_records: Vec::new(),
@@ -740,7 +738,7 @@ mod tests {
 
         container.cmap_flags = EMPTY_CMAP_FLAGS;
         let hidden_model = CardCapabilityModel {
-            profile: None,
+            observation: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],
             cached_records: Vec::new(),
@@ -798,7 +796,7 @@ mod tests {
         )
         .expect("valid descriptor");
         let mut live = CardCapabilityModel {
-            profile: None,
+            observation: None,
             card_id: CardId::of_authentication_certificate(b"same card"),
             cached_records: super::CardModel::container_records(core::slice::from_ref(&signature)),
             containers: vec![signature],
@@ -828,7 +826,7 @@ mod tests {
             qualified_signature_container(fixture_certificate(), KeyAlgorithm::Rsa { bits: 3072 })
                 .expect("valid descriptor");
         let mut model = CardCapabilityModel {
-            profile: None,
+            observation: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],
             cached_records: vec![CONTAINER_MAP_RECORD::empty(); 2],

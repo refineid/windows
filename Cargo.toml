@@ -45,7 +45,6 @@ refineid-apdu = { path = "core/crates/apdu" }
 refineid-atr = { path = "core/crates/atr" }
 refineid-auth = { path = "core/crates/auth" }
 refineid-card-ops = { path = "core/crates/card-ops" }
-refineid-ber = { path = "core/crates/ber" }
 refineid-cms = { path = "core/crates/cms" }
 refineid-digest = { path = "core/crates/digest" }
 refineid-doc-sign = { path = "core/crates/doc-sign" }
@@ -57,7 +56,6 @@ refineid-rapp = { path = "core/crates/rapp" }
 refineid-remote = { path = "core/crates/remote" }
 refineid-sign = { path = "core/crates/sign" }
 
-const-oid = { version = "0.10", default-features = false }
 getrandom = "0.4"
 hex = "0.4"
 pcsc = "2.9"

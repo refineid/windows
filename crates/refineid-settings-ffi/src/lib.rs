@@ -26,9 +26,9 @@ use refineid_auth::{
     PinReferenceScheme, PinStatus, Puk, UnvalidatedSecret,
 };
 use refineid_card_manager_core::card_pin::{
-    ActivateOptions, ActivatePreflightOutcome, ActivationEvidence, ActivationInput, CardPinError,
-    ChangePinCredentials, ChangePinOptions, PIN2_CHANGE_NOTICE, PinActivation, PinManageSlot,
-    UnblockPinOptions, UnblockPinTarget,
+    ActivateOptions, ActivatePreflightOutcome, ActivationEvidence, ActivationInput, ActivationMode,
+    CardPinError, ChangePinCredentials, ChangePinOptions, PIN2_CHANGE_NOTICE, PinActivation,
+    PinManageSlot, UnblockPinOptions, UnblockPinTarget,
 };
 use refineid_card_manager_core::service::{self, CardSnapshot, ContactlessSnapshot};
 use refineid_doc_sign::document::Format;
@@ -681,7 +681,7 @@ unsafe fn sign_documents_inner(
                 service::contactless_lookup_atr(filter.as_ref())
                     .ok()
                     .flatten()
-                    .and_then(|atr| read_can(&atr).ok().flatten())
+                    .and_then(|atr| read_can(&atr.to_wire_bytes()).ok().flatten())
             })
         }
         SigningSource::Phone(_) => None,
@@ -790,7 +790,7 @@ fn inspect_over_contactless(
     else {
         return Err(contact_failure());
     };
-    match read_can(&atr) {
+    match read_can(&atr.to_wire_bytes()) {
         // A stored CAN the card refuses belongs to another card of the same
         // family, or was typed wrong: priming again replaces it.
         Ok(Some(can)) => service::inspect_contactless(Some(filter), &can)
@@ -859,7 +859,7 @@ pub unsafe extern "C" fn refineid_settings_prime_contactless(
         };
         if let Some(personal_can) = pace_can.classify_for_storage(card_type) {
             save_can_for_card(
-                &snapshot.lookup_atr,
+                &snapshot.lookup_atr.to_wire_bytes(),
                 snapshot.serial.as_str().as_bytes(),
                 &can_digits,
                 &personal_can,
@@ -869,7 +869,7 @@ pub unsafe extern "C" fn refineid_settings_prime_contactless(
             // Organisation card CANs are PIN-grade and must never be persisted.
             // Purge any legacy ATR-keyed entry for this ATR so future contactless
             // taps cannot send a stale CAN against an organisation card.
-            let _ = delete_can(&snapshot.lookup_atr);
+            let _ = delete_can(&snapshot.lookup_atr.to_wire_bytes());
         }
         Ok(ContactlessSnapshotDto::from(snapshot))
     })
@@ -904,6 +904,8 @@ pub unsafe extern "C" fn refineid_settings_change_pin(
         let reader = unsafe { copy_utf8(reader, reader_length, MAX_READER_NAME_BYTES, "reader") }?;
         // SAFETY: See the comment above.
         let serial = unsafe { copy_utf8(serial, serial_length, MAX_SERIAL_BYTES, "card serial") }?;
+        let prompt = service::begin_maintenance(reader)
+            .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         let slot = parse_slot(slot)?;
         let credentials = match slot {
             PinManageSlot::Pin1 => {
@@ -956,7 +958,7 @@ pub unsafe extern "C" fn refineid_settings_change_pin(
             &ChipSerial::new(serial),
             ChangePinOptions {
                 credentials,
-                reader_filter: Some(reader),
+                prompt,
             },
         )
         .map_err(|error| card_pin_error_to_api_failure("change_pin_failed", &error))?;
@@ -990,6 +992,8 @@ pub unsafe extern "C" fn refineid_settings_unblock_pin(
         let reader = unsafe { copy_utf8(reader, reader_length, MAX_READER_NAME_BYTES, "reader") }?;
         // SAFETY: See the comment above.
         let serial = unsafe { copy_utf8(serial, serial_length, MAX_SERIAL_BYTES, "card serial") }?;
+        let prompt = service::begin_maintenance(reader)
+            .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         let slot = parse_slot(slot)?;
         // SAFETY: Secret inputs are copied into zeroizing domain types.
         let puk = unsafe { copy_credential(puk, puk_length, "PUK", Puk::reconstruct) }?;
@@ -1025,7 +1029,7 @@ pub unsafe extern "C" fn refineid_settings_unblock_pin(
             UnblockPinOptions {
                 puk,
                 new_pin,
-                reader_filter: Some(reader),
+                prompt,
             },
         )
         .map_err(|error| card_pin_error_to_api_failure("unblock_pin_failed", &error))?;
@@ -1065,6 +1069,8 @@ pub unsafe extern "C" fn refineid_settings_activate(
         let reader = unsafe { copy_utf8(reader, reader_length, MAX_READER_NAME_BYTES, "reader") }?;
         // SAFETY: See the comment above.
         let serial = unsafe { copy_utf8(serial, serial_length, MAX_SERIAL_BYTES, "card serial") }?;
+        let prompt = service::begin_maintenance(reader)
+            .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         // SAFETY: Secret inputs are copied into zeroizing domain types.
         let activation_code = unsafe {
             copy_activation_input(activation_code, activation_code_length, "activation PIN")
@@ -1091,11 +1097,11 @@ pub unsafe extern "C" fn refineid_settings_activate(
             )
         }?;
 
-        let filter = service::reader_filter(reader);
         let report = service::activate(
             &ChipSerial::new(serial),
-            Some(&filter),
+            prompt,
             ActivateOptions {
+                mode: ActivationMode::AllAwaiting,
                 activation_code,
                 new_pin1,
                 new_pin2,
@@ -1371,7 +1377,7 @@ unsafe fn copy_activation_input(
 ) -> Result<ActivationInput, ApiFailure> {
     // SAFETY: copy_bytes validates null, length, and the public maximum before reading.
     let bytes = unsafe { copy_bytes(input, length, MAX_SECRET_BYTES, label) }?;
-    ActivationInput::new(bytes).map_err(pin_role_error)
+    ActivationInput::reconstruct(UnvalidatedSecret::from_owned_bytes(bytes)).map_err(pin_role_error)
 }
 
 /// The PIN 2 of a signing, copied once into the signing service's

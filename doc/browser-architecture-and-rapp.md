@@ -230,6 +230,29 @@ command construction in Core. Pass the typed certificate to an adapter
 and encode DER when its caller needs bytes. Re-encoding and parsing it to
 pass between Rust components adds work without checking the live card.
 
+The [registry entry points](../core/Documentation/architecture/document-sources.md#operation-entry-points)
+also serve the Windows settings app. WinUI and Win32 return the displayed
+reader name and chip serial. The native entry captures a Core maintenance
+prompt before copying the credentials or queuing work. Core checks that
+prompt and both identifiers in `open_displayed_maintenance`, then owns
+the insertion, retry checks and transaction.
+The Windows ABI cannot report a removal and return of the same chip before
+that request. A retained Core snapshot can carry the earlier insertion.
+
+| Core decision | Windows responsibility |
+| --- | --- |
+| `LocalAuthentication` supplies readiness, typed identity and qualified leaf discovery | Use the PC/SC handle supplied through `CARD_DATA` and expose the virtual files and container GUIDs |
+| `pin::preflight` resolves numbering, PIN lengths and the Estonian application | Adapt native PIN requests and translate errors |
+| `Pin1Scope` checks credential binding and live retry state | Own the cache lifetime, checkout and invalidation on handle changes |
+| `PrehashedRequest` selects a supported signature operation | Decode Windows padding and hash identifiers and return the expected signature format |
+| Core reads public key components and supplies the T=0 command form | Allocate the Windows key blob and transmit on the caller's handle |
+
+The Card Module uses the reader Windows has already selected. It never
+opens a second connection to search for a different card. It still requests
+the qualified leaf when building the container list. A setup-only card
+skips that read. Reusing the public container map after a handle change
+requires a matching parsed authentication certificate.
+
 ---
 
 ## 3. RAPP Remote Cards on Windows
