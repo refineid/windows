@@ -162,6 +162,15 @@ architecture as the module. In Firefox Settings, open **Privacy & Security
 the installed DLL. Insert a card and check that a token appears under
 **RefineID** before starting sign-in.
 
+For RSA-3072 cards, the module offers PKCS#1 v1.5 and RSA-PSS. Its PSS
+profile uses SHA-256, MGF1-SHA256 and a 32-byte salt. This supports
+[rsa_pss_rsae_sha256 in TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.3).
+With an activated organizational RSA test card already in the reader,
+Firefox Private on Windows 11 ARM64 authenticated on fresh TLS 1.3
+connections in the [loopback test](tests/BrowserTls/README.md).
+[Windows #99](https://github.com/refineid/windows/issues/99) tracks the
+separate case where Firefox loads the page before card insertion.
+
 You can leave Firefox open during upgrades. It uses the new module the next
 time it starts. Before uninstalling, select
 **RefineID → Unload** in Security Devices. The installer leaves Firefox
