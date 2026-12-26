@@ -7,7 +7,7 @@
 #
 # Usage (a bash script; run it directly, not with sh):
 #
-#   scripts/agent-housekeeping.sh [--clean]
+#   scripts/agent-housekeeping.sh [--clean] [--branch NAME]
 #
 # Without flags the script only reports. With --clean it removes worktrees
 # whose branch is merged into main, whose tree is clean, and that hold no
@@ -23,16 +23,24 @@
 set -euo pipefail
 
 clean=0
+selected=""
 if [[ "${1:-}" == "--clean" ]]; then
   clean=1
+  shift
+fi
+if [[ $# == 2 && "$1" == "--branch" ]] && git check-ref-format "refs/heads/$2"; then
+  selected="refs/heads/$2"
 elif [[ $# -gt 0 ]]; then
-  echo "usage: scripts/agent-housekeeping.sh [--clean]" >&2
+  echo "usage: scripts/agent-housekeeping.sh [--clean] [--branch NAME]" >&2
   exit 2
 fi
 
+script_dir=$(cd "$(dirname "$0")" && pwd)
 repo=$(git rev-parse --show-toplevel)
 cd "${repo}"
-git worktree prune
+if [[ "${clean}" == 1 && -z "${selected}" ]]; then
+  git worktree prune
+fi
 primary=$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -n 1)
 # Worktrees belong in wt/ beside the primary checkout (AGENTS.md).
 # Keep Git's path spelling for comparison with worktree list, including on
@@ -76,13 +84,41 @@ file_mtime() {
   fi
 }
 
+# A single --force is necessary for submodule worktrees. It also
+# bypasses Git's cleanliness check, so authorize it only after inspecting
+# the nested checkouts and private repositories, then recheck the parent.
+remove_checkout() {
+  local kind="$1" final_commit final_branch final_status final_mtime final_kind
+  local -a options=()
+  case "${kind}" in
+    ordinary) ;;
+    submodules) options=(--force) ;;
+    *) return 1 ;;
+  esac
+  final_kind=$(python3 "${script_dir}/CheckWorktreeModules.py" "${path}") &&
+    [[ "${kind}" == "${final_kind}" ]] &&
+    final_commit=$(git -C "${path}" rev-parse --verify 'HEAD^{commit}') &&
+    final_branch=$(git -C "${path}" symbolic-ref --quiet HEAD) &&
+    final_status=$(git -C "${path}" status --porcelain --untracked-files=all --ignore-submodules=none) &&
+    final_mtime=$(file_mtime "${path}") &&
+    [[ "${final_commit}" == "${commit}" && "${final_branch}" == "refs/heads/${branch}" &&
+      -z "${final_status}" && "${final_mtime}" == "${tree_mtime}" ]] &&
+    git worktree remove "${options[@]}" -- "${path}"
+}
+
 while IFS= read -r line; do
   if [[ "${line}" == worktree* ]]; then
     path="${line#worktree }"
+    ref=""
+  elif [[ "${line}" == "branch "* ]]; then
+    ref="${line#branch }"
   elif [[ "${line}" == bare ]]; then
     path=""
   elif [[ -z "${line}" ]]; then
-    if [[ -n "${path:-}" ]] && [[ "${path}" != "${primary}" ]]; then
+    if [[ -n "${selected}" && "${ref}" != "${selected}" ]]; then
+      continue
+    fi
+    if [[ -n "${path:-}" && "${path}" != "${primary}" ]]; then
       if ! commit=$(git -C "${path}" rev-parse --verify 'HEAD^{commit}' 2>/dev/null); then
         echo "--- ${path}"
         echo "  verdict: REVIEW (not a readable checkout)"
@@ -90,7 +126,7 @@ while IFS= read -r line; do
         path=""
         continue
       fi
-      branch=$(git -C "${path}" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+      branch="${ref#refs/heads/}"
       branch_label="${branch:-(detached)}"
       merged_test="$(merged_by "${commit}")"
       merged="no"
@@ -98,7 +134,7 @@ while IFS= read -r line; do
         merged="yes (${merged_test})"
       fi
       dirty="no"
-      if ! status=$(git -C "${path}" status --porcelain 2>/dev/null); then
+      if ! status=$(git -C "${path}" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null); then
         dirty="unknown"
       elif [[ -n "${status}" ]]; then
         dirty="yes"
@@ -142,26 +178,22 @@ while IFS= read -r line; do
       if [[ "${activity}" == fresh* || "${dirty}" == "yes" ]]; then
         echo "  verdict: KEEP (live claim)"
       elif [[ -n "${branch}" && -n "${merged_test}" && "${dirty}" == "no" && "${unpushed}" == "0" && "${branch_commits}" != "?" ]]; then
-        if [[ "${clean}" == "1" ]]; then
-          # The checkout may have changed while the report was prepared.
-          # Recheck its identity, cleanliness and activity immediately before
-          # removal; an unreadable or changed checkout needs review.
-          if final_commit=$(git -C "${path}" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) &&
-            final_branch=$(git -C "${path}" symbolic-ref --quiet --short HEAD 2>/dev/null) &&
-            final_status=$(git -C "${path}" status --porcelain 2>/dev/null) &&
-            final_mtime=$(file_mtime "${path}") &&
-            [[ "${final_commit}" == "${commit}" && "${final_branch}" == "${branch}" &&
-              -z "${final_status}" && "${final_mtime}" == "${tree_mtime}" ]]; then
-            git worktree remove "${path}"
-            # A squash-merged branch is not an ancestor of main, so -d
-            # refuses it; merged_by has already shown its content is in main.
-            git branch -D "${branch}"
+        if [[ "${path}" != "${wt_root}/"* || "${path}" == "${repo}" ]]; then
+          echo "  verdict: REVIEW (outside managed directory or current checkout)"
+        elif ! kind=$(python3 "${script_dir}/CheckWorktreeModules.py" "${path}" 2>&1); then
+          echo "  verdict: REVIEW (${kind})"
+        elif [[ "${clean}" != "1" ]]; then
+          echo "  verdict: REMOVE (rerun with --clean)"
+        elif remove_checkout "${kind}"; then
+          # A squash merge is not an ancestor. Never delete an advanced ref.
+          if [[ "$(git rev-parse --verify "refs/heads/${branch}")" == "${commit}" ]] &&
+            git branch -D -- "${branch}"; then
             echo "  verdict: REMOVED (worktree ${path}, branch ${branch})"
           else
-            echo "  verdict: REVIEW (needs an owner decision)"
+            echo "  verdict: REVIEW (worktree removed, branch retained)"
           fi
         else
-          echo "  verdict: REMOVE (rerun with --clean)"
+          echo "  verdict: REVIEW (needs an owner decision)"
         fi
       else
         echo "  verdict: REVIEW (needs an owner decision)"

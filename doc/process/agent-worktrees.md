@@ -50,8 +50,24 @@ resume work or clean up. In particular:
 - Fresh activity (or dirty working tree) is hands off, unconditionally.
 - Uncommitted changes or unpushed commits are never auto-deleted.
 
-`scripts/test-agent-housekeeping.sh` checks these verdicts in a throwaway
-repository.
+Use `scripts/agent-housekeeping.sh --branch NAME` to preview one local
+branch and `scripts/agent-housekeeping.sh --clean --branch NAME` to act on
+that branch alone. Both use the same eligibility checks as a full run.
+A scoped run skips global pruning. A locked worktree, the calling checkout,
+or a checkout outside the managed directory stays in place.
+
+[Git requires force for submodule worktrees](https://git-scm.com/docs/git-worktree).
+Before allowing it, the script uses Python 3 to check the recorded commits,
+local files and private repositories of nested modules. A clean parent can
+still hide a stash or unpublished branch. The check includes deinitialized
+module history and uses local remote-tracking refs. Ignored files are
+preserved except for the parent checkout's Cargo `target/` and .NET
+`bin/` and `obj/` build directories under apps and tests. If a probe fails, review
+the worktree manually. No submodule is deinitialized in the shared config.
+Ordinary worktrees keep Git's normal removal checks.
+
+`scripts/test-agent-housekeeping.sh` exercises the verdicts in a throwaway
+repository, including a worktree with a populated submodule.
 
 ## Build artifacts and disk space
 
