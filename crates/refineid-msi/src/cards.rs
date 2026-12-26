@@ -122,6 +122,13 @@ impl CardRegistration {
     }
 }
 
+/// DVV ATR technology note (2024-08-12), Idemia Cosmo X contact
+/// interface. Checked against Core's typed contact ATR catalogue below.
+const COSMO_X_CONTACT: &[u8] = &[
+    0x3B, 0xDD, 0x96, 0x00, 0x80, 0x31, 0xFE, 0x45, 0x00, 0x31, 0xB8, 0x64, 0x04, 0x29, 0xEC, 0xC1,
+    0x73, 0x94, 0x01, 0x80, 0x83, 0x49,
+];
+
 /// FINEID S4-1 v3.1 answers to reset identically on every card, so the
 /// mask requires all twenty bytes. The v4.0 family carries card-specific
 /// data in bytes 13 to 17, which the mask therefore ignores.
@@ -146,6 +153,12 @@ pub const CARDS: &[CardRegistration] = &[
             0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
         ],
         model: Some(FineidCardModel::ThalesMultiAppV5_0),
+    },
+    CardRegistration {
+        name: "FINEID-S1-v5.0",
+        atr: COSMO_X_CONTACT,
+        mask: &[u8::MAX; COSMO_X_CONTACT.len()],
+        model: Some(FineidCardModel::IdemiaCosmoX),
     },
 ];
 
@@ -206,6 +219,19 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn cosmo_requires_an_exact_contact_answer() {
+        let card = CARDS
+            .iter()
+            .find(|entry| entry.model == Some(refineid_atr::fineid::FineidCardModel::IdemiaCosmoX))
+            .expect("Cosmo X registration");
+        for index in 0..card.atr.len() {
+            let mut other = card.atr.to_vec();
+            other[index] ^= u8::MAX;
+            assert!(!card.binds(&other));
         }
     }
 

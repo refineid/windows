@@ -89,6 +89,11 @@ internal sealed partial class MainPage : Page
     public MainPage()
     {
         this.InitializeComponent();
+        if (this.driverDownload is { IsSignedRelease: true })
+        {
+            this.GetDriversButton.Content = Strings.Get("DownloadSignedDriver");
+        }
+
         this.dispatcher = DispatcherQueue.GetForCurrentThread();
         this.cardPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         this.cardPollTimer.Tick += (s, e) => this.CheckLocalCard();

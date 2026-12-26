@@ -711,7 +711,7 @@ mod tests {
             .record_card_sighting(
                 FIRST_PAIR,
                 CardSighting::new(
-                    CertificateFingerprint::of_certificate(certificate().as_der()),
+                    CertificateFingerprint::of_certificate(&certificate().to_der()),
                     heard_at_ms,
                 ),
             )
@@ -807,7 +807,7 @@ mod tests {
             .record_card_sighting(
                 FIRST_PAIR,
                 CardSighting::new(
-                    CertificateFingerprint::of_certificate(certificate().as_der()),
+                    CertificateFingerprint::of_certificate(&certificate().to_der()),
                     DAY_6_MS,
                 ),
             )

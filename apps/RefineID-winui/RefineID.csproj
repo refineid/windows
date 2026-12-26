@@ -53,9 +53,13 @@
     <RefineIdBuildDay>$([System.DateTime]::FromBinary($(RefineIdBuildTicks)).Day)</RefineIdBuildDay>
     <RefineIdBuildTime>$([MSBuild]::Add($([MSBuild]::Multiply($([System.DateTime]::FromBinary($(RefineIdBuildTicks)).Hour), 100)), $([System.DateTime]::FromBinary($(RefineIdBuildTicks)).Minute)))</RefineIdBuildTime>
     <RefineIdVersion>$(RefineIdBuildYear).$(RefineIdBuildMonth).$(RefineIdBuildDay).$(RefineIdBuildTime)</RefineIdVersion>
-    <RefineIdPackageVersion Condition="'$(RefineIdStoreBuild)' != 'true'"
+    <DefineConstants Condition="'$(RefineIdStoreBuild)' == 'true'"
+      >$(DefineConstants);REFINEID_STORE</DefineConstants>
+    <RefineIdPackageVersion
+      Condition="'$(RefineIdStoreBuild)' != 'true' and '$(RefineIdNightlyBuild)' != 'true'"
       >$(RefineIdVersion)</RefineIdPackageVersion>
-    <RefineIdPackageVersion Condition="'$(RefineIdStoreBuild)' == 'true'"
+    <RefineIdPackageVersion
+      Condition="'$(RefineIdStoreBuild)' == 'true' or '$(RefineIdNightlyBuild)' == 'true'"
       >$(RefineIdBuildYear).$(RefineIdBuildMonth).$(RefineIdBuildDay).0</RefineIdPackageVersion>
     <Version>$(RefineIdVersion)</Version>
     <AssemblyVersion>$(RefineIdVersion)</AssemblyVersion>
@@ -81,6 +85,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource
+      Condition="'$(RefineIdStoreBuild)' == 'true'"
+      Include="DriverRelease.json"
+      LogicalName="RefineID.DriverRelease.json"
+    />
     <Content Include="Assets\SplashScreen.scale-200.png" />
     <Content Include="Assets\LockScreenLogo.scale-200.png" />
     <Content Include="Assets\Square150x150Logo.scale-200.png" />

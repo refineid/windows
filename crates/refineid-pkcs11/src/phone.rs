@@ -153,46 +153,19 @@ impl RemoteTokenSource for PhoneSource {
                 });
             (pair_id, certificate) = self.standing()?;
         }
-        let slot = RemoteSlotId::parse(&hex_of(pair_id)).ok()?;
-        let session_certificate =
-            certificate.and_then(|certificate| {
-                match SessionCertificate::new(certificate.as_der()) {
-                    Ok(cert) => Some(cert),
-                    Err(error) => {
-                        refineid_dev_errors::report!(
-                            Pkcs11,
-                            "session certificate not decoded",
-                            error
-                        );
-                        None
-                    }
-                }
-            });
-        Some(RemoteOffer::new(
-            slot,
-            TOKEN_LABEL.to_owned(),
-            computer_context()?,
-            session_certificate,
-        ))
+        Some(phone_offer(pair_id, certificate, computer_context()?))
     }
 
     fn sign(
         &self,
         pair_id: &RemoteSlotId,
         request: &SignatureRequest,
-        _context: &DisplayText,
+        context: &DisplayText,
         deadline: Duration,
     ) -> Result<Vec<u8>, RemoteSignError> {
-        let certificate = self
-            .standing()
-            .filter(|(standing_pair_id, _)| {
-                RemoteSlotId::parse(&hex_of(*standing_pair_id))
-                    .ok()
-                    .as_ref()
-                    == Some(pair_id)
-            })
-            .and_then(|(_, cert)| cert);
-        let answer = run_signature(pair_id, certificate.as_ref(), request, deadline);
+        let certificate =
+            selected_certificate(pair_id, self.standing()).ok_or(RemoteSignError::Withdrawn)?;
+        let answer = run_signature(pair_id, &certificate, request, context, deadline);
         if let Err(error) = &answer {
             refineid_dev_errors::report!(Pkcs11, "remote signature refused", error);
         }
@@ -269,14 +242,34 @@ fn confirmed_certificate(pair_id: PairId, withdrawal: &Withdrawal) -> Option<Own
     certificate
 }
 
-/// The identifier as the slot names it: lowercase hexadecimal.
-fn hex_of(pair_id: PairId) -> String {
-    use core::fmt::Write as _;
-    let mut text = String::new();
-    for byte in pair_id.as_bytes() {
-        let _ = write!(text, "{byte:02x}");
+/// The pairing already has the RAPP wire width. Keep that identity
+/// throughout discovery, selection and the final store lookup.
+const fn slot_id(pair_id: PairId) -> RemoteSlotId {
+    RemoteSlotId::from_array(*pair_id.as_bytes())
+}
+
+fn phone_offer(
+    pair_id: PairId,
+    certificate: Option<OwnedCert>,
+    context: DisplayText,
+) -> RemoteOffer {
+    RemoteOffer::new(
+        slot_id(pair_id),
+        TOKEN_LABEL.to_owned(),
+        context,
+        certificate.map(SessionCertificate::from_certificate),
+    )
+}
+
+fn selected_certificate(
+    slot: &RemoteSlotId,
+    standing: Option<(PairId, Option<OwnedCert>)>,
+) -> Option<OwnedCert> {
+    let (pair, certificate) = standing?;
+    if slot_id(pair) != *slot {
+        return None;
     }
-    text
+    certificate
 }
 
 /// The computer's name as the phone's consent shows it.
@@ -289,14 +282,15 @@ fn computer_context() -> Option<DisplayText> {
 /// One signature on a session of its own.
 fn run_signature(
     slot: &RemoteSlotId,
-    offered_certificate: Option<&OwnedCert>,
+    certificate: &OwnedCert,
     request: &SignatureRequest,
+    context: &DisplayText,
     deadline: Duration,
 ) -> Result<Vec<u8>, RemoteSignError> {
     let store = ProtectedPairingStore::load().map_err(|_| RemoteSignError::Unreachable)?;
     let record = store
         .usable_pairing()
-        .filter(|record| RemoteSlotId::parse(&hex_of(record.pair_id())).ok().as_ref() == Some(slot))
+        .filter(|record| slot_id(record.pair_id()) == *slot)
         .ok_or(RemoteSignError::Withdrawn)?;
     let pair_id = record.pair_id();
     let keys = store
@@ -304,11 +298,7 @@ fn run_signature(
         .ok()
         .and_then(PairingRecord::serving_record)
         .ok_or(RemoteSignError::Withdrawn)?;
-    let certificate = offered_certificate
-        .cloned()
-        .or_else(|| offered_phone_certificate(&store, pair_id, unix_time_ms()))
-        .ok_or(RemoteSignError::Withdrawn)?;
-    let profile = key_profile_of_certificate(&certificate).ok_or(RemoteSignError::Unsupported)?;
+    let profile = key_profile_of_certificate(certificate).ok_or(RemoteSignError::Unsupported)?;
     if !request.scheme().supports_key_profile(profile) {
         return Err(RemoteSignError::Unsupported);
     }
@@ -317,7 +307,7 @@ fn run_signature(
     let operation = in_process_operation(
         RemoteKey::Authentication,
         &program,
-        &computer_name(),
+        context.as_str(),
         interface_language(),
         key_profile(profile),
         algorithm,
@@ -450,6 +440,31 @@ mod tests {
     #[test]
     fn a_pair_id_names_a_slot() {
         let pair = PairId::from_array(core::array::from_fn(|_| SYNTHETIC_BYTE));
-        assert!(RemoteSlotId::parse(&hex_of(pair)).is_ok());
+        assert_eq!(slot_id(pair).as_bytes(), pair.as_bytes());
+    }
+
+    #[test]
+    fn only_a_standing_certificate_from_the_selected_pair_is_usable() {
+        let pair = PairId::from_array(core::array::from_fn(|_| SYNTHETIC_BYTE));
+        let other = PairId::from_array(core::array::from_fn(|_| SYNTHETIC_BYTE + 1));
+        let certificate = OwnedCert::from_der(include_bytes!(
+            "../../../core/crates/pkcs11/test-certs/fineid-intermediate-01-citizen-g4e.der"
+        ))
+        .expect("fixture");
+        let context = DisplayText::new("desk".to_owned()).expect("context");
+        let offer = phone_offer(pair, Some(certificate.clone()), context.clone());
+        assert_eq!(
+            offer.certificate().expect("offered").certificate(),
+            &certificate
+        );
+        assert!(phone_offer(pair, None, context).certificate().is_none());
+        let slot = offer.pair_id();
+        assert!(selected_certificate(slot, None).is_none());
+        assert!(selected_certificate(slot, Some((pair, None))).is_none());
+        assert!(selected_certificate(slot, Some((other, Some(certificate.clone())))).is_none());
+        assert_eq!(
+            selected_certificate(slot, Some((pair, Some(certificate.clone())))),
+            Some(certificate)
+        );
     }
 }

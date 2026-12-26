@@ -164,7 +164,7 @@ fn public_blob(key: &OpenKey) -> Option<Vec<u8>> {
             ecc_public_blob(view.spki.ec_public_key_point()?.as_bytes())
         }
         KeyKind::Rsa(_) => {
-            let rsa = extract_rsa_public_key(view.spki.as_der())?;
+            let rsa = extract_rsa_public_key(&view.spki.to_der())?;
             rsa_public_blob(rsa.modulus.as_bytes(), rsa.exponent.as_bytes())
         }
     }
@@ -758,7 +758,7 @@ unsafe extern "system" fn SignHash(
     };
     // W-R-5: only a signature that verifies against the opened certificate
     // reaches the caller.
-    if !verifies(key.certificate.as_der(), algorithm, hash, &encoded) {
+    if !verifies(&key.certificate.to_der(), algorithm, hash, &encoded) {
         refineid_dev_errors::report!(
             KeyStorageProvider,
             "SignHash failed",

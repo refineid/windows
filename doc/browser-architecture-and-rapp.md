@@ -49,16 +49,26 @@ architectures:
 - Do **not** consume PKCS#11 modules on Windows.
 
 ### B. Mozilla Firefox and Thunderbird
-- Rely on Mozilla Network Security Services (NSS).
-- **The `osclientcerts` Limitation**: Testing enterprise policies on Windows 11
-  demonstrated that enabling `security.osclientcerts.autoload: true` via
-  `distribution\policies.json` applies cleanly in `about:policies`, but fails to
-  bridge hardware smart card KSPs during TLS client authentication. When navigating
-  to strict mutual TLS endpoints, Firefox immediately aborts with
-  `SSL_ERROR_HANDSHAKE_FAILURE_ALERT` because the KSP is not invoked for hardware PIN
-  prompting.
-- **Requirement**: Firefox on Windows strictly requires a standard PKCS#11 module
-  (`refineid_pkcs11.dll`) for physical cards and RAPP remote devices. Field-tested on Ubuntu with Chrome & Firefox.
+
+Firefox uses Mozilla Network Security Services (NSS). Its internal software
+token handles software keys. A smart-card private key stays on the card.
+The available providers depend on the Firefox build.
+
+- Mozilla's [Windows certificate bridge](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/manager/ssl/osclientcerts/src/backend_windows.rs)
+  enumerates certificates and issuers in the Windows user store. It can
+  request a signature from the Windows key provider. Firefox controls
+  automatic loading with `security.osclientcerts.autoload`.
+- The [RefineID PKCS#11 module](../README.md#firefox) exposes its own
+  tokens and issuer paths directly to NSS. It also supports paired phones.
+  Firefox can load it during startup, including the first card read.
+
+Windows ARM64 Firefox 162.0.2 excludes the OS bridge in
+[LoadOSClientCertsModule](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/certverifier/NSSCertDBTrustDomain.cpp#L1683-L1696).
+The preference cannot enable a backend absent from the build. With an
+activated organizational test card and the same Windows installation,
+DVV authentication succeeded with the RefineID module and failed before
+certificate selection in a clean ARM64 profile without it. The bridge
+is compiled for x64. This test did not cover Windows x64.
 
 ---
 
@@ -67,6 +77,26 @@ architectures:
 A critical design requirement is preventing architectural divergence across operating
 systems. The smart-card minidriver and the PKCS#11 module are thin, protocol-specific
 adapters over the shared `refineid-core`.
+
+### Local issuer discovery and signing
+
+The [card authentication diagram](https://github.com/refineid/core/blob/main/Documentation/architecture/card-authentication.svg)
+shows how an eligible insertion supplies a `CertBundle`. The watcher and
+PKCS#11 module each read the public files in a single PC/SC transaction.
+The selected file belongs to the card, so another client selecting a
+different file between SELECT and READ BINARY can interrupt discovery.
+
+The watcher presents verified intermediates in `CurrentUser\CA` for the
+lifetime of the insertion. It leaves pre-existing entries alone. Firefox
+can find those issuers on the PKCS#11 token. An issuer from the card does
+not establish trust. The installer never adds a test root to Trusted Root
+Certification Authorities. A complete test chain can still show an
+untrusted root in Windows.
+
+An RSA-3072 authentication operation can return 256 bytes followed by
+`61 80` on T=1. The minidriver and PKCS#11 transport use Core's
+`ResponseChain` to fetch the remaining 128 bytes with GET RESPONSE.
+The PIN and signing command are each sent only once per exchange.
 
 ### Local certificate eligibility
 
@@ -93,6 +123,38 @@ operation keeps its applet state. Protected sessions take their activation
 decision at acquisition. If only a protected channel can read a card and
 the provider returns no certificate, the watcher defers cleanup until a
 readable inventory. It never requests a CAN for cleanup.
+
+Windows can replace the PC/SC handle while the card stays in the reader.
+On a new handle the Card Module reads the document again and checks its
+`CardId` before carrying over the current context's virtual container map.
+Only containers offered by the new observation appear in `cmapfile`.
+The context retains a custom GUID while its container is hidden so the
+same card can use that GUID again when it becomes eligible. The CSP cache
+lookup runs at acquisition. A lookup inside a locked `cardcf` read can
+call back into that same read and block Windows certificate propagation.
+
+To check recovery, keep the card inserted and open a second shared PC/SC
+handle. Give the existing card context the second handle, read `cardcf`
+twice and count CSP cache lookups after acquisition. Both reads must
+finish with the same revision and zero lookups. Confirm that silent
+Windows key opens for both published containers still complete. A setup
+card must keep its empty map across the same handle change.
+
+### Cosmo X contact startup
+
+The MSI binds the exact Idemia Cosmo X contact ATR recorded in Core.
+The ATR identifies a card family. Only the live `LocalAuthentication`
+observation determines whether a certificate can be offered.
+
+On an ACR39U, the initial PKCS#15 application SELECT sometimes answers
+`6B00` after idle power-down. During acquisition only, the Card Module
+can perform one [warm reset](https://learn.microsoft.com/windows/win32/api/winscard/nf-winscard-scardreconnect)
+for that refusal on the T=1 contact channel. It verifies the ATR before
+reconnecting, restores the [caller's transaction](https://learn.microsoft.com/windows-hardware/drivers/smartcard/smart-card-minidriver-overview#transaction-management),
+checks the protocol and ATR again and discovers the document from scratch.
+No PIN, signing command or protected session enters this recovery path.
+A failed contact observation cannot start a CAN flow. An unactivated
+card has its setup identity, an empty container map and no certificate files.
 
 ### Why PKCS#11 Does NOT Wrap the Minidriver
 1. **Severe Impedance Mismatch**: PKCS#11 (Cryptoki) has stateful session semantics
@@ -298,7 +360,7 @@ Packaging is implemented natively in Rust via `crates/refineid-msi`:
 - Registers the three FINEID card identities in `Calais\SmartCards`:
   1. `FINEID-S4-1-v3.1` (Physical card)
   2. `FINEID-S4-1-v4.0` (Physical card)
-  3. `FINEID-RAPP-Remote` (Remote wireless card, for the later virtual reader)
+  3. `FINEID-S1-v5.0` (Idemia Cosmo X organizational card, contact only)
 - Registers the same DLL as the `RefineID Key Storage Provider` for CNG
   through two custom actions in the DLL itself (section 6), removes the
   registration on uninstall, and rolls it back when an installation fails

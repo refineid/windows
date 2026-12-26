@@ -113,6 +113,11 @@ the source revision and GitHub Actions run.
 
 ### Firefox
 
+Native Windows ARM64 Firefox 162.0.2 needs a PKCS#11 module for card
+sign-in. Mozilla [excludes the Windows certificate bridge on ARM64](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/certverifier/NSSCertDBTrustDomain.cpp#L1683-L1696).
+Changing `security.osclientcerts.autoload` cannot enable it there. On
+x64 the bridge is available. The steps below use RefineID directly.
+
 The Card Driver MSI installs the native PKCS#11 module in
 `C:\Program Files\RefineID\refineid_pkcs11.dll`. Use Firefox of the same
 architecture as the module. In Firefox Settings, open **Privacy & Security
@@ -152,7 +157,7 @@ See [doc/toolchain.md](doc/toolchain.md) for what the script installs, the
 architecture-specific tool requirements, and cross-building the Windows target
 from macOS or Linux, and
 [doc/store-and-driver-distribution.md](doc/store-and-driver-distribution.md)
-for how the Store MSIX and the pkg.refineid.fi driver installer split up.
+for the Store app and the separate ARM64 and x64 driver downloads.
 
 Build the development Card Module for both supported architectures:
 

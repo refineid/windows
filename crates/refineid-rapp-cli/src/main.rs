@@ -676,7 +676,7 @@ fn setup_mock_pairing(arguments: &[String]) -> Result<(), String> {
 
     println!("Mock pairing established and stored in Windows Credential Store:");
     println!("  pair_id: {}", hex::encode(pair_id.as_bytes()));
-    println!("  auth_cert: {} bytes", certificate.as_der().len());
+    println!("  auth_cert: {} bytes", certificate.to_der().len());
     println!("  proxy state saved to: {state_path}");
 
     if serve {
