@@ -1041,7 +1041,7 @@ fn close_if_forgotten(requester: &mut StreamRequester, session: &mut Session<Tcp
 
 /// The fingerprint `card.status` names a certificate by.
 fn fingerprint_of(certificate: &OwnedCert) -> CertificateFingerprint {
-    CertificateFingerprint::of_certificate(certificate.as_der())
+    CertificateFingerprint::of_certificate(&certificate.to_der())
 }
 
 /// The engine's record of a pairing that serves.
@@ -1088,7 +1088,8 @@ fn authentication_certificate(
 fn has_authentication_key_usage(certificate: &OwnedCert) -> bool {
     certificate
         .view()
-        .extensions
+        .extensions_der()
+        .as_deref()
         .and_then(extract_key_usage)
         .is_some_and(|usage| usage.digital_signature && !usage.non_repudiation)
 }
@@ -1640,7 +1641,7 @@ mod tests {
         ] {
             let chosen = authentication_certificate(None, certificates);
             assert_eq!(
-                chosen.as_ref().map(OwnedCert::as_der),
+                chosen.as_ref().map(OwnedCert::to_der).as_deref(),
                 Some(AUTHENTICATION_CERTIFICATE_DER)
             );
         }
@@ -1666,7 +1667,7 @@ mod tests {
         ] {
             let chosen = authentication_certificate(Some(card), certificates);
             assert_eq!(
-                chosen.as_ref().map(OwnedCert::as_der),
+                chosen.as_ref().map(OwnedCert::to_der).as_deref(),
                 Some(AUTHENTICATION_CERTIFICATE_DER)
             );
         }
@@ -1690,7 +1691,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            chosen.as_ref().map(OwnedCert::as_der),
+            chosen.as_ref().map(OwnedCert::to_der).as_deref(),
             Some(AUTHENTICATION_CERTIFICATE_DER)
         );
     }

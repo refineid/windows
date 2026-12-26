@@ -36,7 +36,7 @@ use refineid_pcsc::{
 use refineid_pkcs15::{
     CertSlot as CoreCertSlot, ChipSerial, Pkcs15Ops as _, PrintedSerial, render_chip_serial,
 };
-use zeroize::{Zeroize as _, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::reader_pick::{FineidReaderPick, pick_fineid_reader};
 
@@ -285,7 +285,10 @@ pub struct UnblockPinReport {
 /// Enforces ASCII-digit shape (`4..=12` digits) at the input boundary and
 /// zeroizes on drop; exact scheme length (7 or 8 digits) is verified through
 /// [`ActivationCode::reconstruct`] once the card session decides the scheme.
-pub struct ActivationInput(Zeroizing<Vec<u8>>);
+pub struct ActivationInput {
+    digits: Zeroizing<[u8; PIN_MAX_LENGTH]>,
+    length: usize,
+}
 
 impl ActivationInput {
     /// Validate and take ownership of `bytes` as an activation code candidate.
@@ -293,14 +296,14 @@ impl ActivationInput {
     /// # Errors
     /// Returns [`CredentialInputError`] unless `bytes` contains
     /// `PIN_MIN_LENGTH..=PIN_MAX_LENGTH` ASCII digits.
-    pub fn new(mut bytes: Vec<u8>) -> Result<Self, CredentialInputError> {
+    pub fn new(bytes: Vec<u8>) -> Result<Self, CredentialInputError> {
+        let input = Zeroizing::new(bytes);
+        let bytes = input.as_slice();
         let role = CredentialRole::ActivationCode;
         if bytes.is_empty() {
-            bytes.zeroize();
             return Err(CredentialInputError::Empty { role });
         }
         if bytes.len() < PIN_MIN_LENGTH || bytes.len() > PIN_MAX_LENGTH {
-            bytes.zeroize();
             return Err(CredentialInputError::WrongLength {
                 role,
                 expected_min: PIN_MIN_LENGTH,
@@ -308,10 +311,18 @@ impl ActivationInput {
             });
         }
         if bytes.iter().any(|byte| !byte.is_ascii_digit()) {
-            bytes.zeroize();
             return Err(CredentialInputError::NonDigit { role });
         }
-        Ok(Self(Zeroizing::new(bytes)))
+        let mut digits = Zeroizing::new([0; PIN_MAX_LENGTH]);
+        digits[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self {
+            digits,
+            length: bytes.len(),
+        })
+    }
+
+    fn credential(&self) -> UnvalidatedSecret {
+        UnvalidatedSecret::from_owned_bytes(self.digits[..self.length].to_vec())
     }
 }
 
@@ -321,22 +332,9 @@ impl fmt::Debug for ActivationInput {
     }
 }
 
-/// Activation code validated against the card's [`ActivationScheme`] via
-/// [`ActivationCode::reconstruct`] and held only inside `card_pin` so both
-/// PIN 1 and PIN 2 setup steps can construct their typed `refineid-auth`
-/// credentials inside one transaction.
-struct ValidatedActivationCode {
-    digits: Zeroizing<Vec<u8>>,
-    scheme: ActivationScheme,
-}
-
-impl ValidatedActivationCode {
-    fn for_scheme(scheme: ActivationScheme, input: ActivationInput) -> Result<Self, CardPinError> {
-        let _verified: ActivationCode = ActivationCode::reconstruct(
-            UnvalidatedSecret::from_owned_bytes(input.0.to_vec()),
-            scheme,
-        )
-        .map_err(|error| match error {
+impl ActivationInput {
+    fn for_scheme(self, scheme: ActivationScheme) -> Result<ActivationCode, CardPinError> {
+        ActivationCode::reconstruct(self.credential(), scheme).map_err(|error| match error {
             CredentialInputError::NonDigit { .. } => CardPinError::PinInput(error),
             CredentialInputError::Empty { .. } | CredentialInputError::WrongLength { .. } => {
                 CardPinError::ActivationLengthMismatch {
@@ -344,26 +342,7 @@ impl ValidatedActivationCode {
                     expected: scheme.activation_entry_digit_count(),
                 }
             }
-        })?;
-        Ok(Self {
-            digits: input.0,
-            scheme,
         })
-    }
-
-    fn as_pin1(&self) -> Result<Pin1, CardPinError> {
-        Pin1::reconstruct(UnvalidatedSecret::from_owned_bytes(self.digits.to_vec()))
-            .map_err(CardPinError::PinInput)
-    }
-
-    fn as_pin2(&self) -> Result<Pin2, CardPinError> {
-        Pin2::reconstruct(UnvalidatedSecret::from_owned_bytes(self.digits.to_vec()))
-            .map_err(CardPinError::PinInput)
-    }
-
-    fn as_puk(&self) -> Result<Puk, CardPinError> {
-        Puk::reconstruct(UnvalidatedSecret::from_owned_bytes(self.digits.to_vec()))
-            .map_err(CardPinError::PinInput)
     }
 }
 
@@ -534,6 +513,16 @@ pub(crate) fn auth_to_card_pin(e: AuthError<impl fmt::Display>) -> CardPinError 
         AuthError::PinLength(r) => CardPinError::PinLength(r),
         AuthError::UnsupportedSlot { scheme, slot } => {
             CardPinError::Transport(format!("{slot:?} is not supported under {scheme:?}"))
+        }
+        AuthError::ActivationRequired(slot) => CardPinError::CardLooksUnactivated {
+            slot: match slot {
+                PinSlot::Pin1 => PinManageSlot::Pin1,
+                PinSlot::Pin2 => PinManageSlot::Pin2,
+            },
+            probe: None,
+        },
+        AuthError::ActivationChannelRefused | AuthError::ActivationUnconfirmed => {
+            CardPinError::Transport("activation could not be confirmed".into())
         }
         AuthError::PinNotAwaitingActivation(slot) => {
             CardPinError::Transport(format!("{slot:?} is not awaiting activation"))
@@ -1204,7 +1193,7 @@ pub struct ActivateOptions {
     /// New signature PIN (PIN2, of a length the card accepts), given exactly when PIN2
     /// awaits activation.
     pub new_pin2: Option<Pin2>,
-    /// Override the pre-flight refusal when no PIN awaits its activation.
+    /// Allow a subset of the pending PINs. Core always rejects reactivation.
     pub allow_reactivate: bool,
 }
 
@@ -1233,8 +1222,7 @@ pub enum ActivatePreflightOutcome {
         /// PIN2 verdict.
         pin2: PinActivation,
     },
-    /// No PIN awaits its activation. Activation is refused unless the
-    /// operator passed `--allow-reactivate`.
+    /// No PIN awaits its activation. Core refuses changes through activation.
     NothingAwaits {
         /// PIN1 verdict.
         pin1: PinActivation,
@@ -1307,73 +1295,54 @@ const fn activation_targets(
     }
 }
 
-/// Per-slot setup for [`activate_first`]: dispatch the scheme's command under
-/// the card's numbering through `refineid-auth` (which enforces the card
-/// lengths and retry floor before any credential APDU goes out).
-fn activate_slot_setup<T: CardTransport>(
+/// Refuse an inconclusive reading before displaying any activation verdict.
+/// A legacy PUK card can use status evidence when it has no change record.
+fn activation_verdict<T: CardTransport>(
+    transport: &mut T,
+    numbering: PinReferenceScheme,
+    scheme: ActivationScheme,
+    slot: PinSlot,
+) -> Result<PinActivation, CardPinError> {
+    use refineid_auth::{PinChangeProbe, probe_pin_change_record_with_scheme};
+    let record = match probe_pin_change_record_with_scheme(transport, numbering, slot)
+        .map_err(auth_to_card_pin)?
+    {
+        PinChangeProbe::Record(record) => record,
+        PinChangeProbe::Refused(
+            StatusWord::SecurityNotSatisfied | StatusWord::SmDataObjectsIncorrect,
+        ) => return Err(CardPinError::Transport("activation channel refused".into())),
+        PinChangeProbe::Refused(_) => PinChangeRecord::Unreadable,
+    };
+    let status = transport
+        .pin_status_with_scheme(numbering, slot)
+        .map_err(auth_to_card_pin)?;
+    let refused = matches!(
+        status,
+        PinStatus::Other(StatusWord::SecurityNotSatisfied | StatusWord::SmDataObjectsIncorrect)
+    );
+    let missing_evidence = record == PinChangeRecord::Unreadable
+        && (scheme == ActivationScheme::PresetActivationPin
+            || matches!(status, PinStatus::Other(_) | PinStatus::NoInfo));
+    if refused || missing_evidence {
+        return Err(CardPinError::Transport(
+            "activation could not be confirmed".into(),
+        ));
+    }
+    Ok(PinActivation::judge(scheme, record, Some(status)))
+}
+
+/// Give Core all requested slots together. It checks lengths, activation
+/// and both preset retry floors before presenting the first credential.
+fn activate_requested<T: CardTransport>(
     transport: &mut T,
     lengths: &CardPinLengths,
-    activation_code: &ValidatedActivationCode,
-    target: UnblockPinTarget,
-) -> Result<ManageOutcome, CardPinError> {
-    match (activation_code.scheme, target) {
-        (ActivationScheme::PresetActivationPin, UnblockPinTarget::Pin1(new)) => transport
-            .change_pin1(lengths, activation_code.as_pin1()?, new)
-            .map_err(auth_to_card_pin),
-        (ActivationScheme::PresetActivationPin, UnblockPinTarget::Pin2(new)) => transport
-            .change_pin2(lengths, activation_code.as_pin2()?, new)
-            .map_err(auth_to_card_pin),
-        (ActivationScheme::ActivationCodeIsPuk, UnblockPinTarget::Pin1(new)) => transport
-            .unblock_pin1(lengths, activation_code.as_puk()?, new)
-            .map_err(auth_to_card_pin),
-        (ActivationScheme::ActivationCodeIsPuk, UnblockPinTarget::Pin2(new)) => transport
-            .unblock_pin2(lengths, activation_code.as_puk()?, new)
-            .map_err(auth_to_card_pin),
-    }
-}
-
-/// Check every activation entry against the card's lengths before any command.
-fn check_activation_entries(
-    lengths: &CardPinLengths,
-    activation_code: &ValidatedActivationCode,
-    new_pin1: Option<&Pin1>,
-    new_pin2: Option<&Pin2>,
-) -> Result<(), CardPinError> {
-    if let Some(pin1) = new_pin1 {
-        match activation_code.scheme {
-            ActivationScheme::PresetActivationPin => {
-                let current = activation_code.as_pin1()?;
-                lengths
-                    .check_pin1(&current)
-                    .map_err(CardPinError::PinLength)?;
-            }
-            ActivationScheme::ActivationCodeIsPuk => {
-                let puk = activation_code.as_puk()?;
-                lengths.check_puk(&puk).map_err(CardPinError::PinLength)?;
-            }
-        }
-        lengths.check_pin1(pin1).map_err(CardPinError::PinLength)?;
-    }
-    if let Some(pin2) = new_pin2 {
-        match activation_code.scheme {
-            ActivationScheme::PresetActivationPin => {
-                let current = activation_code.as_pin2()?;
-                lengths
-                    .check_pin2(&current)
-                    .map_err(CardPinError::PinLength)?;
-            }
-            ActivationScheme::ActivationCodeIsPuk => {
-                let puk = activation_code.as_puk()?;
-                lengths.check_puk(&puk).map_err(CardPinError::PinLength)?;
-            }
-        }
-        lengths.check_pin2(pin2).map_err(CardPinError::PinLength)?;
-    }
-    Ok(())
-}
-
-const fn activation_continues_after_pin1(outcome: ManageOutcome) -> bool {
-    matches!(outcome, ManageOutcome::Ok)
+    code: ActivationCode,
+    pin1: Option<Pin1>,
+    pin2: Option<Pin2>,
+) -> Result<refineid_auth::ActivationReport, CardPinError> {
+    transport
+        .activate_card(lengths, code, pin1, pin2)
+        .map_err(auth_to_card_pin)
 }
 
 /// Drive the `card activate` flow: bound card -> activation code -> fresh PIN1/PIN2.
@@ -1403,7 +1372,7 @@ pub fn activate_first(
             "factory activation is not supported on Estonian eID cards".to_owned(),
         ));
     };
-    let activation_code = ValidatedActivationCode::for_scheme(scheme, raw_code)?;
+    let activation_code = raw_code.for_scheme(scheme)?;
 
     let card = backend.open_exclusive(&ctx.reader_id, ReaderAccessCap::PinSequence)?;
     let report = card.pin_sequence(|mut tx| -> Result<ActivateReport, CardPinError> {
@@ -1415,8 +1384,8 @@ pub fn activate_first(
             .read_card_pin_lengths_with_scheme(ctx.numbering)
             .map_err(auth_to_card_pin)?;
 
-        let (_, pin1) = probe_pin_activation(&mut tx, ctx.numbering, Some(scheme), PinSlot::Pin1);
-        let (_, pin2) = probe_pin_activation(&mut tx, ctx.numbering, Some(scheme), PinSlot::Pin2);
+        let pin1 = activation_verdict(&mut tx, ctx.numbering, scheme, PinSlot::Pin1)?;
+        let pin2 = activation_verdict(&mut tx, ctx.numbering, scheme, PinSlot::Pin2)?;
         let preflight = classify_preflight(pin1, pin2);
 
         if !allow_reactivate && preflight.looks_activated() {
@@ -1434,54 +1403,16 @@ pub fn activate_first(
             new_pin2.is_some(),
             allow_reactivate,
         )?;
-        check_activation_entries(
-            &lengths,
-            &activation_code,
-            new_pin1.as_ref(),
-            new_pin2.as_ref(),
-        )?;
-
-        let mut pin1_outcome = None;
-        if let Some(new_pin1) = new_pin1 {
-            re_verify_session(&mut tx, &ctx.bound_serial)?;
-            let outcome = activate_slot_setup(
-                &mut tx,
-                &lengths,
-                &activation_code,
-                UnblockPinTarget::Pin1(new_pin1),
-            )?;
-            pin1_outcome = Some(outcome);
-            if !activation_continues_after_pin1(outcome) {
-                return Ok(ActivateReport {
-                    reader: reader_label,
-                    preflight,
-                    pin1_outcome,
-                    pin2_outcome: None,
-                });
-            }
-        }
-
-        let pin2_outcome = if let Some(new_pin2) = new_pin2 {
-            re_verify_session(&mut tx, &ctx.bound_serial)?;
-            Some(activate_slot_setup(
-                &mut tx,
-                &lengths,
-                &activation_code,
-                UnblockPinTarget::Pin2(new_pin2),
-            )?)
-        } else {
-            None
-        };
-
+        re_verify_session(&mut tx, &ctx.bound_serial)?;
+        let result = activate_requested(&mut tx, &lengths, activation_code, new_pin1, new_pin2)?;
         Ok(ActivateReport {
             reader: reader_label,
             preflight,
-            pin1_outcome,
-            pin2_outcome,
+            pin1_outcome: result.pin1,
+            pin2_outcome: result.pin2,
         })
     })??;
 
-    drop(activation_code);
     drop(ctx);
     Ok(report)
 }
@@ -1503,10 +1434,7 @@ impl fmt::Display for ActivateReport {
                      (Basic PIN 1: {pin1:?}, Signature PIN 2: {pin2:?})"
                 )?;
                 if self.pin1_outcome.is_none() && self.pin2_outcome.is_none() {
-                    writeln!(
-                        f,
-                        "  refused without --allow-reactivate; nothing was sent to the card"
-                    )?;
+                    writeln!(f, "  No activation credential was sent.")?;
                     return Ok(());
                 }
             }
@@ -1520,21 +1448,14 @@ impl fmt::Display for ActivateReport {
             )?,
             None => writeln!(f, "{} setup: not attempted", PinManageSlot::Pin1.label())?,
         }
-        match (self.pin1_outcome, self.pin2_outcome) {
-            (_, Some(o)) => writeln!(
+        match self.pin2_outcome {
+            Some(o) => writeln!(
                 f,
                 "{} setup: {}",
                 PinManageSlot::Pin2.label(),
                 CardPinHelpers::fmt_activation(o, PinManageSlot::Pin2.label())
             )?,
-            (Some(o), None) if !activation_continues_after_pin1(o) => writeln!(
-                f,
-                "{} setup: not attempted ({} setup failed; re-run after fixing \
-                 the activation PIN -- each invocation consumes one card-side try)",
-                PinManageSlot::Pin2.label(),
-                PinManageSlot::Pin1.label()
-            )?,
-            _ => writeln!(f, "{} setup: not attempted", PinManageSlot::Pin2.label())?,
+            None => writeln!(f, "{} setup was not attempted", PinManageSlot::Pin2.label())?,
         }
         Ok(())
     }
@@ -1546,14 +1467,14 @@ struct CardPinHelpers;
 impl CardPinHelpers {
     fn fmt_activation(o: ManageOutcome, label: &str) -> String {
         match o {
-            ManageOutcome::Ok => format!("ok ({label} set; retry counter reset to max)"),
+            ManageOutcome::Ok => format!("{label} set"),
             ManageOutcome::WrongCredential { retries_left } => {
                 format!(
-                    "WRONG activation PIN ({retries_left} card-side tries left; lockout pending)"
+                    "Activation credential rejected. The card reports {retries_left} tries left."
                 )
             }
             ManageOutcome::Locked => {
-                "ACTIVATION PIN LOCKED -- order a PUK from DVV to recover (paid)".to_owned()
+                "Activation credential locked. Contact the card issuer.".to_owned()
             }
             ManageOutcome::Other(StatusWord::WrongLength) => {
                 "card rejected APDU length (SW=6700) -- host bug".to_owned()
@@ -1579,8 +1500,7 @@ mod activate_tests {
 
     use super::{
         ActivatePreflightOutcome, ActivationEvidence, ActivationInput, CardPinError, PinActivation,
-        UnblockPinTarget, ValidatedActivationCode, activate_slot_setup,
-        activation_continues_after_pin1, activation_targets, classify_preflight, judge_activation,
+        activate_requested, activation_targets, classify_preflight, judge_activation,
         probe_pin_activation,
     };
     use crate::test_util::{TestResult, check_true};
@@ -1601,20 +1521,19 @@ mod activate_tests {
     const THREE_RETRIES: u8 = 3;
     /// A counter with no tries left (`63C0`).
     const NO_TRIES: u8 = 0;
-    /// APDUs a served preset-PIN activation sends: status probe and `CHANGE REFERENCE DATA`.
-    const PROBE_AND_CHANGE: usize = 2;
-    /// APDUs a refused activation sends on a single-probe path.
+    /// Each PIN has a change record and a counter-safe status read.
+    const ACTIVATION_READS: usize = 4;
     const PROBE_ONLY: usize = 1;
-    /// Counter-safe probes on citizen unreadable PUK: Case 1 VERIFY PUK + GET DATA fallback.
-    const CITIZEN_UNREADABLE_PUK_PROBES: usize = 2;
-    /// Zero credential commands sent on refusal.
+    const PROBE_AND_CHANGE: usize = ACTIVATION_READS + 1;
+    const PUK_PROBES: usize = ACTIVATION_READS + 1;
+    /// The citizen fallback also checks GET DATA when the PUK counter is unavailable.
+    const CITIZEN_UNREADABLE_PUK_PROBES: usize = PUK_PROBES + 1;
     const NO_CREDENTIAL_COMMANDS: usize = 0;
-    /// APDUs a served citizen PUK-code activation sends: PUK probe and `RESET RETRY COUNTER`.
-    const PROBE_AND_RESET: usize = 2;
-    /// APDUs an organization PUK-code activation sends when the PUK is refused.
-    const PROBE_AND_VERIFY: usize = 2;
-    /// Index of the second recorded command.
-    const SECOND_COMMAND: usize = 1;
+    const PROBE_AND_RESET: usize = PUK_PROBES + 1;
+    // Organizational cards expose status only, without PIN change flags.
+    const ORGANIZATION_READS: usize = 2;
+    const ORGANIZATION_PUK_PROBES: usize = ORGANIZATION_READS + 1;
+    const PROBE_AND_VERIFY: usize = ORGANIZATION_PUK_PROBES + 1;
     /// Offset of the instruction byte in a command.
     const INS_INDEX: usize = 1;
     /// Offset of P2 in a command.
@@ -1638,10 +1557,53 @@ mod activate_tests {
     /// PIN changed flag: changed.
     const PIN_CHANGED: u8 = 1;
 
-    /// Answers every command with one status word and records plain/credential headers.
+    /// Only the two fields used by the assertions survive the command.
+    struct ObservedCommand {
+        instruction: u8,
+        reference: u8,
+    }
+
+    impl ObservedCommand {
+        fn from_wire(wire: &[u8]) -> Result<Self, String> {
+            let Some(&reference) = wire.get(P2_INDEX) else {
+                return Err("short APDU header".to_owned());
+            };
+            Ok(Self {
+                instruction: wire[INS_INDEX],
+                reference,
+            })
+        }
+    }
+
+    #[test]
+    fn activation_failures_never_imply_a_retry_count() -> TestResult {
+        use refineid_auth::AuthError;
+        for slot in [PinSlot::Pin1, PinSlot::Pin2] {
+            let error = super::auth_to_card_pin(AuthError::<&str>::ActivationRequired(slot));
+            check_true(
+                matches!(error, CardPinError::CardLooksUnactivated { slot: affected, probe: None } if affected.as_pin_slot() == slot),
+                "the affected slot must be preserved",
+            )?;
+        }
+        for error in [
+            AuthError::<&str>::ActivationUnconfirmed,
+            AuthError::ActivationChannelRefused,
+        ] {
+            check_true(
+                matches!(super::auth_to_card_pin(error), CardPinError::Transport(_)),
+                "unknown activation cannot prove an inactive PIN",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Model factory state and provide a deterministic credential response.
     struct FixedStatusTransport {
         status: StatusWord,
-        sent: Vec<Vec<u8>>,
+        change_flag: u8,
+        second_status: Option<StatusWord>,
+        numbering: PinReferenceScheme,
+        sent: Vec<ObservedCommand>,
         credential_count: usize,
     }
 
@@ -1649,6 +1611,9 @@ mod activate_tests {
         const fn new(status: StatusWord) -> Self {
             Self {
                 status,
+                change_flag: PIN_UNCHANGED,
+                second_status: None,
+                numbering: PinReferenceScheme::Citizen,
                 sent: Vec::new(),
                 credential_count: 0,
             }
@@ -1668,7 +1633,44 @@ mod activate_tests {
         type Error = String;
 
         fn transmit(&mut self, apdu: &CommandApdu) -> Result<TransportOutcome, Self::Error> {
-            self.sent.push(apdu.as_bytes().to_vec());
+            let command = ObservedCommand::from_wire(apdu.as_bytes())?;
+            let change_record =
+                self.sent.len() < ACTIVATION_READS && command.instruction == GET_DATA_ODD_INS;
+            let second_pin = command.instruction == VERIFY_INS
+                && command.reference == self.numbering.reference(PinSlot::Pin2);
+            self.sent.push(command);
+            if second_pin && let Some(status) = self.second_status {
+                let [sw1, sw2] = status.as_u16().to_be_bytes();
+                return Ok(TransportOutcome::Response(ResponseApdu {
+                    body: Vec::new(),
+                    sw1,
+                    sw2,
+                }));
+            }
+            if self.numbering == PinReferenceScheme::Organizational
+                && self.sent.len() <= ORGANIZATION_READS
+            {
+                // Both PINs are blocked at issuance. The PUK has its own counter.
+                let [sw1, sw2] = StatusWord::AuthenticationBlocked.as_u16().to_be_bytes();
+                return Ok(TransportOutcome::Response(ResponseApdu {
+                    body: Vec::new(),
+                    sw1,
+                    sw2,
+                }));
+            }
+            if change_record {
+                let [sw1, sw2] = StatusWord::Success.as_u16().to_be_bytes();
+                return Ok(TransportOutcome::Response(ResponseApdu {
+                    body: vec![
+                        PIN_CHANGED_TAG_HIGH,
+                        PIN_CHANGED_TAG_LOW,
+                        PIN_CHANGED_LENGTH,
+                        self.change_flag,
+                    ],
+                    sw1,
+                    sw2,
+                }));
+            }
             Ok(self.reply())
         }
 
@@ -1677,11 +1679,8 @@ mod activate_tests {
             command: CredentialCommand,
         ) -> Result<TransportOutcome, Self::Error> {
             self.credential_count += 1;
-            command.expose_wire(|wire| {
-                // Record only the 4-byte APDU header (CLA INS P1 P2), never credential bytes.
-                let header_len = wire.len().min(P2_INDEX + 1);
-                self.sent.push(wire[..header_len].to_vec());
-            });
+            self.sent
+                .push(command.expose_wire(ObservedCommand::from_wire)?);
             Ok(self.reply())
         }
     }
@@ -1691,7 +1690,7 @@ mod activate_tests {
     struct ProbeTransport {
         status: StatusWord,
         changed: Option<u8>,
-        sent: Vec<Vec<u8>>,
+        sent: Vec<ObservedCommand>,
     }
 
     impl ProbeTransport {
@@ -1708,11 +1707,11 @@ mod activate_tests {
         type Error = String;
 
         fn transmit(&mut self, apdu: &CommandApdu) -> Result<TransportOutcome, Self::Error> {
-            let bytes = apdu.as_bytes().to_vec();
-            let instruction = bytes.get(INS_INDEX).copied();
-            self.sent.push(bytes);
+            let command = ObservedCommand::from_wire(apdu.as_bytes())?;
+            let instruction = command.instruction;
+            self.sent.push(command);
             let (body, status) = match (instruction, self.changed) {
-                (Some(GET_DATA_ODD_INS), Some(flag)) => (
+                (GET_DATA_ODD_INS, Some(flag)) => (
                     vec![
                         PIN_CHANGED_TAG_HIGH,
                         PIN_CHANGED_TAG_LOW,
@@ -1721,7 +1720,7 @@ mod activate_tests {
                     ],
                     StatusWord::Success,
                 ),
-                (Some(GET_DATA_ODD_INS), None) => (Vec::new(), StatusWord::ReferenceDataNotFound),
+                (GET_DATA_ODD_INS, None) => (Vec::new(), StatusWord::ReferenceDataNotFound),
                 _ => (Vec::new(), self.status),
             };
             let [sw1, sw2] = status.as_u16().to_be_bytes();
@@ -1743,15 +1742,12 @@ mod activate_tests {
 
     fn code(
         scheme: ActivationScheme,
-    ) -> Result<ValidatedActivationCode, Box<dyn core::error::Error>> {
+    ) -> Result<refineid_auth::ActivationCode, Box<dyn core::error::Error>> {
         let digits = match scheme {
             ActivationScheme::PresetActivationPin => PRESET_PIN,
             ActivationScheme::ActivationCodeIsPuk => PUK_CODE,
         };
-        Ok(ValidatedActivationCode::for_scheme(
-            scheme,
-            ActivationInput::new(digits.to_vec())?,
-        )?)
+        Ok(ActivationInput::new(digits.to_vec())?.for_scheme(scheme)?)
     }
 
     fn setup(
@@ -1760,12 +1756,19 @@ mod activate_tests {
         scheme: ActivationScheme,
     ) -> Result<Result<ManageOutcome, CardPinError>, Box<dyn core::error::Error>> {
         let new_pin = Pin1::reconstruct(UnvalidatedSecret::from_owned_bytes(NEW_PIN.to_vec()))?;
-        Ok(activate_slot_setup(
+        transport.numbering = numbering;
+        Ok(activate_requested(
             transport,
             &CardPinLengths::not_listed(numbering),
-            &code(scheme)?,
-            UnblockPinTarget::Pin1(new_pin),
-        ))
+            code(scheme)?,
+            Some(new_pin),
+            None,
+        )
+        .and_then(|report| {
+            report
+                .pin1
+                .ok_or_else(|| CardPinError::Transport("missing PIN1 report".into()))
+        }))
     }
 
     fn judged(
@@ -1784,8 +1787,7 @@ mod activate_tests {
             (ActivationScheme::PresetActivationPin, PUK_CODE),
             (ActivationScheme::ActivationCodeIsPuk, PRESET_PIN),
         ] {
-            let outcome =
-                ValidatedActivationCode::for_scheme(scheme, ActivationInput::new(digits.to_vec())?);
+            let outcome = ActivationInput::new(digits.to_vec())?.for_scheme(scheme);
             check_true(
                 matches!(
                     outcome,
@@ -1793,6 +1795,128 @@ mod activate_tests {
                         if expected == scheme.activation_entry_digit_count()
                 ),
                 "the scheme's length is required",
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an activated organizational card in a PC/SC contact reader"]
+    fn active_organization_rejects_reactivation() -> TestResult {
+        use refineid_atr::fineid::FineidCardModel;
+        use refineid_pcsc::{
+            DocumentSession as _, PcscBackend, ReaderAccessCap, ReaderBackend as _,
+        };
+        use refineid_pkcs15::Pkcs15Ops as _;
+        let card = PcscBackend
+            .enumerate()?
+            .into_iter()
+            .filter(|reader| reader.card_present && !reader.card_mute)
+            .filter_map(|reader| {
+                PcscBackend
+                    .open_session(&reader.id, ReaderAccessCap::Read)
+                    .ok()
+            })
+            .find(|card| {
+                card.atr().is_ok_and(|atr| {
+                    FineidCardModel::from_exact_atr(&atr) == Some(FineidCardModel::IdemiaCosmoX)
+                })
+            })
+            .ok_or("no organizational contact card")?;
+        // The public read channel rejects every credential command locally,
+        // even if the card is replaced or its activation state is unexpected.
+        card.read_document(|mut channel| -> TestResult {
+            channel.select_pkcs15_application().map_err(|_| "PKCS#15 selection failed")?;
+            let pin = Pin1::reconstruct(UnvalidatedSecret::from_owned_bytes(NEW_PIN.to_vec()))?;
+            let result = activate_requested(&mut channel,
+                &CardPinLengths::not_listed(PinReferenceScheme::Organizational),
+                code(ActivationScheme::ActivationCodeIsPuk)?, Some(pin), None);
+            check_true(matches!(result, Err(CardPinError::Transport(reason)) if reason == "Pin1 is not awaiting activation"),
+                "Core must refuse reactivation before presenting a credential")
+        })?
+    }
+
+    #[test]
+    fn refusing_pin2_writes_neither_requested_pin() -> TestResult {
+        let mut transport = FixedStatusTransport::new(tries(FULL_COUNTER)?);
+        transport.second_status = Some(tries(1)?);
+        let pin1 = Pin1::reconstruct(UnvalidatedSecret::from_owned_bytes(NEW_PIN.to_vec()))?;
+        let pin2 = refineid_auth::Pin2::reconstruct(UnvalidatedSecret::from_owned_bytes(
+            PRESET_PIN.to_vec(),
+        ))?;
+        let result = activate_requested(
+            &mut transport,
+            &CardPinLengths::not_listed(PinReferenceScheme::Citizen),
+            code(ActivationScheme::PresetActivationPin)?,
+            Some(pin1),
+            Some(pin2),
+        );
+        check_true(
+            matches!(result, Err(CardPinError::RetryFloor(_))),
+            "respect PIN2 retry floor",
+        )?;
+        check_true(
+            transport.credential_count == NO_CREDENTIAL_COMMANDS,
+            "no activation credential before both floors pass",
+        )
+    }
+
+    #[test]
+    fn known_change_flag_survives_an_unavailable_counter() -> TestResult {
+        let mut transport =
+            ProbeTransport::new(StatusWord::AuthenticationFailed, Some(PIN_CHANGED));
+        let result = super::activation_verdict(
+            &mut transport,
+            PinReferenceScheme::Citizen,
+            ActivationScheme::PresetActivationPin,
+            PinSlot::Pin1,
+        )?;
+        check_true(
+            result == PinActivation::Activated,
+            "the flag identifies an already changed PIN",
+        )
+    }
+
+    #[test]
+    fn protected_channel_failure_cannot_be_read_as_activation() -> TestResult {
+        let mut transport = FixedStatusTransport::new(StatusWord::SecurityNotSatisfied);
+        let result = super::activation_verdict(
+            &mut transport,
+            PinReferenceScheme::Citizen,
+            ActivationScheme::PresetActivationPin,
+            PinSlot::Pin1,
+        );
+        check_true(result.is_err(), "a refused status read is inconclusive")
+    }
+
+    #[test]
+    fn missing_preset_flag_is_not_evidence_of_activation() -> TestResult {
+        let mut transport = ProbeTransport::new(tries(FULL_COUNTER)?, None);
+        let result = super::activation_verdict(
+            &mut transport,
+            PinReferenceScheme::Citizen,
+            ActivationScheme::PresetActivationPin,
+            PinSlot::Pin1,
+        );
+        check_true(result.is_err(), "activation needs positive evidence")
+    }
+
+    #[test]
+    fn already_changed_pin_never_receives_an_activation_credential() -> TestResult {
+        for scheme in [
+            ActivationScheme::PresetActivationPin,
+            ActivationScheme::ActivationCodeIsPuk,
+        ] {
+            let mut transport = FixedStatusTransport::new(tries(FULL_COUNTER)?);
+            transport.change_flag = PIN_CHANGED;
+            let outcome = setup(&mut transport, PinReferenceScheme::Citizen, scheme)?;
+            check_true(
+                matches!(outcome, Err(CardPinError::Transport(_))),
+                "activation must be refused",
+            )?;
+            check_true(
+                transport.credential_count == NO_CREDENTIAL_COMMANDS,
+                "no credential sent to an activated card",
             )?;
         }
         Ok(())
@@ -1835,7 +1959,7 @@ mod activate_tests {
                 "activation refused below the floor",
             )?;
             check_true(
-                transport.sent.len() == PROBE_ONLY,
+                transport.sent.len() == ACTIVATION_READS,
                 "only the counter-safe probe sent below the floor",
             )?;
             check_true(
@@ -1913,7 +2037,10 @@ mod activate_tests {
                 ),
                 "unreadable counter refused",
             )?;
-            check_true(transport.sent.len() == PROBE_ONLY, "only the probe sent")?;
+            check_true(
+                transport.sent.len() == ACTIVATION_READS,
+                "only the probe sent",
+            )?;
             check_true(
                 transport.credential_count == NO_CREDENTIAL_COMMANDS,
                 "no credential APDU sent on unreadable counter",
@@ -1964,8 +2091,8 @@ mod activate_tests {
             check_true(text.contains(&count.to_string()), "refusal names the tries")?;
             check_true(!text.contains("PIN"), "refusal names no other credential")?;
             check_true(
-                transport.sent.len() == PROBE_ONLY,
-                "only the counter-safe PUK probe sent below the floor",
+                transport.sent.len() == PUK_PROBES,
+                "only activation reads and the PUK probe sent below the floor",
             )?;
             check_true(
                 transport.credential_count == NO_CREDENTIAL_COMMANDS,
@@ -2077,9 +2204,8 @@ mod activate_tests {
         check_true(
             transport
                 .sent
-                .first()
-                .and_then(|apdu| apdu.get(P2_INDEX))
-                .copied()
+                .get(ORGANIZATION_READS)
+                .map(|apdu| apdu.reference)
                 == Some(PUK_REFERENCE_ORGANIZATIONAL),
             "the PUK probe targets the organization PUK",
         )?;
@@ -2101,9 +2227,8 @@ mod activate_tests {
         check_true(
             transport
                 .sent
-                .get(SECOND_COMMAND)
-                .and_then(|apdu| apdu.get(INS_INDEX))
-                .copied()
+                .get(ORGANIZATION_PUK_PROBES)
+                .map(|apdu| apdu.instruction)
                 == Some(VERIFY_INS),
             "the code is verified as the PUK first",
         )?;
@@ -2111,7 +2236,7 @@ mod activate_tests {
             transport
                 .sent
                 .iter()
-                .all(|apdu| apdu.get(INS_INDEX).copied() != Some(RESET_RETRY_COUNTER_INS)),
+                .all(|apdu| apdu.instruction != RESET_RETRY_COUNTER_INS),
             "no RESET RETRY COUNTER was sent",
         )
     }
@@ -2212,12 +2337,7 @@ mod activate_tests {
                 PinSlot::Pin1,
             );
             check_true(
-                transport
-                    .sent
-                    .first()
-                    .and_then(|apdu| apdu.get(P2_INDEX))
-                    .copied()
-                    == Some(reference),
+                transport.sent.first().map(|apdu| apdu.reference) == Some(reference),
                 "the status probe uses the session numbering",
             )?;
         }
@@ -2343,24 +2463,26 @@ mod activate_tests {
 
     #[test]
     fn activation_failure_never_proceeds_to_pin2() -> TestResult {
-        let three = PinRetries::from_nibble(THREE_RETRIES).ok_or("THREE_RETRIES fits a nibble")?;
-        check_true(
-            activation_continues_after_pin1(ManageOutcome::Ok),
-            "successful PIN1 activation proceeds to PIN2",
+        let mut transport = FixedStatusTransport::new(tries(THREE_RETRIES)?);
+        let pin1 = Pin1::reconstruct(UnvalidatedSecret::from_owned_bytes(NEW_PIN.to_vec()))?;
+        let pin2 = refineid_auth::Pin2::reconstruct(UnvalidatedSecret::from_owned_bytes(
+            PRESET_PIN.to_vec(),
+        ))?;
+        let report = activate_requested(
+            &mut transport,
+            &CardPinLengths::not_listed(PinReferenceScheme::Citizen),
+            code(ActivationScheme::PresetActivationPin)?,
+            Some(pin1),
+            Some(pin2),
         )?;
-        for outcome in [
-            ManageOutcome::WrongCredential {
-                retries_left: three,
-            },
-            ManageOutcome::Locked,
-            ManageOutcome::Other(StatusWord::WrongLength),
-            ManageOutcome::Other(StatusWord::from_u16(UNMODELED_SW)),
-        ] {
-            check_true(
-                !activation_continues_after_pin1(outcome),
-                "failed PIN1 activation stops before PIN2",
-            )?;
-        }
+        check_true(
+            matches!(report.pin1, Some(ManageOutcome::WrongCredential { .. })),
+            "preserve PIN1 failure",
+        )?;
+        check_true(
+            report.pin2.is_none() && transport.credential_count == 1,
+            "stop before PIN2",
+        )?;
         Ok(())
     }
 }

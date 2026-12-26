@@ -272,7 +272,10 @@ fn manage_error_answer<TE>(error: &AuthError<TE>) -> DWORD {
     match error {
         AuthError::PinLength(_reason) => SCARD_E_INVALID_PARAMETER,
         AuthError::UnsupportedSlot { .. } => SCARD_E_UNSUPPORTED_FEATURE,
-        AuthError::Pin2ChangeRequired => SCARD_E_NO_ACCESS,
+        AuthError::Pin2ChangeRequired
+        | AuthError::ActivationRequired(_)
+        | AuthError::ActivationChannelRefused
+        | AuthError::ActivationUnconfirmed => SCARD_E_NO_ACCESS,
         AuthError::RetryFloor(refusal) => retry_floor_refusal_status(*refusal),
         AuthError::Transport(_)
         | AuthError::Outcome(_)
@@ -378,13 +381,17 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
     };
 
     let (transport, mut card) = {
-        let Ok(_acquire_tx) = ScardTransaction::begin(cd.hScard) else {
-            return SCARD_F_INTERNAL_ERROR;
-        };
         let mut raw_transport = WinScardTransport {
             h_card: cd.hScard,
             atr,
             protocol,
+        };
+        let startup = match transport::ContactStartup::prepare(&mut raw_transport, cd.hSCardCtx) {
+            Ok(startup) => startup,
+            Err(status) => return status,
+        };
+        let Ok(_acquire_tx) = ScardTransaction::begin(cd.hScard) else {
+            return SCARD_F_INTERNAL_ERROR;
         };
 
         let (mut transport, authentication) =
@@ -397,6 +404,11 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
                         | refineid_pkcs15::Pkcs15Error::Outcome(_),
                     ),
                 ) => return SCARD_F_INTERNAL_ERROR,
+                Err(AuthenticationReadError::File(_))
+                    if matches!(startup, transport::ContactStartup::CosmoX) =>
+                {
+                    return SCARD_E_COMM_DATA_LOST;
+                }
                 Err(AuthenticationReadError::File(_)) => {
                     let can = match read_can(&raw_transport.atr) {
                         Ok(Some(can)) => can,
@@ -1030,6 +1042,14 @@ fn reverify_cached_pin1(
             clear_pin_state(pin1_authenticated);
             Err(retry_floor_refusal_status(refusal))
         }
+        Err(
+            AuthError::ActivationRequired(_)
+            | AuthError::ActivationChannelRefused
+            | AuthError::ActivationUnconfirmed,
+        ) => {
+            clear_pin_state(pin1_authenticated);
+            Err(SCARD_E_NO_ACCESS)
+        }
         Err(err @ (AuthError::Transport(_) | AuthError::Outcome(_))) => {
             let _ = with_pin_safety(|cache| checkout.restore_after_unanswered(cache));
             reset_card_state(pin1_authenticated);
@@ -1489,7 +1509,12 @@ fn map_verify_outcome<E: core::fmt::Debug>(
             reset_local_ctx_state(ctx);
             (SCARD_E_UNSUPPORTED_FEATURE, None)
         }
-        Err(AuthError::Pin2ChangeRequired) => {
+        Err(
+            AuthError::Pin2ChangeRequired
+            | AuthError::ActivationRequired(_)
+            | AuthError::ActivationChannelRefused
+            | AuthError::ActivationUnconfirmed,
+        ) => {
             reset_local_ctx_state(ctx);
             (SCARD_E_NO_ACCESS, None)
         }
@@ -1905,17 +1930,16 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
     let updated = LocalAuthentication::read(transport, AuthenticationFile::Primary)
         .ok()
         .and_then(|leaf| CardModel::build_card_model(leaf, transport));
-    let Some(mut updated) = updated else {
+    let Some(observed) = updated else {
         transport.invalidate_h_card();
         return Err(SCARD_F_INTERNAL_ERROR);
     };
-    if updated.card_id != ctx.card.card_id {
+    let Some(updated) = ctx.card.refreshed(observed) else {
         transport.invalidate_h_card();
         return Err(SCARD_E_INVALID_HANDLE);
-    }
+    };
     drop(transaction);
     drop(slot);
-    CardModel::apply_cache(cd, &mut updated);
     ctx.card = updated;
     Ok(())
 }
@@ -1928,13 +1952,13 @@ fn synth_cardapps() -> Vec<u8> {
 #[cfg(windows)]
 fn synth_cmapfile(card: &CardCapabilityModel) -> Vec<u8> {
     let record_size = size_of::<CONTAINER_MAP_RECORD>();
-    let record_count = card
-        .cmapfile_records
+    let records = card.published_records();
+    let record_count = records
         .iter()
         .rposition(|record| record.bFlags & CONTAINER_MAP_VALID_CONTAINER != 0)
         .map_or(0, |index| index + 1);
     let mut out = Vec::with_capacity(record_count * record_size);
-    for rec in card.cmapfile_records.iter().take(record_count) {
+    for rec in records.iter().take(record_count) {
         let bytes = unsafe {
             core::slice::from_raw_parts(core::ptr::from_ref(rec).cast::<u8>(), record_size)
         };
@@ -1950,12 +1974,12 @@ fn container_file_bytes(card: &CardCapabilityModel, file: &str) -> Option<Vec<u8
             continue;
         }
         if container.reported_sig_bits > 0 && file == container.sig_file {
-            return Some(container.cert_der.clone());
+            return Some(container.certificate.to_der());
         }
         if let Some(keyex_file) = container.keyex_file.as_deref()
             && file == keyex_file
         {
-            return Some(container.cert_der.clone());
+            return Some(container.certificate.to_der());
         }
     }
     None
@@ -1984,10 +2008,9 @@ where
 }
 
 #[cfg(windows)]
-fn build_legacy_rsa_pubkey_blob(cert_der: &[u8], alg: u32) -> Option<Vec<u8>> {
-    let cert = OwnedCert::from_der(cert_der).ok()?;
-    let spki = cert.view().spki.as_der();
-    let pk = extract_rsa_public_key(spki)?;
+fn build_legacy_rsa_pubkey_blob(cert: &OwnedCert, alg: u32) -> Option<Vec<u8>> {
+    let spki = cert.view().spki.to_der();
+    let pk = extract_rsa_public_key(&spki)?;
     let mut exp = 0_u32;
     for &b in pk.exponent.as_bytes() {
         exp = (exp << 8) | u32::from(b);
@@ -2009,8 +2032,7 @@ fn build_legacy_rsa_pubkey_blob(cert_der: &[u8], alg: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn build_cng_ecdsa_pubkey_blob(cert_der: &[u8]) -> Option<Vec<u8>> {
-    let cert = OwnedCert::from_der(cert_der).ok()?;
+fn build_cng_ecdsa_pubkey_blob(cert: &OwnedCert) -> Option<Vec<u8>> {
     let spki = cert.view().spki;
     let q = spki.ec_public_key_point()?;
     let field_bytes = match spki.algorithm() {
@@ -2045,12 +2067,12 @@ unsafe fn build_container_info_struct(
     match container.key_alg {
         KeyAlgorithm::Rsa { .. } => {
             let sig_blob = if container.allow_sign {
-                build_legacy_rsa_pubkey_blob(&container.cert_der, CALG_RSA_SIGN)?
+                build_legacy_rsa_pubkey_blob(&container.certificate, CALG_RSA_SIGN)?
             } else {
                 Vec::new()
             };
             let keyex_blob = if container.keyex_bits() > 0 {
-                build_legacy_rsa_pubkey_blob(&container.cert_der, CALG_RSA_KEYX)?
+                build_legacy_rsa_pubkey_blob(&container.certificate, CALG_RSA_KEYX)?
             } else {
                 Vec::new()
             };
@@ -2074,7 +2096,7 @@ unsafe fn build_container_info_struct(
             })
         }
         KeyAlgorithm::Ec(_) => {
-            let sig_blob = build_cng_ecdsa_pubkey_blob(&container.cert_der)?;
+            let sig_blob = build_cng_ecdsa_pubkey_blob(&container.certificate)?;
             let sig_ptr = unsafe { alloc_copy(cd, &sig_blob)? };
             Some(CONTAINER_INFO {
                 dwVersion: CONTAINER_INFO_CURRENT_VERSION,
@@ -3756,7 +3778,7 @@ mod tests {
                         b"fixture",
                     ),
                     containers: Vec::new(),
-                    cmapfile_records: Vec::new(),
+                    cached_records: Vec::new(),
                 },
                 pin1_authenticated,
             }
@@ -3809,6 +3831,29 @@ mod tests {
                 (SCARD_W_CHV_BLOCKED, None)
             );
             assert!(!v6_ctx.pin1_authenticated);
+        }
+
+        #[test]
+        fn activation_refusals_clear_authentication_without_reporting_wrong_pin() {
+            for caller in [VerifyCaller::AuthenticatePin, VerifyCaller::AuthenticateEx] {
+                for error in [
+                    AuthError::<&str>::ActivationRequired(PinSlot::Pin1),
+                    AuthError::ActivationRequired(PinSlot::Pin2),
+                    AuthError::ActivationUnconfirmed,
+                    AuthError::ActivationChannelRefused,
+                ] {
+                    let mut ctx = test_ctx(true);
+                    assert_eq!(
+                        crate::manage_error_answer(&error),
+                        crate::ffi::SCARD_E_NO_ACCESS
+                    );
+                    assert_eq!(
+                        map_verify_outcome(&mut ctx, PinSlot::Pin1, caller, Err(error)),
+                        (crate::ffi::SCARD_E_NO_ACCESS, None)
+                    );
+                    assert!(!ctx.pin1_authenticated);
+                }
+            }
         }
 
         #[test]
