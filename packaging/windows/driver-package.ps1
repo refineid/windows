@@ -55,7 +55,7 @@ function Assert-DriverSignature {
 }
 
 function Get-DriverPayload {
-    param([string]$Path, [string]$Architecture, [version]$Version)
+    param([string]$Path, [string]$Architecture, [version]$Version, [switch]$Nightly)
 
     # Read the MSI database and its embedded cabinet without installing anything.
     $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -84,7 +84,7 @@ function Get-DriverPayload {
     $null = $view.Close()
     $files = @{}
     $sequences = [Collections.Generic.HashSet[int]]::new()
-    $view = $database.OpenView('SELECT File, FileName, Attributes, `Sequence` FROM File')
+    $view = $database.OpenView('SELECT File, FileName, Attributes, `Sequence`, Version, Language FROM File')
     $null = $view.Execute()
     while ($row = $view.Fetch()) {
         $sequence = $row.IntegerData(4)
@@ -92,9 +92,18 @@ function Get-DriverPayload {
             $row.IntegerData(3) -ne 512 -or $files.ContainsKey($row.StringData(1))) {
             throw 'Unexpected installer file mapping.'
         }
-        $files[$row.StringData(1)] = $row.StringData(2).Split('|')[-1]
+        $key = $row.StringData(1)
+        if ($key -in 'MinidriverDll','AgentExe','Pkcs11Dll') {
+            if ($row.StringData(5) -cne $Version.ToString() -or $row.StringData(6) -cne '1033') {
+                throw "Incorrect MSI file version or language for $key."
+            }
+        } elseif ($row.StringData(5) -or $row.StringData(6)) {
+            throw 'Unexpected version on a non-executable payload.'
+        }
+        $files[$key] = $row.StringData(2).Split('|')[-1]
     }
     $null = $view.Close()
+    if ($Nightly -and $files.Count -ne 3) { throw 'Unexpected files in the nightly driver MSI.' }
     if ($files.Count -ne $last) { throw 'Incomplete installer media.' }
     if ($files.MinidriverDll -ne 'refineid_minidriver.dll' -or $files.AgentExe -ne 'refineid-agent.exe' -or
         $files.Pkcs11Dll -ne 'refineid_pkcs11.dll' -or
@@ -118,6 +127,14 @@ function Get-DriverPayload {
         if ($LASTEXITCODE) { throw 'Cannot inspect driver cabinet.' }
         $file = Join-Path $temp $files[$key]
         Copy-Item -LiteralPath (Join-Path $temp $key) -Destination $file
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)
+        $fixed = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+        $product = [version]::new($info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart)
+        if ($fixed -ne $Version -or $product -ne $Version -or $installer.FileVersion($file, $true) -cne '1033' -or
+            $info.FileVersion -cne $Version.ToString() -or
+            $info.ProductVersion -cne $Version.ToString() -or $info.OriginalFilename -cne $files[$key]) {
+            throw "Incorrect VERSIONINFO in $key."
+        }
         $binary = [IO.File]::OpenRead($file)
         try {
             $pe = [System.Reflection.PortableExecutable.PEReader]::new($binary)

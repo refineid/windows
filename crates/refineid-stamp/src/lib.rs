@@ -19,11 +19,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The environment variable the build environment passes the stamp in.
 pub const ENV: &str = "REFINEID_VERSION";
 
-/// The calendar months a stamp may name.
-const MONTHS: std::ops::RangeInclusive<u8> = 1..=12;
+/// Gregorian month lengths in a common year.
+const MONTHS_PER_YEAR: usize = 12;
+const MONTH_LENGTHS: [u8; MONTHS_PER_YEAR] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const FEBRUARY: u8 = 2;
+const LEAP_PERIOD: u16 = 4;
+const CENTURY: u16 = 100;
+const GREGORIAN_CYCLE: u16 = 400;
+const YEAR_BASE: u16 = 2000;
 
-/// The days of a month a stamp may name.
-const DAYS: std::ops::RangeInclusive<u8> = 1..=31;
+fn days_in_month(year: u8, month: u8) -> Option<u8> {
+    let days = *MONTH_LENGTHS.get(usize::from(month.checked_sub(1)?))?;
+    let year = YEAR_BASE + u16::from(year);
+    let leap = year.is_multiple_of(LEAP_PERIOD)
+        && (!year.is_multiple_of(CENTURY) || year.is_multiple_of(GREGORIAN_CYCLE));
+    Some(days + u8::from(month == FEBRUARY && leap))
+}
 
 /// Failure to obtain or parse a build [`Stamp`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,20 +62,22 @@ impl fmt::Display for StampError {
 impl Error for StampError {}
 
 /// One build instant as calendar version components.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Stamp {
     /// Years since 2000.
-    pub year: u8,
+    year: u8,
     /// Month of the year, 1 to 12.
-    pub month: u8,
+    month: u8,
     /// Day of the month, 1 to 31.
-    pub day: u8,
+    day: u8,
     /// Hour of the UTC day, 0 to 23.
-    pub hour: u8,
+    hour: u8,
     /// Minute of the hour, 0 to 59.
-    pub minute: u8,
+    minute: u8,
 }
 
+/// UTC day length for Unix timestamps.
+const SECONDS_PER_DAY: u64 = 86_400;
 /// Minutes in an hour.
 const MINUTES_PER_HOUR: u16 = 60;
 /// Minutes in a day.
@@ -108,8 +121,7 @@ impl Stamp {
         }
         let hour = u8::try_from(time / HOUR_PLACE).ok()?;
         let minute = u8::try_from(time % HOUR_PLACE).ok()?;
-        (MONTHS.contains(&month)
-            && DAYS.contains(&day)
+        ((1..=days_in_month(year, month)?).contains(&day)
             && u16::from(hour) < MINUTES_PER_DAY / MINUTES_PER_HOUR
             && u16::from(minute) < MINUTES_PER_HOUR)
             .then_some(Self {
@@ -119,6 +131,12 @@ impl Stamp {
                 hour,
                 minute,
             })
+    }
+
+    /// Calendar fields as used by the package, resource and INF.
+    #[must_use]
+    pub const fn date(self) -> (u8, u8, u8) {
+        (self.year, self.month, self.day)
     }
 
     /// The time of day as one number, `hour * 100 + minute`.
@@ -155,12 +173,14 @@ impl Stamp {
     }
 
     fn from_unix_seconds(seconds: u64) -> Result<Self, StampError> {
-        let days = i64::try_from(seconds / 86_400).map_err(|_| StampError::ClockOutOfRange)?;
+        let days =
+            i64::try_from(seconds / SECONDS_PER_DAY).map_err(|_| StampError::ClockOutOfRange)?;
         let (year, month, day) = civil_from_days(days);
-        let second_of_day = seconds % 86_400;
+        let second_of_day = seconds % SECONDS_PER_DAY;
         let minute_of_day = second_of_day / u64::from(MINUTES_PER_HOUR);
         Ok(Self {
-            year: u8::try_from(year - 2000).map_err(|_| StampError::ClockOutOfRange)?,
+            year: u8::try_from(year - i64::from(YEAR_BASE))
+                .map_err(|_| StampError::ClockOutOfRange)?,
             month: u8::try_from(month).map_err(|_| StampError::ClockOutOfRange)?,
             day: u8::try_from(day).map_err(|_| StampError::ClockOutOfRange)?,
             hour: u8::try_from(minute_of_day / u64::from(MINUTES_PER_HOUR))
@@ -263,6 +283,14 @@ mod tests {
         assert_eq!(Stamp::parse("26.10.0.905"), None);
         assert_eq!(Stamp::parse("26.10.32.905"), None);
         assert_eq!(Stamp::parse("1.0.0.0-beta"), None);
+    }
+
+    #[test]
+    fn only_real_calendar_days_can_be_stamped() {
+        assert!(Stamp::parse("24.2.29.0").is_some());
+        assert!(Stamp::parse("100.2.29.0").is_none());
+        assert!(Stamp::parse("26.2.29.0").is_none());
+        assert!(Stamp::parse("26.4.31.0").is_none());
     }
 
     #[test]

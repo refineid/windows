@@ -1,4 +1,5 @@
 [package]
+build = "../refineid-stamp/driver-resource.rs"
 name = "refineid-windows-pkcs11"
 description = "The PKCS#11 v2.40 module for FINEID on Windows: refineid-core's module, with the paired phone as its remote slot."
 version.workspace = true
@@ -28,3 +29,6 @@ refineid-dev-errors.workspace = true
 refineid-rapp-core.workspace = true
 refineid-remote.workspace = true
 refineid-windows-credential-store.workspace = true
+
+[build-dependencies]
+refineid-stamp.workspace = true

@@ -7,6 +7,7 @@ use core::fmt::{self, Write as _};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use refineid_stamp::Stamp;
 use sha1::{Digest as _, Sha1};
 
 use crate::cabinet::{self, CabinetError, Member};
@@ -106,18 +107,7 @@ impl Architecture {
 /// The project's `YY.M.D.HHMM` calendar version: the UTC day and the time
 /// of day as one number, `hour * 100 + minute`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version {
-    /// Years since 2000.
-    pub year: u8,
-    /// Month, 1 to 12.
-    pub month: u8,
-    /// Day of month, 1 to 31.
-    pub day: u8,
-    /// Hour of the day, 0 to 23.
-    pub hour: u8,
-    /// Minute of the hour, 0 to 59.
-    pub minute: u8,
-}
+pub struct Version(Stamp);
 
 /// A version string was not a usable `YY.M.D.HHMM`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,8 +123,6 @@ impl fmt::Display for VersionParseError {
 const MINUTES_PER_HOUR: u32 = 60;
 /// Minutes in a day.
 const MINUTES_PER_DAY: u32 = 24 * MINUTES_PER_HOUR;
-/// The factor that places the hour before the minute in `HHMM`.
-const HOUR_PLACE: u32 = 100;
 /// The slots a day is divided into for the build field, one per 86.4 s.
 const SLOTS_PER_DAY: u32 = 1000;
 /// The factor that places the day before the slot in the build field.
@@ -149,34 +137,13 @@ impl Version {
     ///
     /// Returns an error if the text is not four numbers in range.
     pub fn parse(text: &str) -> Result<Self, VersionParseError> {
-        let parts: Vec<&str> = text.trim().split('.').collect();
-        let [year, month, day, time] = parts.as_slice() else {
-            return Err(VersionParseError);
-        };
-        let time: u32 = time.parse().map_err(|_| VersionParseError)?;
-        let hour = u8::try_from(time / HOUR_PLACE).map_err(|_| VersionParseError)?;
-        let minute = u8::try_from(time % HOUR_PLACE).map_err(|_| VersionParseError)?;
-        let version = Self {
-            year: year.parse().map_err(|_| VersionParseError)?,
-            month: month.parse().map_err(|_| VersionParseError)?,
-            day: day.parse().map_err(|_| VersionParseError)?,
-            hour,
-            minute,
-        };
-        if !(1..=12).contains(&version.month)
-            || !(1..=31).contains(&version.day)
-            || u32::from(version.hour) >= MINUTES_PER_DAY / MINUTES_PER_HOUR
-            || u32::from(version.minute) >= MINUTES_PER_HOUR
-        {
-            return Err(VersionParseError);
-        }
-        Ok(version)
+        Stamp::parse(text).map(Self).ok_or(VersionParseError)
     }
 
-    /// The time of day as one number, `hour * 100 + minute`.
+    /// The validated calendar stamp shared by the INF and executable files.
     #[must_use]
-    pub fn time_of_day(self) -> u32 {
-        u32::from(self.hour) * HOUR_PLACE + u32::from(self.minute)
+    pub const fn stamp(self) -> Stamp {
+        self.0
     }
 
     /// Projects onto the three fields Windows Installer actually compares.
@@ -192,15 +159,16 @@ impl Version {
     /// least two minutes apart; adjacent minutes may share a slot.
     #[must_use]
     pub fn product_version(self) -> ProductVersion {
-        let minute_of_day = u32::from(self.hour) * MINUTES_PER_HOUR + u32::from(self.minute);
+        let (year, month, day) = self.0.date();
+        let minute_of_day = u32::from(self.0.minute_of_day());
         let slot = minute_of_day * SLOTS_PER_DAY / MINUTES_PER_DAY;
         // The slot is below 1000 and the day below 32, so the fold is below
         // 32000 and fits the field; the bound is kept for a value that is
         // never reached.
-        let build = u16::try_from(u32::from(self.day) * DAY_PLACE + slot).unwrap_or(u16::MAX);
+        let build = u16::try_from(u32::from(day) * DAY_PLACE + slot).unwrap_or(u16::MAX);
         ProductVersion {
-            major: self.year,
-            minor: self.month,
+            major: year,
+            minor: month,
             build,
         }
     }
@@ -208,14 +176,7 @@ impl Version {
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}.{}.{}.{}",
-            self.year,
-            self.month,
-            self.day,
-            self.time_of_day()
-        )
+        self.0.fmt(f)
     }
 }
 
@@ -607,7 +568,7 @@ pub fn build(package: &Package<'_>, output: &Path, scratch: &Path) -> Result<(),
             "the package must register at least one card, or nothing binds the module".to_owned(),
         ));
     }
-    let payload = payload(package);
+    let payload = payload(package)?;
     let members: Vec<Member<'_>> = payload
         .iter()
         .map(|entry| Member {
@@ -872,33 +833,43 @@ fn write_layout(database: &Database, package: &Package<'_>) -> Result<(), BuildE
 struct PayloadEntry<'a> {
     file: SystemFile<'a>,
     component: &'static str,
+    version: Option<Version>,
 }
 
+/// The single Translation emitted by the shared VERSIONINFO resource.
+const IMAGE_LANGUAGE: &str = "1033";
+
 /// The package's files in cabinet order.
-fn payload<'a>(package: &Package<'a>) -> Vec<PayloadEntry<'a>> {
-    let mut entries = vec![
-        PayloadEntry {
-            file: package.file,
-            component: COMPONENT_FILE,
-        },
-        PayloadEntry {
-            file: package.agent,
-            component: COMPONENT_AGENT,
-        },
-        PayloadEntry {
-            file: package.pkcs11,
-            component: COMPONENT_PKCS11,
-        },
-    ];
+fn payload<'a>(package: &Package<'a>) -> Result<Vec<PayloadEntry<'a>>, BuildError> {
+    let mut entries = Vec::new();
+    for (file, component) in [
+        (package.file, COMPONENT_FILE),
+        (package.agent, COMPONENT_AGENT),
+        (package.pkcs11, COMPONENT_PKCS11),
+    ] {
+        let (version, language) = crate::handle::file_metadata(file.source)?;
+        if version != package.version.to_string() || language != IMAGE_LANGUAGE {
+            return Err(BuildError::Invalid(format!(
+                "{} has version {version} and language {language}, expected {} and {IMAGE_LANGUAGE}",
+                file.name, package.version
+            )));
+        }
+        entries.push(PayloadEntry {
+            file,
+            component,
+            version: Some(package.version),
+        });
+    }
     if let Some(driver) = package.driver_package {
         for file in [driver.inf, driver.catalog] {
             entries.push(PayloadEntry {
                 file,
                 component: COMPONENT_DRIVER_PACKAGE,
+                version: None,
             });
         }
     }
-    entries
+    Ok(entries)
 }
 
 /// The SHA-1 of the payload files' contents in cabinet order, in
@@ -933,6 +904,12 @@ fn write_payload(
         let file = &entry.file;
         let component = entry.component;
         let size = file_size(file.source)?;
+        let version = entry.version.map(|stamp| stamp.to_string());
+        let language = if version.is_some() {
+            IMAGE_LANGUAGE
+        } else {
+            ""
+        };
         let sequence = i32::try_from(index + 1)
             .map_err(|_| BuildError::Invalid("too many payload files".to_owned()))?;
         last_sequence = sequence;
@@ -947,8 +924,8 @@ fn write_payload(
                 Value::Text(component),
                 Value::Text(&file_name),
                 Value::Integer(size),
-                Value::Text(""),
-                Value::Text(""),
+                Value::Text(version.as_deref().unwrap_or_default()),
+                Value::Text(language),
                 Value::Integer(FILE_VITAL),
                 Value::Integer(sequence),
             ],
@@ -1115,9 +1092,7 @@ fn write_strays(database: &Database, package: &Package<'_>) -> Result<(), BuildE
     }
     let remove_file_sql = "INSERT INTO `RemoveFile` \
         (`FileKey`,`Component_`,`FileName`,`DirProperty`,`InstallMode`) VALUES (?,?,?,?,?)";
-    // Windows Installer leaves an unversioned file whose modification date
-    // is later than its creation date, as a user's own; removing it first
-    // makes the package's copy land whatever the earlier one's dates say.
+    // Clean up copies left by development installs outside Windows Installer.
     for (key, component, name, directory) in [
         (
             REMOVE_CARD_MODULE_COPY,
@@ -1618,16 +1593,8 @@ mod tests {
     #[test]
     fn parses_the_canonical_four_component_form() {
         let version = Version::parse("26.8.7.1533").expect("parses");
-        assert_eq!(
-            version,
-            Version {
-                year: 26,
-                month: 8,
-                day: 7,
-                hour: 15,
-                minute: 33,
-            }
-        );
+        assert_eq!(version.stamp().date(), (26, 8, 7));
+        assert_eq!(version.stamp().time_of_day(), 1533);
         assert_eq!(version.to_string(), "26.8.7.1533");
         assert_eq!(
             Version::parse("26.8.7.0905").expect("parses").to_string(),
@@ -1665,6 +1632,15 @@ mod tests {
         assert_eq!(version.product_version().to_string(), "26.10.18822");
         let midnight = Version::parse("26.10.18.0").expect("parses");
         assert_eq!(midnight.product_version().build, 18_000);
+    }
+
+    #[test]
+    fn file_versions_preserve_minutes_in_the_same_product_slot() {
+        let first = Version::parse("26.12.26.0").expect("midnight");
+        let next = Version::parse("26.12.26.1").expect("one minute later");
+        assert_eq!(first.product_version(), next.product_version());
+        assert!(first < next);
+        assert_ne!(first.to_string(), next.to_string());
     }
 
     #[test]

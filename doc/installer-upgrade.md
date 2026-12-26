@@ -48,6 +48,23 @@ The `Upgrade` table has two rows for the package's UpgradeCode:
   earlier package is uninstalled completely, its own uninstall custom
   actions included, before any file of the new one is laid down.
 
+## File replacement
+
+The minidriver, PKCS#11 module and watcher carry a four-part `VERSIONINFO`
+from the same `REFINEID_VERSION` as the MSI. The packager reads the images
+with [MsiGetFileVersionW](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msigetfileversionw)
+and rejects missing or mismatched metadata before building the cabinet.
+Their `File.Version` fields keep the full stamp, including the minute.
+Only `ProductVersion` uses the shorter upgrade ordering above.
+The optional INF and catalog have no file version.
+
+Under [Windows Installer file versioning rules](https://learn.microsoft.com/en-us/windows/win32/msi/file-versioning-rules),
+a versioned image replaces an older or unversioned copy even when the
+older file looks user-modified. A process may still hold an old image.
+After an upgrade, check all three installed versions and hashes against
+the extracted MSI. If Windows returns 3010, restart before declaring the
+upgrade complete. Never force a reinstall to make the acceptance test pass.
+
 ## Uninstall removes what the package wrote
 
 | What | How |
@@ -67,10 +84,8 @@ earlier revisions) wrote outside any package. On a first installation of
 its ProductCode, a fresh one or an upgrade, the package removes:
 
 - **The System32 Card Module copy.** A `RemoveFile` row deletes
-  `System32\refineid_minidriver.dll` before `InstallFiles`. Windows
-  Installer otherwise keeps an unversioned file whose modification date is
-  later than its creation date as the user's own, and a copied DLL usually
-  has such dates.
+  `System32\refineid_minidriver.dll` before `InstallFiles`. This also cleans
+  up copies from development installations outside Windows Installer.
 - **The Firefox module copy.** The same rule replaces a previous
   `Program Files\RefineID\refineid_pkcs11.dll` even if it was manually
   updated in place. Firefox profiles retain their module registration.
