@@ -8,8 +8,8 @@
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED,
-    GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA,
+    ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -216,6 +216,12 @@ impl PipeServer {
         // SAFETY: no arguments.
         match unsafe { GetLastError() } {
             ERROR_PIPE_CONNECTED => Ok(()),
+            ERROR_NO_DATA => {
+                // A client opened and closed before ConnectNamedPipe.
+                // Reset the instance so the next connection can succeed.
+                self.disconnect();
+                Err(PipeError::Pipe(ERROR_NO_DATA))
+            }
             ERROR_IO_PENDING => {
                 let mut ignored = 0u32;
                 // SAFETY: waits for the connect started above to finish.
@@ -250,6 +256,33 @@ impl Client<'_> {
     #[must_use]
     pub const fn identity(&self) -> &ProcessIdentity {
         &self.identity
+    }
+
+    /// Only a client running the installed watcher in this user's
+    /// session can take over. Check our own path again after MSI's
+    /// rename. Ordinary signing clients never enter this exchange.
+    #[must_use]
+    pub fn accept_handoff(&self) -> bool {
+        if !crate::is_same_image(&self.identity.image, &self.server.identity.image) {
+            return false;
+        }
+        let Some(installed) = crate::identity::installed_agent_image() else {
+            return false;
+        };
+        crate::is_same_image(&self.identity.image, &installed)
+            && ProcessIdentity::current().is_ok_and(|me| crate::client::rollback_copy(&me.image))
+            && self.offer_handoff().unwrap_or(false)
+    }
+
+    fn offer_handoff(&self) -> Result<bool, PipeError> {
+        let event = Event::new()?;
+        let ends = Instant::now() + self.server.step_deadline;
+        let pipe = self.server.pipe;
+        overlapped::write(pipe, crate::client::OFFER, &event, ends)?;
+        Ok(
+            overlapped::read(pipe, crate::client::ACCEPT.len(), &event, ends)?
+                == crate::client::ACCEPT,
+        )
     }
 
     /// Reads the client's one request.
@@ -317,6 +350,58 @@ mod tests {
     const PAIR: [u8; refineid_rapp::PAIR_ID_SIZE] = *b"synthetic pair 1";
     /// A synthetic signature.
     const SIGNATURE: &[u8] = b"synthetic signature";
+
+    #[test]
+    fn only_a_displaced_image_can_offer_a_handoff() {
+        use crate::client::rollback_copy;
+        use std::path::Path;
+        assert!(rollback_copy(Path::new(r"C:\Config.Msi\123abc.rbf")));
+        assert!(!rollback_copy(Path::new(r"C:\Other\test.rbf")));
+        assert!(!rollback_copy(Path::new(r"C:\Config.Msi\test.dll")));
+    }
+
+    #[test]
+    fn replacement_completes_the_exchange_before_retirement() {
+        let (mut server, name) = test_pipe("handoff");
+        let pipe = connect(&name);
+        let serving = std::thread::spawn(move || {
+            let client = server.accept().expect("accept");
+            assert!(
+                !client.accept_handoff(),
+                "test executable cannot retire an agent"
+            );
+            client.offer_handoff()
+        });
+        assert_eq!(
+            crate::client::confirm(&pipe, Instant::now() + BOUND),
+            Ok(true)
+        );
+        assert_eq!(serving.join().expect("join"), Ok(true));
+    }
+
+    #[test]
+    fn disconnected_replacement_cannot_retire_the_watcher() {
+        let (mut server, name) = test_pipe("gone");
+        let pipe = connect(&name);
+        let client = server.accept().expect("accept");
+        drop(pipe);
+        assert!(client.offer_handoff().is_err());
+    }
+
+    #[test]
+    fn early_disconnect_does_not_wedge_the_next_connection() {
+        let (mut server, name) = test_pipe("early_disconnect");
+        within_bound(move || {
+            drop(connect(&name));
+            assert!(server.accept().is_err());
+            // After DisconnectNamedPipe a client can open again only
+            // once the server has re-entered ConnectNamedPipe.
+            let serving = std::thread::spawn(move || server.accept().is_ok());
+            let next = connect(&name);
+            assert!(serving.join().expect("server"));
+            drop(next);
+        });
+    }
 
     fn sign_request() -> SignRequest {
         SignRequest::new(

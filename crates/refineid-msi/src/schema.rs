@@ -7,8 +7,20 @@
 //! tables reference. Only the tables this package actually populates are
 //! created, so an unused table cannot drift out of step with the schema.
 
+/// `msidbEmbeddedUI | msidbEmbeddedHandlesBasic`.
+pub const EMBEDDED_UI: i32 = 3;
+/// `INSTALLLOGMODE_FATALEXIT | INSTALLLOGMODE_ERROR` and both file lock events.
+pub const UI_MESSAGES: i32 = 0x03 | 0x20 | 0x0200_0000;
+
 /// `CREATE TABLE` statements, in creation order.
 pub const TABLES: &[&str] = &[
+    "CREATE TABLE `MsiEmbeddedUI` (\
+        `MsiEmbeddedUI` CHAR(72) NOT NULL, \
+        `FileName` CHAR(255) NOT NULL, \
+        `Attributes` SHORT NOT NULL, \
+        `MessageFilter` LONG, \
+        `Data` OBJECT NOT NULL \
+        PRIMARY KEY `MsiEmbeddedUI`)",
     "CREATE TABLE `Property` (\
         `Property` CHAR(72) NOT NULL, \
         `Value` CHAR(0) NOT NULL LOCALIZABLE \
@@ -132,6 +144,12 @@ pub const TABLES: &[&str] = &[
 /// One row of a sequence table: action, optional condition, sequence number.
 pub type SequencedAction = (&'static str, Option<&'static str>, i32);
 
+/// Start the installed watcher only after a committed major upgrade.
+pub const HANDOFF: &str = "RefineIDWatcherHandoff";
+/// `msidbCustomActionTypeExe` + `SourceFile`, Async + Continue. The new
+/// per-session watcher may outlive the installer.
+pub const ASYNC_INSTALLED_EXE: i32 = 0x12 | 0x80 | 0x40;
+
 /// Actions run for install, repair, and uninstall.
 ///
 /// `FindRelatedProducts` runs before `LaunchConditions`: the downgrade guard
@@ -163,6 +181,11 @@ pub const INSTALL_EXECUTE_SEQUENCE: &[SequencedAction] = &[
     ("PublishFeatures", None, 6300),
     ("PublishProduct", None, 6400),
     ("InstallFinalize", None, 6600),
+    (
+        HANDOFF,
+        Some("OLDERVERSIONBEINGUPGRADED AND NOT Installed AND NOT REMOVE"),
+        6700,
+    ),
 ];
 
 /// Costing plus the handoff to the execute sequence.
@@ -275,3 +298,27 @@ pub const UPGRADE_VERSION_MIN_INCLUSIVE: i32 = 256;
 pub const UPGRADE_VERSION_MAX_INCLUSIVE: i32 = 512;
 /// Detect a related product without removing it.
 pub const UPGRADE_ONLY_DETECT: i32 = 2;
+
+#[cfg(test)]
+mod upgrade_tests {
+    use super::{HANDOFF, INSTALL_EXECUTE_SEQUENCE, INSTALL_UI_SEQUENCE};
+
+    #[test]
+    fn only_a_committed_upgrade_launches_the_watcher_once() {
+        let actions = INSTALL_EXECUTE_SEQUENCE;
+        let handoffs: Vec<_> = actions.iter().filter(|row| row.0 == HANDOFF).collect();
+        assert_eq!(handoffs.len(), 1);
+        let finalize = actions
+            .iter()
+            .find(|row| row.0 == "InstallFinalize")
+            .expect("commit");
+        let (_, _, committed) = finalize;
+        let (_, _, handoff) = handoffs[0];
+        assert!(handoff > committed);
+        assert_eq!(
+            handoffs[0].1,
+            Some("OLDERVERSIONBEINGUPGRADED AND NOT Installed AND NOT REMOVE")
+        );
+        assert!(!INSTALL_UI_SEQUENCE.iter().any(|row| row.0 == HANDOFF));
+    }
+}

@@ -138,9 +138,32 @@ macro_rules! report_pipe {
     };
 }
 
+pub enum Start {
+    Normal,
+    Replacement,
+}
+
+impl Start {
+    fn lock(self) -> Result<AgentLock, PipeError> {
+        const EXIT_BOUND: Duration = Duration::from_secs(10);
+        const RETRY: Duration = Duration::from_millis(50);
+        let started = Instant::now();
+        loop {
+            match AgentLock::acquire() {
+                Err(PipeError::AgentRunning)
+                    if matches!(self, Self::Replacement) && started.elapsed() < EXIT_BOUND =>
+                {
+                    thread::sleep(RETRY);
+                }
+                result => return result,
+            }
+        }
+    }
+}
+
 /// Serves the pipe until the process ends.
-pub fn run() -> ExitCode {
-    let lock = match AgentLock::acquire() {
+pub fn run(start: Start) -> ExitCode {
+    let lock = match start.lock() {
         Ok(lock) => lock,
         Err(error) => {
             report_pipe!("agent not started", error);
@@ -163,7 +186,8 @@ pub fn run() -> ExitCode {
     }
     thread::spawn(cards::watch);
     let (jobs, inbox) = channel();
-    thread::spawn(move || serve_phone(&inbox, &withdrawal));
+    let phone = withdrawal.clone();
+    thread::spawn(move || serve_phone(&inbox, &phone));
     let computer = computer_name();
     loop {
         let mut client = match server.accept() {
@@ -176,6 +200,12 @@ pub fn run() -> ExitCode {
                 continue;
             }
         };
+        // A replacement queues behind an active request. Keep the sole
+        // pipe instance occupied until withdrawal completes.
+        if client.accept_handoff() {
+            quit(&withdrawal);
+            return ExitCode::SUCCESS;
+        }
         let program = program_label(&client.identity().image);
         let answer = match client.request() {
             Ok(request) => program.map_or_else(

@@ -125,7 +125,8 @@ architecture as the module. In Firefox Settings, open **Privacy & Security
 the installed DLL. Register it once per profile. Insert a card and check
 that a token appears under **RefineID** before starting sign-in.
 
-Close Firefox before upgrading the MSI. Before uninstalling, select
+You can leave Firefox open during upgrades. It uses the new module the next
+time it starts. Before uninstalling, select
 **RefineID → Unload** in Security Devices. The installer leaves Firefox
 profiles and enterprise policies untouched.
 

@@ -72,6 +72,16 @@ function Get-DriverPayload {
         throw 'Unexpected MSI product or version.'
     }
 
+    if ($properties.REBOOT -cne 'ReallySuppress' -or $properties.MSIRESTARTMANAGERCONTROL -cne 'Disable') {
+        throw 'Expected an upgrade without automatic restarts.'
+    }
+    $view = $database.OpenView("SELECT ``Type``, Source, Target FROM CustomAction WHERE Action='RefineIDWatcherHandoff'")
+    $null = $view.Execute()
+    $row = $view.Fetch()
+    if (!$row -or $row.IntegerData(1) -ne 210 -or $row.StringData(2) -cne 'AgentExe' -or
+        $row.StringData(3) -cne '--after-upgrade') { throw 'Unexpected watcher handoff.' }
+    $null = $view.Close()
+
     # Accept only the compressed, single-media layout emitted by refineid-msi.
     $view = $database.OpenView('SELECT DiskId, LastSequence, Cabinet FROM Media')
     $null = $view.Execute()
@@ -112,6 +122,17 @@ function Get-DriverPayload {
         throw 'Unexpected installer files.'
     }
 
+    # The UI handler runs before file installation. Require an exact copy
+    # of the Card Module checked below, including its release signature.
+    $view = $database.OpenView('SELECT Attributes, MessageFilter, Data FROM MsiEmbeddedUI')
+    $null = $view.Execute()
+    $ui = $view.Fetch()
+    if (!$ui -or $ui.IntegerData(1) -ne 3 -or $ui.IntegerData(2) -ne 0x02000023 -or
+        $ui.DataSize(3) -lt 1 -or $ui.DataSize(3) -gt 16MB -or $view.Fetch()) {
+        throw 'Unexpected installer UI.'
+    }
+    $embedded = [Text.Encoding]::Latin1.GetBytes($ui.ReadStream(3, $ui.DataSize(3), 1))
+    $null = $view.Close()
     $temp = [IO.Directory]::CreateTempSubdirectory('refineid-inspect-').FullName
     $cabinet = Join-Path $temp 'payload.cab'
     $view = $database.OpenView("SELECT Data FROM _Streams WHERE Name='payload.cab'")
@@ -127,6 +148,10 @@ function Get-DriverPayload {
         if ($LASTEXITCODE) { throw 'Cannot inspect driver cabinet.' }
         $file = Join-Path $temp $files[$key]
         Copy-Item -LiteralPath (Join-Path $temp $key) -Destination $file
+        if ($key -eq 'MinidriverDll' -and
+            [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($embedded)) -cne (Get-FileHash $file).Hash) {
+            throw 'The installer UI differs from the verified Card Module.'
+        }
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)
         $fixed = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
         $product = [version]::new($info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart)

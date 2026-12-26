@@ -24,7 +24,10 @@ refineid-rapp.workspace = true
 refineid-rapp-ble.workspace = true
 refineid-rapp-core.workspace = true
 refineid-windows-credential-store.workspace = true
-windows-sys = { workspace = true, features = ["Win32_System_Console"] }
+windows-sys = { workspace = true, features = [
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
 
 [lints]
 workspace = true
