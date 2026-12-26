@@ -8,7 +8,7 @@
 //! card's full PKCS#15 token serial and resolved [`PinReferenceScheme`], with
 //! no idle window or countdown (RAPP v26.11.2 section 11 item 2). Every
 //! checkout verifies the live serial, scheme, and retry state via
-//! [`pin1_status_permits_reusable_cache`]; PIN 2 is never held positively.
+//! [`Pin1Scope::permits`]; PIN 2 is never held positively.
 //!
 //! Process-lifetime rejection memory delegates directly to
 //! [`refineid_auth::PinSafetyCache`], which keeps only per-process
@@ -20,8 +20,8 @@ use refineid_auth::credentials::{
     CredentialInputError, CredentialRole, PIN_MAX_LENGTH, PIN_MIN_LENGTH,
 };
 use refineid_auth::{
-    Pin1, Pin2, PinReferenceScheme, PinRetryRisk, PinSlot, PinStatus, UnvalidatedSecret,
-    pin1_status_permits_reusable_cache,
+    Pin1, Pin2, PinReferenceScheme, PinSlot, PinStatus, UnvalidatedSecret,
+    pin_cache::{Pin1Binding, Pin1Scope},
 };
 use refineid_pkcs15::ChipSerial;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -81,19 +81,7 @@ impl fmt::Debug for PinBytes {
     }
 }
 
-/// Whether `status` reports zero tries left or a blocked PIN on `scheme`'s
-/// retry scale.
-#[must_use]
-pub const fn reports_no_tries_left(status: PinStatus, scheme: PinReferenceScheme) -> bool {
-    match status {
-        PinStatus::Locked => true,
-        PinStatus::Remaining(remaining) => matches!(
-            PinRetryRisk::from_retries(remaining, scheme),
-            Some(PinRetryRisk::DefencesFallen)
-        ),
-        PinStatus::Verified | PinStatus::NoInfo | PinStatus::Other(_) => false,
-    }
-}
+pub use refineid_auth::retry_risk::reports_no_tries_left;
 
 /// A previously card-rejected PIN was offered again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,8 +103,7 @@ impl fmt::Display for PreviouslyRejectedPin {
 impl core::error::Error for PreviouslyRejectedPin {}
 
 struct HeldPin1 {
-    serial: ChipSerial,
-    scheme: PinReferenceScheme,
+    scope: Pin1Scope,
     pin: PinBytes,
     generation: u64,
 }
@@ -164,10 +151,7 @@ impl CheckedOutPin1 {
 
 impl fmt::Debug for CheckedOutPin1 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CheckedOutPin1")
-            .field("serial", &self.entry.serial)
-            .field("scheme", &self.entry.scheme)
-            .finish_non_exhaustive()
+        f.debug_struct("CheckedOutPin1").finish_non_exhaustive()
     }
 }
 
@@ -225,8 +209,7 @@ impl PinSafetyCache {
         }
         self.clear_positive();
         self.held_pin1 = Some(HeldPin1 {
-            serial,
-            scheme,
+            scope: Pin1Scope::new(serial, Pin1Binding::Scheme(scheme)),
             pin,
             generation: self.generation,
         });
@@ -264,9 +247,10 @@ impl PinSafetyCache {
         live_status: PinStatus,
     ) -> Option<CheckedOutPin1> {
         let entry = self.held_pin1.take()?;
-        let usable = entry.serial == *live_serial
-            && entry.scheme == live_scheme
-            && pin1_status_permits_reusable_cache(live_status, live_scheme);
+        let usable =
+            entry
+                .scope
+                .permits(live_serial, Pin1Binding::Scheme(live_scheme), live_status);
         if usable {
             return Some(CheckedOutPin1 { entry });
         }

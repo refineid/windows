@@ -9,10 +9,9 @@
 //! (including authentication-key inline-digest signing and sealed
 //! `QualifiedSignSession` dispatch).
 
-use refineid_apdu::CardTransport;
-use refineid_digest::{Sha256, Sha384, Sha512};
+use refineid_digest::{Sha2Alg, Sha2Digest, UnvalidatedDigest};
 use refineid_sign::commands::{SHA1_LEN, SHA256_LEN, SHA384_LEN, SHA512_LEN};
-use refineid_sign::{SignError, Signature, SigningKey};
+use refineid_sign::dispatch::{Padding, PrehashedRequest, SigningKeyProfile};
 
 use crate::ParsedSigningPadding;
 use crate::ffi::{
@@ -51,256 +50,50 @@ fn resolve_explicit_hash_name<'a>(
     }
 }
 
-/// Key profile relevant to local card-side signing dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SigningKeyProfile {
-    /// RSA-3072 key (`allow_pss` mirrors the container capability).
-    Rsa { allow_pss: bool },
-    /// NIST P-256 ECDSA key.
-    EcP256,
-    /// NIST P-384 ECDSA key.
-    EcP384,
-    /// Any other elliptic curve not served by local FINEID card signing.
-    UnsupportedEc,
-}
-
-/// Validated card-side signing request ready to run on a [`SigningKey`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalSignRequest {
-    RsaPssSha256(Sha256),
-    RsaPssSha384(Sha384),
-    RsaPssSha512(Sha512),
-    RsaPkcs1Sha256(Sha256),
-    RsaPkcs1Sha384(Sha384),
-    RsaPkcs1Sha512(Sha512),
-    EcdsaP256Sha256(Sha256),
-    EcdsaP384Sha256(Sha256),
-    EcdsaP384Sha384(Sha384),
-}
-
-impl LocalSignRequest {
-    /// Validate `profile`, `padding`, `ai_hash_alg`, and `digest` before
-    /// touching the card or spending a qualified PIN 2 session.
-    ///
-    /// SHA-1 and unsupported non-zero `ai_hash_alg` identifiers are explicitly
-    /// rejected with [`SCARD_E_UNSUPPORTED_FEATURE`]; length inference is only
-    /// used when both the padding hash name and `ai_hash_alg` are omitted.
-    pub fn parse(
-        profile: SigningKeyProfile,
-        padding: &ParsedSigningPadding,
-        ai_hash_alg: DWORD,
-        digest: &[u8],
-    ) -> Result<Self, DWORD> {
-        let alg_hash = hash_name_from_alg_id(ai_hash_alg)?;
-        match (profile, padding) {
-            (
-                SigningKeyProfile::Rsa { allow_pss },
-                ParsedSigningPadding::Pss {
-                    hash_name,
-                    salt_len,
-                },
-            ) => {
-                if let Some(expected) = alg_hash
-                    && expected != hash_name
-                {
-                    return Err(SCARD_E_INVALID_PARAMETER);
-                }
-                Self::parse_rsa_pss(allow_pss, hash_name, *salt_len, digest)
-            }
-            (SigningKeyProfile::Rsa { .. }, ParsedSigningPadding::Pkcs1 { hash_name }) => {
-                let resolved = resolve_explicit_hash_name(hash_name.as_deref(), alg_hash)?;
-                Self::parse_rsa_pkcs1(resolved, digest)
-            }
-            (SigningKeyProfile::EcP256, ParsedSigningPadding::Pkcs1 { hash_name }) => {
-                let resolved = resolve_explicit_hash_name(hash_name.as_deref(), alg_hash)?;
-                Self::parse_ecdsa_p256(resolved, digest)
-            }
-            (SigningKeyProfile::EcP384, ParsedSigningPadding::Pkcs1 { hash_name }) => {
-                let resolved = resolve_explicit_hash_name(hash_name.as_deref(), alg_hash)?;
-                Self::parse_ecdsa_p384(resolved, digest)
-            }
-            (_, ParsedSigningPadding::Pss { .. }) | (SigningKeyProfile::UnsupportedEc, _) => {
-                Err(SCARD_E_UNSUPPORTED_FEATURE)
-            }
-        }
-    }
-
-    fn parse_rsa_pss(
-        allow_pss: bool,
-        hash_name: &str,
-        salt_len: usize,
-        digest: &[u8],
-    ) -> Result<Self, DWORD> {
-        if !allow_pss {
-            return Err(SCARD_E_UNSUPPORTED_FEATURE);
-        }
-        match hash_name {
-            "SHA1" => Err(SCARD_E_UNSUPPORTED_FEATURE),
-            "SHA256" => {
-                if salt_len != SHA256_LEN {
-                    return Err(SCARD_E_INVALID_PARAMETER);
-                }
-                digest
-                    .try_into()
-                    .map(|bytes| Self::RsaPssSha256(Sha256::from_bytes(bytes)))
-                    .map_err(|_| SCARD_E_INVALID_PARAMETER)
-            }
-            "SHA384" => {
-                if salt_len != SHA384_LEN {
-                    return Err(SCARD_E_INVALID_PARAMETER);
-                }
-                digest
-                    .try_into()
-                    .map(|bytes| Self::RsaPssSha384(Sha384::from_bytes(bytes)))
-                    .map_err(|_| SCARD_E_INVALID_PARAMETER)
-            }
-            "SHA512" => {
-                if salt_len != SHA512_LEN {
-                    return Err(SCARD_E_INVALID_PARAMETER);
-                }
-                digest
-                    .try_into()
-                    .map(|bytes| Self::RsaPssSha512(Sha512::from_bytes(bytes)))
-                    .map_err(|_| SCARD_E_INVALID_PARAMETER)
-            }
-            _ => Err(SCARD_E_INVALID_PARAMETER),
-        }
-    }
-
-    fn parse_rsa_pkcs1(hash_name: Option<&str>, digest: &[u8]) -> Result<Self, DWORD> {
-        if let Some(name) = hash_name {
-            return match name {
-                "SHA1" => Err(SCARD_E_UNSUPPORTED_FEATURE),
-                "SHA256" => digest
-                    .try_into()
-                    .map(|bytes| Self::RsaPkcs1Sha256(Sha256::from_bytes(bytes)))
-                    .map_err(|_| SCARD_E_INVALID_PARAMETER),
-                "SHA384" => digest
-                    .try_into()
-                    .map(|bytes| Self::RsaPkcs1Sha384(Sha384::from_bytes(bytes)))
-                    .map_err(|_| SCARD_E_INVALID_PARAMETER),
-                "SHA512" => digest
-                    .try_into()
-                    .map(|bytes| Self::RsaPkcs1Sha512(Sha512::from_bytes(bytes)))
-                    .map_err(|_| SCARD_E_INVALID_PARAMETER),
-                _ => Err(SCARD_E_INVALID_PARAMETER),
-            };
-        }
-        match digest.len() {
-            SHA1_LEN => Err(SCARD_E_UNSUPPORTED_FEATURE),
-            SHA256_LEN => digest
-                .try_into()
-                .map(|bytes| Self::RsaPkcs1Sha256(Sha256::from_bytes(bytes)))
-                .map_err(|_| SCARD_E_INVALID_PARAMETER),
-            SHA384_LEN => digest
-                .try_into()
-                .map(|bytes| Self::RsaPkcs1Sha384(Sha384::from_bytes(bytes)))
-                .map_err(|_| SCARD_E_INVALID_PARAMETER),
-            SHA512_LEN => digest
-                .try_into()
-                .map(|bytes| Self::RsaPkcs1Sha512(Sha512::from_bytes(bytes)))
-                .map_err(|_| SCARD_E_INVALID_PARAMETER),
-            _ => Err(SCARD_E_INVALID_PARAMETER),
-        }
-    }
-
-    fn parse_ecdsa_p256(hash_name: Option<&str>, digest: &[u8]) -> Result<Self, DWORD> {
-        if let Some(name) = hash_name {
-            if name == "SHA1" {
+/// Translate Windows hash names and legacy algorithm IDs once at the ABI.
+pub fn parse(
+    profile: SigningKeyProfile,
+    padding: &ParsedSigningPadding,
+    ai_hash_alg: DWORD,
+    digest: &[u8],
+) -> Result<PrehashedRequest, DWORD> {
+    let alg_hash = hash_name_from_alg_id(ai_hash_alg)?;
+    let (name, mode) = match (profile, padding) {
+        (
+            SigningKeyProfile::Rsa { allow_pss },
+            ParsedSigningPadding::Pss {
+                hash_name,
+                salt_len,
+            },
+        ) => {
+            let hash = resolve_explicit_hash_name(Some(hash_name), alg_hash)?;
+            if !allow_pss || hash_name == "SHA1" {
                 return Err(SCARD_E_UNSUPPORTED_FEATURE);
             }
-            if name != "SHA256" {
+            if *salt_len != digest.len() {
                 return Err(SCARD_E_INVALID_PARAMETER);
             }
-        } else if digest.len() == SHA1_LEN {
+            (hash, Padding::Pss)
+        }
+        (_, ParsedSigningPadding::Pss { .. }) | (SigningKeyProfile::UnsupportedEc, _) => {
             return Err(SCARD_E_UNSUPPORTED_FEATURE);
         }
-        digest
-            .try_into()
-            .map(|bytes| Self::EcdsaP256Sha256(Sha256::from_bytes(bytes)))
-            .map_err(|_| SCARD_E_INVALID_PARAMETER)
-    }
-
-    fn parse_ecdsa_p384(hash_name: Option<&str>, digest: &[u8]) -> Result<Self, DWORD> {
-        if let Some(name) = hash_name {
-            return match name {
-                "SHA1" => Err(SCARD_E_UNSUPPORTED_FEATURE),
-                "SHA256" => digest
-                    .try_into()
-                    .map(|bytes| Self::EcdsaP384Sha256(Sha256::from_bytes(bytes)))
-                    .map_err(|_| SCARD_E_INVALID_PARAMETER),
-                "SHA384" => digest
-                    .try_into()
-                    .map(|bytes| Self::EcdsaP384Sha384(Sha384::from_bytes(bytes)))
-                    .map_err(|_| SCARD_E_INVALID_PARAMETER),
-                _ => Err(SCARD_E_INVALID_PARAMETER),
-            };
-        }
-        match digest.len() {
-            SHA1_LEN => Err(SCARD_E_UNSUPPORTED_FEATURE),
-            SHA256_LEN => digest
-                .try_into()
-                .map(|bytes| Self::EcdsaP384Sha256(Sha256::from_bytes(bytes)))
-                .map_err(|_| SCARD_E_INVALID_PARAMETER),
-            SHA384_LEN => digest
-                .try_into()
-                .map(|bytes| Self::EcdsaP384Sha384(Sha384::from_bytes(bytes)))
-                .map_err(|_| SCARD_E_INVALID_PARAMETER),
-            _ => Err(SCARD_E_INVALID_PARAMETER),
-        }
-    }
-
-    /// Whether the card returns a big-endian RSA integer that must be
-    /// reversed to little-endian for the Windows Card Module ABI.
-    #[must_use]
-    pub const fn is_rsa(self) -> bool {
-        matches!(
-            self,
-            Self::RsaPssSha256(_)
-                | Self::RsaPssSha384(_)
-                | Self::RsaPssSha512(_)
-                | Self::RsaPkcs1Sha256(_)
-                | Self::RsaPkcs1Sha384(_)
-                | Self::RsaPkcs1Sha512(_)
-        )
-    }
-}
-
-/// Drive `request` against a prepared [`SigningKey`], returning raw card
-/// signature bytes.
-pub fn execute_local_sign<T: CardTransport>(
-    key: SigningKey<'_, T>,
-    request: LocalSignRequest,
-) -> Result<Vec<u8>, SignError<T::Error>> {
-    match request {
-        LocalSignRequest::RsaPssSha256(digest) => key
-            .sign_prehashed_sha256_rsa_pss(digest)
-            .map(Signature::into_bytes),
-        LocalSignRequest::RsaPssSha384(digest) => key
-            .sign_prehashed_sha384_rsa_pss(digest)
-            .map(Signature::into_bytes),
-        LocalSignRequest::RsaPssSha512(digest) => key
-            .sign_prehashed_sha512_rsa_pss(digest)
-            .map(Signature::into_bytes),
-        LocalSignRequest::RsaPkcs1Sha256(digest) => key
-            .sign_prehashed_sha256_rsa(digest)
-            .map(Signature::into_bytes),
-        LocalSignRequest::RsaPkcs1Sha384(digest) => key
-            .sign_prehashed_sha384_rsa(digest)
-            .map(Signature::into_bytes),
-        LocalSignRequest::RsaPkcs1Sha512(digest) => key
-            .sign_prehashed_sha512_rsa(digest)
-            .map(Signature::into_bytes),
-        LocalSignRequest::EcdsaP256Sha256(digest) => key
-            .sign_prehashed_sha256_ecdsa_p256(digest)
-            .map(Signature::into_bytes),
-        LocalSignRequest::EcdsaP384Sha256(digest) => key
-            .sign_prehashed_sha256_ecdsa(digest)
-            .map(Signature::into_bytes),
-        LocalSignRequest::EcdsaP384Sha384(digest) => key
-            .sign_prehashed_sha384_ecdsa(digest)
-            .map(Signature::into_bytes),
-    }
+        (_, ParsedSigningPadding::Pkcs1 { hash_name }) => (
+            resolve_explicit_hash_name(hash_name.as_deref(), alg_hash)?,
+            Padding::Default,
+        ),
+    };
+    let digest = UnvalidatedDigest::new(digest);
+    let alg = match (name, digest.len()) {
+        (Some("SHA1"), _) | (None, SHA1_LEN) => return Err(SCARD_E_UNSUPPORTED_FEATURE),
+        (Some("SHA256"), _) | (None, SHA256_LEN) => Sha2Alg::Sha256,
+        (Some("SHA384"), _) | (None, SHA384_LEN) => Sha2Alg::Sha384,
+        (Some("SHA512"), _) | (None, SHA512_LEN) => Sha2Alg::Sha512,
+        _ => return Err(SCARD_E_INVALID_PARAMETER),
+    };
+    let digest =
+        Sha2Digest::from_unvalidated(alg, digest).map_err(|_| SCARD_E_INVALID_PARAMETER)?;
+    PrehashedRequest::select(profile, mode, digest).ok_or(SCARD_E_INVALID_PARAMETER)
 }
 
 #[cfg(test)]
@@ -325,7 +118,7 @@ mod tests {
         RSA_3072_SIG_BYTES, SignOps as _, SignScheme,
     };
 
-    use super::{LocalSignRequest, SigningKeyProfile, execute_local_sign};
+    use super::{PrehashedRequest, SigningKeyProfile, parse};
     use crate::ParsedSigningPadding;
     use crate::ffi::{
         ALG_ID_NONE, CALG_SHA_256, CALG_SHA_384, CALG_SHA1, DWORD, SCARD_E_INVALID_PARAMETER,
@@ -450,7 +243,7 @@ mod tests {
         let sha384 = [DIGEST_FILL; SHA384_LEN];
 
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pss {
                     hash_name: String::from("SHA1"),
@@ -462,7 +255,7 @@ mod tests {
             Err(SCARD_E_UNSUPPORTED_FEATURE)
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pkcs1 {
                     hash_name: Some(String::from("SHA1")),
@@ -473,7 +266,7 @@ mod tests {
             Err(SCARD_E_UNSUPPORTED_FEATURE)
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pkcs1 { hash_name: None },
                 ALG_ID_NONE,
@@ -482,7 +275,7 @@ mod tests {
             Err(SCARD_E_UNSUPPORTED_FEATURE)
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pss {
                     hash_name: String::from("SHA256"),
@@ -494,7 +287,7 @@ mod tests {
             Err(SCARD_E_INVALID_PARAMETER)
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::EcP256,
                 &ParsedSigningPadding::Pkcs1 { hash_name: None },
                 ALG_ID_NONE,
@@ -503,7 +296,7 @@ mod tests {
             Err(SCARD_E_INVALID_PARAMETER)
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::EcP256,
                 &ParsedSigningPadding::Pkcs1 {
                     hash_name: Some(String::from("SHA256")),
@@ -515,18 +308,18 @@ mod tests {
             "explicit SHA256 with a 20-byte digest is an invalid parameter, not SHA-1 inference"
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::EcP384,
                 &ParsedSigningPadding::Pkcs1 { hash_name: None },
                 ALG_ID_NONE,
                 &sha256,
             ),
-            Ok(LocalSignRequest::EcdsaP384Sha256(Sha256::from_bytes(
+            Ok(PrehashedRequest::EcdsaP384Sha256(Sha256::from_bytes(
                 sha256
             )))
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::UnsupportedEc,
                 &ParsedSigningPadding::Pkcs1 { hash_name: None },
                 ALG_ID_NONE,
@@ -537,12 +330,28 @@ mod tests {
     }
 
     #[test]
+    fn pss_hash_disagreement_precedes_container_policy() {
+        assert_eq!(
+            parse(
+                SigningKeyProfile::Rsa { allow_pss: false },
+                &ParsedSigningPadding::Pss {
+                    hash_name: String::from("SHA384"),
+                    salt_len: SHA384_LEN,
+                },
+                CALG_SHA_256,
+                &[DIGEST_FILL; SHA384_LEN],
+            ),
+            Err(SCARD_E_INVALID_PARAMETER)
+        );
+    }
+
+    #[test]
     fn parse_validates_legacy_ai_hash_alg_identifiers() {
         let sha256 = [DIGEST_FILL; SHA256_LEN];
         let sha384 = [DIGEST_FILL; SHA384_LEN];
 
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pkcs1 { hash_name: None },
                 CALG_SHA1,
@@ -552,7 +361,7 @@ mod tests {
             "explicit CALG_SHA1 must not silently sign a SHA-256-sized buffer as SHA-256"
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pkcs1 { hash_name: None },
                 CALG_MD5_UNSUPPORTED,
@@ -561,7 +370,7 @@ mod tests {
             Err(SCARD_E_UNSUPPORTED_FEATURE)
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pkcs1 { hash_name: None },
                 CALG_SHA_256,
@@ -571,16 +380,16 @@ mod tests {
             "explicit CALG_SHA_256 must reject a mismatched digest length"
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pkcs1 { hash_name: None },
                 CALG_SHA_384,
                 &sha384,
             ),
-            Ok(LocalSignRequest::RsaPkcs1Sha384(Sha384::from_bytes(sha384)))
+            Ok(PrehashedRequest::RsaPkcs1Sha384(Sha384::from_bytes(sha384)))
         );
         assert_eq!(
-            LocalSignRequest::parse(
+            parse(
                 SigningKeyProfile::Rsa { allow_pss: true },
                 &ParsedSigningPadding::Pkcs1 {
                     hash_name: Some(String::from("SHA384")),
@@ -597,7 +406,7 @@ mod tests {
     fn organizational_auth_key_signs_inline_without_pso_hash() {
         let digest = [DIGEST_FILL; SHA256_LEN];
         let sig_bytes = vec![SIG_FILL; RSA_3072_SIG_BYTES];
-        let request = LocalSignRequest::parse(
+        let request = parse(
             SigningKeyProfile::Rsa { allow_pss: true },
             &ParsedSigningPadding::Pss {
                 hash_name: String::from("SHA256"),
@@ -626,12 +435,10 @@ mod tests {
             (mse, ok(Vec::new())),
             (inline_cds, ok(sig_bytes.clone())),
         ]);
-        let signed = execute_local_sign(
-            transport.authentication_key(SignScheme::Organizational),
-            request,
-        )
-        .expect("organizational auth signing succeeds inline");
-        assert_eq!(signed, sig_bytes);
+        let signed = request
+            .execute(transport.authentication_key(SignScheme::Organizational))
+            .expect("organizational auth signing succeeds inline");
+        assert_eq!(signed.into_bytes(), sig_bytes);
         assert!(transport.drained());
     }
 
@@ -639,7 +446,7 @@ mod tests {
     fn citizen_auth_key_uses_pso_hash_then_empty_pso_cds() {
         let digest = [DIGEST_FILL; SHA256_LEN];
         let sig_bytes = vec![SIG_FILL; ECDSA_P256_SIG_BYTES];
-        let request = LocalSignRequest::parse(
+        let request = parse(
             SigningKeyProfile::EcP256,
             &ParsedSigningPadding::Pkcs1 { hash_name: None },
             ALG_ID_NONE,
@@ -667,9 +474,10 @@ mod tests {
             (pso_hash, ok(Vec::new())),
             (pso_cds, ok(sig_bytes.clone())),
         ]);
-        let signed = execute_local_sign(transport.authentication_key(SignScheme::Citizen), request)
+        let signed = request
+            .execute(transport.authentication_key(SignScheme::Citizen))
             .expect("citizen P-256 auth signing succeeds");
-        assert_eq!(signed, sig_bytes);
+        assert_eq!(signed.into_bytes(), sig_bytes);
         assert!(transport.drained());
     }
 
@@ -678,7 +486,7 @@ mod tests {
         use ExpectedCommand::{Plain, VerifyOrganizationPin2};
         let digest = [DIGEST_FILL; SHA256_LEN];
         let sig_bytes = vec![SIG_FILL; ECDSA_P256_SIG_BYTES];
-        let request = LocalSignRequest::parse(
+        let request = parse(
             SigningKeyProfile::EcP256,
             &ParsedSigningPadding::Pkcs1 { hash_name: None },
             ALG_ID_NONE,
@@ -733,8 +541,11 @@ mod tests {
             .expect("valid synthetic PIN 2");
         let session = QualifiedSignSession::open(transport, SignScheme::Organizational, pin2)
             .expect("organizational qualified session opens");
-        let (transport, signed) = session.sign_once(|key| execute_local_sign(key, request));
-        assert_eq!(signed.expect("qualified signing succeeds"), sig_bytes);
+        let (transport, signed) = session.sign_once(|key| request.execute(key));
+        assert_eq!(
+            signed.expect("qualified signing succeeds").into_bytes(),
+            sig_bytes
+        );
         assert!(transport.drained());
     }
 }

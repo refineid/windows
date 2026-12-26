@@ -657,17 +657,12 @@ version = "26.12.26"
 name = "refineid-card-manager-core"
 version = "26.12.26"
 dependencies = [
- "const-oid",
- "refineid-apdu",
  "refineid-atr",
  "refineid-auth",
- "refineid-ber",
- "refineid-cms",
+ "refineid-card-ops",
  "refineid-dev-errors",
  "refineid-pace",
  "refineid-pcsc",
- "refineid-pkcs15",
- "zeroize",
 ]
 
 [[package]]
@@ -734,6 +729,7 @@ dependencies = [
  "refineid-apdu",
  "refineid-auth",
  "refineid-ber",
+ "refineid-card-ops",
  "refineid-cms",
  "refineid-digest",
  "refineid-pace",
@@ -842,7 +838,6 @@ dependencies = [
  "refineid-apdu",
  "refineid-atr",
  "refineid-pkcs15",
- "zeroize",
 ]
 
 [[package]]
