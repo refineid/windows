@@ -949,6 +949,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "refineid-rapp-requester"
+version = "26.12.26"
+dependencies = [
+ "getrandom",
+ "refineid-cms",
+ "refineid-doc-sign",
+ "refineid-rapp",
+ "refineid-remote",
+ "socket2",
+ "zeroize",
+]
+
+[[package]]
 name = "refineid-remote"
 version = "26.12.26"
 dependencies = [
@@ -1017,6 +1030,7 @@ dependencies = [
  "refineid-pcsc",
  "refineid-rapp",
  "refineid-rapp-core",
+ "refineid-rapp-requester",
  "refineid-remote",
  "refineid-windows-credential-store",
  "windows",

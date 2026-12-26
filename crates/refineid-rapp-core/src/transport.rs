@@ -15,7 +15,7 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::limits;
 pub use refineid_rapp::{BinaryFrame, FrameError};
@@ -29,7 +29,7 @@ const FRAME_COMPLETION_LIMIT: Duration =
     Duration::from_millis(refineid_rapp::SESSION_SILENCE_LIMIT_MS);
 
 /// Bytes in the frame length prefix of the byte-stream framing.
-const LENGTH_PREFIX_BYTES: usize = 2;
+const LENGTH_PREFIX_BYTES: usize = size_of::<u16>();
 
 /// Why a frame could not be moved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,10 +43,9 @@ pub enum TransportError {
     OversizedFrame,
     /// A blocking receive reached its deadline with no frame.
     TimedOut,
-    /// The peer refused a sent frame with the RAPP application error: on
-    /// BLE, the ATT error `0x80 Application Error` a Custodian answers to a
-    /// `CPace` step 1 it cannot admit (RAPP v26.11.2 section 4.2, "Busy
-    /// Refusal" item 2). The connection stays up.
+    /// The BLE custodian declined `CPace` step 1 with the ATT application
+    /// error defined for busy refusal (RAPP v26.12.26 section 4.2). Keep
+    /// the connection open to read the next pairing offer.
     Refused,
 }
 
@@ -80,6 +79,13 @@ pub trait FrameTransport {
     /// Fails distinctly on orderly EOF, channel failure, an oversized
     /// incoming frame, or the deadline.
     fn receive_frame(&mut self) -> Result<Vec<u8>, TransportError>;
+
+    /// Receive only if a frame has already started. Once started, the
+    /// caller’s absolute deadline bounds completion, even for a partial prefix.
+    ///
+    /// # Errors
+    /// Fails on an invalid frame or a closed or unusable channel.
+    fn pending_frame(&mut self, deadline: Instant) -> Result<Option<BinaryFrame>, TransportError>;
 
     /// Sets how long each later receive waits, and returns the deadline it
     /// replaces.
@@ -132,6 +138,17 @@ impl MemoryTransport {
 }
 
 impl FrameTransport for MemoryTransport {
+    fn pending_frame(&mut self, _deadline: Instant) -> Result<Option<BinaryFrame>, TransportError> {
+        use std::sync::mpsc::TryRecvError;
+        match self.receiver.try_recv() {
+            Ok(bytes) => BinaryFrame::reconstruct(bytes)
+                .map(Some)
+                .map_err(|_| TransportError::OversizedFrame),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(TransportError::Eof),
+        }
+    }
+
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), TransportError> {
         if frame.len() > limits::NOISE_MAX_MESSAGE {
             return Err(TransportError::OversizedFrame);
@@ -227,15 +244,45 @@ impl TcpFrameTransport {
 }
 
 impl FrameTransport for TcpFrameTransport {
+    fn pending_frame(&mut self, deadline: Instant) -> Result<Option<BinaryFrame>, TransportError> {
+        // The session owns the stream exclusively. Leave even a partial
+        // prefix in place for the one length-prefixed decoder.
+        self.stream
+            .set_nonblocking(true)
+            .map_err(|_| TransportError::Failed)?;
+        let peek = self.stream.peek(&mut [0u8; LENGTH_PREFIX_BYTES]);
+        self.stream
+            .set_nonblocking(false)
+            .map_err(|_| TransportError::Failed)?;
+        match peek {
+            Ok(0) => Err(TransportError::Eof),
+            Ok(_) => {
+                let previous = self
+                    .stream
+                    .read_timeout()
+                    .map_err(|_| TransportError::Failed)?;
+                let received = read_stream_frame(&mut PendingRead {
+                    stream: &mut self.stream,
+                    deadline,
+                });
+                self.stream
+                    .set_read_timeout(previous)
+                    .map_err(|_| TransportError::Failed)?;
+                BinaryFrame::reconstruct(received?)
+                    .map(Some)
+                    .map_err(|_| TransportError::OversizedFrame)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(_) => Err(TransportError::Failed),
+        }
+    }
+
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), TransportError> {
-        if frame.is_empty() || frame.len() > limits::NOISE_MAX_MESSAGE {
+        let length = u16::try_from(frame.len()).map_err(|_| TransportError::OversizedFrame)?;
+        if length == 0 || frame.len() > limits::NOISE_MAX_MESSAGE {
             return Err(TransportError::OversizedFrame);
         }
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "the length is bounded by the 65535-byte frame ceiling"
-        )]
-        let prefix = (frame.len() as u16).to_be_bytes();
+        let prefix = length.to_be_bytes();
         self.stream
             .write_all(&prefix)
             .and_then(|()| self.stream.write_all(frame))
@@ -243,16 +290,7 @@ impl FrameTransport for TcpFrameTransport {
     }
 
     fn receive_frame(&mut self) -> Result<Vec<u8>, TransportError> {
-        let mut began = None;
-        let mut prefix = [0u8; LENGTH_PREFIX_BYTES];
-        read_exact_classified(&mut self.stream, &mut prefix, &mut began)?;
-        let length = usize::from(u16::from_be_bytes(prefix));
-        if length == 0 {
-            return Err(TransportError::Failed);
-        }
-        let mut frame = vec![0u8; length];
-        read_exact_classified(&mut self.stream, &mut frame, &mut began)?;
-        Ok(frame)
+        read_stream_frame(&mut self.stream)
     }
 
     fn set_receive_deadline(&mut self, deadline: Duration) -> Result<Duration, TransportError> {
@@ -306,6 +344,38 @@ impl refineid_rapp::FrameTransport for TcpFrameTransport {
     }
 }
 
+/// Bound the entire pending frame, including a peer that trickles bytes.
+/// A partial frame cannot be resumed after this deadline. The caller ends
+/// the session on any error.
+struct PendingRead<'a> {
+    stream: &'a mut TcpStream,
+    deadline: Instant,
+}
+
+impl Read for PendingRead<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::other("pending frame deadline elapsed"));
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(buffer)
+    }
+}
+
+fn read_stream_frame(stream: &mut impl Read) -> Result<Vec<u8>, TransportError> {
+    let mut began = None;
+    let mut prefix = [0u8; LENGTH_PREFIX_BYTES];
+    read_exact_classified(stream, &mut prefix, &mut began)?;
+    let length = usize::from(u16::from_be_bytes(prefix));
+    if length == 0 {
+        return Err(TransportError::Failed);
+    }
+    let mut frame = vec![0u8; length];
+    read_exact_classified(stream, &mut frame, &mut began)?;
+    Ok(frame)
+}
+
 /// Reads exactly one buffer of a frame, classifying EOF, deadline, and
 /// failure. `began` holds when the frame's first byte arrived: before it,
 /// the receive deadline reports [`TransportError::TimedOut`] and nothing
@@ -313,9 +383,9 @@ impl refineid_rapp::FrameTransport for TcpFrameTransport {
 /// [`FRAME_COMPLETION_LIMIT`], and an end of stream truncates the frame
 /// (section 2.2.2).
 fn read_exact_classified(
-    stream: &mut TcpStream,
+    stream: &mut impl Read,
     buffer: &mut [u8],
-    began: &mut Option<std::time::Instant>,
+    began: &mut Option<Instant>,
 ) -> Result<(), TransportError> {
     let mut filled = 0;
     while filled < buffer.len() {
@@ -329,7 +399,7 @@ fn read_exact_classified(
             }
             Ok(count) => {
                 filled += count;
-                began.get_or_insert_with(std::time::Instant::now);
+                began.get_or_insert_with(Instant::now);
             }
             Err(error)
                 if error.kind() == std::io::ErrorKind::WouldBlock
@@ -356,13 +426,13 @@ fn read_exact_classified(
 )]
 mod tests {
     use std::net::{TcpListener, TcpStream};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::{FrameTransport, MemoryTransport, TcpFrameTransport, TransportError};
 
     #[test]
     fn memory_pair_moves_frames_both_ways() {
-        let (mut left, mut right) = MemoryTransport::pair("m-1", Duration::from_millis(200));
+        let (mut left, mut right) = MemoryTransport::pair("m-1", Duration::ZERO);
         left.send_frame(b"ping").unwrap();
         assert_eq!(right.receive_frame().unwrap(), b"ping");
         right.send_frame(b"pong").unwrap();
@@ -371,7 +441,7 @@ mod tests {
 
     #[test]
     fn memory_disconnect_is_orderly_eof() {
-        let (mut left, right) = MemoryTransport::pair("m-2", Duration::from_millis(50));
+        let (mut left, right) = MemoryTransport::pair("m-2", Duration::ZERO);
         drop(right);
         assert_eq!(left.receive_frame(), Err(TransportError::Eof));
     }
@@ -380,48 +450,94 @@ mod tests {
     fn tcp_framing_round_trips_and_reports_eof() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let deadline = Duration::from_millis(500);
+        let deadline = super::FRAME_COMPLETION_LIMIT;
         let client = TcpStream::connect(address).unwrap();
         let (server, _) = listener.accept().unwrap();
         let mut client = TcpFrameTransport::new(client, "t-1", deadline).unwrap();
         let mut server = TcpFrameTransport::new(server, "t-1", deadline).unwrap();
-        client.send_frame(&[0xAA; 300]).unwrap();
-        assert_eq!(server.receive_frame().unwrap(), vec![0xAA; 300]);
+        assert!(
+            server
+                .pending_frame(Instant::now() + deadline)
+                .unwrap()
+                .is_none()
+        );
+        // The smallest payload for which both prefix bytes must be decoded.
+        let payload = [u8::MAX; u8::MAX as usize + 1];
+        client.send_frame(&payload).unwrap();
+        assert_eq!(server.receive_frame().unwrap(), payload);
+        let queued = b"queued before close";
+        client.send_frame(queued).unwrap();
         drop(client);
+        // Wait for loopback delivery without consuming the frame.
+        server
+            .stream
+            .peek(&mut [0; super::LENGTH_PREFIX_BYTES])
+            .unwrap();
+        assert_eq!(
+            server
+                .pending_frame(Instant::now() + deadline)
+                .unwrap()
+                .unwrap()
+                .as_bytes(),
+            queued
+        );
         assert_eq!(server.receive_frame(), Err(TransportError::Eof));
     }
 
     #[test]
-    fn a_frame_that_has_begun_survives_a_receive_deadline() {
+    fn a_partial_prefix_cannot_block_signing_past_the_drain_budget() {
         use std::io::Write as _;
-
-        const DEADLINE: Duration = Duration::from_millis(50);
-        const STALL: Duration = Duration::from_millis(150);
-        const FIRST_PART: &[u8] = b"a frame ";
-        const SECOND_PART: &[u8] = b"in two parts";
-        let length = u16::try_from(FIRST_PART.len() + SECOND_PART.len()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (server, _) = listener.accept().unwrap();
-        let mut server = TcpFrameTransport::new(server, "t-2", DEADLINE).unwrap();
-        assert_eq!(server.receive_frame(), Err(TransportError::TimedOut));
-        client.write_all(&length.to_be_bytes()).unwrap();
-        client.write_all(FIRST_PART).unwrap();
-        let writer = std::thread::spawn(move || {
-            std::thread::sleep(STALL);
-            client.write_all(SECOND_PART).unwrap();
-            client
-        });
-        assert_eq!(
-            server.receive_frame().unwrap(),
-            [FIRST_PART, SECOND_PART].concat()
-        );
-        drop(writer.join().unwrap());
+        let mut server =
+            TcpFrameTransport::new(server, "partial", super::FRAME_COMPLETION_LIMIT).unwrap();
+        client.write_all(&[0]).unwrap();
+        server
+            .stream
+            .peek(&mut [0; super::LENGTH_PREFIX_BYTES])
+            .unwrap();
+        let timeout = server.stream.read_timeout().unwrap();
+        assert!(server.pending_frame(Instant::now()).is_err());
+        assert_eq!(server.stream.read_timeout().unwrap(), timeout);
     }
 
     #[test]
-    fn oversized_and_empty_frames_are_refused() {
-        let (mut left, _right) = MemoryTransport::pair("m-3", Duration::from_millis(50));
+    fn a_frame_that_has_begun_survives_a_receive_deadline() {
+        use std::io::{self, ErrorKind, Read};
+
+        // Script the deadline between prefix and payload. No sleep or
+        // assumption about the thread scheduler is needed.
+        const PAYLOAD: &[u8] = b"through a timeout";
+        struct Interrupted<'a>(Option<&'a [u8]>);
+        impl Read for Interrupted<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                match self.0.take() {
+                    None => {
+                        self.0 = Some(PAYLOAD);
+                        Err(ErrorKind::TimedOut.into())
+                    }
+                    Some(mut payload) => payload.read(buffer),
+                }
+            }
+        }
+        let mut began = None;
+        let mut prefix = [0; super::LENGTH_PREFIX_BYTES];
+        assert_eq!(
+            super::read_exact_classified(&mut Interrupted(None), &mut prefix, &mut began),
+            Err(TransportError::TimedOut)
+        );
+        let length = u16::try_from(PAYLOAD.len()).unwrap().to_be_bytes();
+        super::read_exact_classified(&mut length.as_slice(), &mut prefix, &mut began).unwrap();
+        assert_eq!(usize::from(u16::from_be_bytes(prefix)), PAYLOAD.len());
+        let mut decoded = [0; PAYLOAD.len()];
+        super::read_exact_classified(&mut Interrupted(None), &mut decoded, &mut began).unwrap();
+        assert_eq!(decoded, PAYLOAD);
+    }
+
+    #[test]
+    fn oversized_frames_are_refused() {
+        let (mut left, _right) = MemoryTransport::pair("m-3", Duration::ZERO);
         let oversized = vec![0u8; crate::limits::NOISE_MAX_MESSAGE + 1];
         assert_eq!(
             left.send_frame(&oversized),

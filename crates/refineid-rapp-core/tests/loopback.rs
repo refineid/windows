@@ -135,7 +135,10 @@ fn card_fingerprint() -> CertificateFingerprint {
 /// reader attached.
 fn card_present() -> CardStatusMessage {
     CardStatusMessage {
-        card: CardPresence::Present(card_fingerprint()),
+        card: CardPresence::Present(
+            card_fingerprint(),
+            refineid_rapp::RappSigningAvailability::Unavailable,
+        ),
         reader: CardReader::Absent,
     }
 }
@@ -625,6 +628,102 @@ fn progress_for_another_operation_is_not_shown() {
         OperationOutcome::Rejected(ResultError::UserCancelled)
     );
     assert!(seen.is_empty());
+}
+
+fn signing_report(availability: refineid_rapp::RappSigningAvailability) -> CardStatusMessage {
+    CardStatusMessage {
+        card: CardPresence::Present(card_fingerprint(), availability),
+        reader: CardReader::Absent,
+    }
+}
+
+const QUALIFIED_READ: CardOperation = CardOperation::ReadCertificate {
+    kind: refineid_rapp::CertificateKind::Signature,
+};
+
+#[test]
+fn signing_restrictions_reject_the_read_before_it_reaches_the_phone() {
+    use refineid_rapp::RappSigningAvailability;
+    for restriction in [
+        RappSigningAvailability::Unavailable,
+        RappSigningAvailability::Pin2ChangeRequired,
+    ] {
+        let mut requester = test_requester();
+        let (pair_id, proxy_pairing) = paired(&mut requester, &[ProfileName::DocumentSigning]);
+        let (requester_transport, proxy_transport) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+        let proxy = std::thread::spawn(move || {
+            let mut session = proxy_accept_session_with_card(
+                &proxy_pairing,
+                proxy_transport,
+                signing_report(restriction),
+            );
+            session.receive_close()
+        });
+        let mut session = requester.connect(pair_id, requester_transport).unwrap();
+        assert_eq!(
+            requester
+                .execute(&mut session, &QUALIFIED_READ, OPERATION_LIFETIME_MS)
+                .unwrap(),
+            OperationOutcome::Rejected(ResultError::CardError)
+        );
+        assert_eq!(session.signing_card(), None);
+        requester.disconnect(&mut session, CloseReason::UserDisconnect);
+        assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+    }
+}
+
+#[test]
+fn a_queued_withdrawal_is_observed_before_sending_a_qualified_read() {
+    let ready = signing_report(refineid_rapp::RappSigningAvailability::Available);
+    let mut requester = test_requester();
+    let (pair_id, proxy_pairing) = paired(&mut requester, &[ProfileName::DocumentSigning]);
+    let (requester_transport, proxy_transport) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let (sent, queued) = std::sync::mpsc::channel();
+    let proxy = std::thread::spawn(move || {
+        let mut session = proxy_accept_session_with_card(&proxy_pairing, proxy_transport, ready);
+        session.send(&TypedMessage::CardStatus(card_present()));
+        sent.send(()).unwrap();
+        session.receive_close()
+    });
+    let mut session = requester.connect(pair_id, requester_transport).unwrap();
+    queued.recv_timeout(DEADLINE).unwrap();
+    requester.keep_alive(&mut session).unwrap();
+    assert_eq!(session.signing_card(), Some(card_fingerprint()));
+    assert_eq!(
+        requester
+            .execute(&mut session, &QUALIFIED_READ, OPERATION_LIFETIME_MS)
+            .unwrap(),
+        OperationOutcome::Rejected(ResultError::CardError)
+    );
+    assert_eq!(session.signing_card(), None);
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+}
+
+#[test]
+fn a_returning_offer_does_not_revive_a_pending_qualified_read() {
+    let ready = signing_report(refineid_rapp::RappSigningAvailability::Available);
+    let mut requester = test_requester();
+    let (pair_id, proxy_pairing) = paired(&mut requester, &[ProfileName::DocumentSigning]);
+    let (requester_transport, proxy_transport) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let proxy = std::thread::spawn(move || {
+        let mut session = proxy_accept_session_with_card(&proxy_pairing, proxy_transport, ready);
+        let request = session.receive_request();
+        session.send(&TypedMessage::CardStatus(card_present()));
+        session.send(&TypedMessage::CardStatus(ready));
+        session.send(&TypedMessage::OperationResult(
+            OperationResultMessage::completed(
+                request.operation_id,
+                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
+            ),
+        ));
+    });
+    let mut session = requester.connect(pair_id, requester_transport).unwrap();
+    let outcome = requester
+        .execute(&mut session, &QUALIFIED_READ, OPERATION_LIFETIME_MS)
+        .unwrap();
+    proxy.join().unwrap();
+    assert_eq!(outcome, OperationOutcome::Lost);
 }
 
 #[test]
@@ -1428,6 +1527,10 @@ struct StepOneRefusal {
 }
 
 impl FrameTransport for StepOneRefusal {
+    fn pending_frame(&mut self, deadline: Instant) -> Result<Option<BinaryFrame>, TransportError> {
+        self.transport.pending_frame(deadline)
+    }
+
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), TransportError> {
         if self.refusing {
             return Err(TransportError::Refused);

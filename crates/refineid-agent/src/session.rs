@@ -585,7 +585,7 @@ fn follow_card(
     card_checked: &mut Option<CertificateFingerprint>,
 ) {
     if let Some(CardStatusMessage {
-        card: CardPresence::Present(fingerprint),
+        card: CardPresence::Present(fingerprint, _),
         ..
     }) = session.card_status()
         && *card_checked != Some(fingerprint)

@@ -412,6 +412,31 @@ impl BleLink {
 }
 
 impl FrameTransport for BleLink {
+    fn pending_frame(&mut self, deadline: Instant) -> Result<Option<BinaryFrame>, TransportError> {
+        use std::sync::mpsc::TryRecvError;
+        // The indication handler publishes completion under this same lock.
+        // Never hold it while waiting for the rest of a fragmented report.
+        let state = self
+            .reassembly
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let arrival = match self.arrivals.try_recv() {
+            Ok(arrival) => arrival,
+            Err(TryRecvError::Disconnected) => return Err(TransportError::Eof),
+            Err(TryRecvError::Empty) if state.refused => return Err(TransportError::Failed),
+            Err(TryRecvError::Empty) if state.reassembler.is_idle() => return Ok(None),
+            Err(TryRecvError::Empty) => {
+                drop(state);
+                self.arrivals
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|_| TransportError::Failed)?
+            }
+        };
+        BinaryFrame::reconstruct(arrival.map_err(|_| TransportError::Failed)?)
+            .map(Some)
+            .map_err(|_| TransportError::OversizedFrame)
+    }
+
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), TransportError> {
         if frame.len() > limits::NOISE_MAX_MESSAGE {
             return Err(TransportError::OversizedFrame);
@@ -513,22 +538,19 @@ fn indication_handler(
             };
             let value = args.CharacteristicValue()?;
             let delivered = attribute_value(&value, ATTRIBUTE_VALUE_LIMIT)?;
-            let outcome = {
-                let mut state = reassembly.lock().unwrap_or_else(PoisonError::into_inner);
-                if state.refused {
-                    return Ok(());
+            let mut state = reassembly.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.refused {
+                return Ok(());
+            }
+            let outcome = match delivered {
+                AttributeValue::Within(fragment) => {
+                    let now = state.now_ms();
+                    let capacity = state.capacity.bytes();
+                    state.reassembler.receive(&fragment, capacity, now)
                 }
-                let outcome = match delivered {
-                    AttributeValue::Within(fragment) => {
-                        let now = state.now_ms();
-                        let capacity = state.capacity.bytes();
-                        state.reassembler.receive(&fragment, capacity, now)
-                    }
-                    AttributeValue::Oversized(_) => Err(BleSarError::FragmentOverCapacity),
-                };
-                state.refused = outcome.is_err();
-                outcome
+                AttributeValue::Oversized(_) => Err(BleSarError::FragmentOverCapacity),
             };
+            state.refused = outcome.is_err();
             // The receiver may have gone with the link; nothing is owed then.
             match outcome {
                 Ok(Some(frame)) => {
@@ -539,6 +561,7 @@ fn indication_handler(
                     let _ = arrivals.send(Err(error));
                 }
             }
+            drop(state);
             Ok(())
         },
     )
