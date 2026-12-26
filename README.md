@@ -8,11 +8,12 @@ Microsoft Card Module ABI and connects the Windows Base Smart Card CSP/KSP
 stack to a FINEID card through PC/SC.
 
 ```text
-Edge / Chrome / VPN / RDP                   Firefox / Thunderbird
+Edge / Chrome / VPN / RDP                    Firefox / Thunderbird
+Firefox x64 (OS Client Certs)                   (direct PKCS#11)
             |                                         |
  Microsoft Base CSP/KSP                               |
-            |                                    PKCS#11 ABI
- refineid_minidriver.dll                           refineid_pkcs11.dll
+            |                                         |
+ refineid_minidriver.dll                     refineid_pkcs11.dll
             \                                         /
              +───────────────+───────────────────────+
                              |
@@ -113,17 +114,37 @@ the source revision and GitHub Actions run.
 
 ### Firefox
 
-Native Windows ARM64 Firefox 162.0.2 needs a PKCS#11 module for card
-sign-in. Mozilla [excludes the Windows certificate bridge on ARM64](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/certverifier/NSSCertDBTrustDomain.cpp#L1683-L1696).
-Changing `security.osclientcerts.autoload` cannot enable it there. On
-x64 the bridge is available. The steps below use RefineID directly.
+#### Native x64 Firefox on Windows x64
+
+Install the x64 Card Driver MSI and insert an activated card in a contact
+reader. Try [DVV authentication](https://dvv.fineid.fi/en/authentication)
+with Firefox's default settings. The built-in OS Client Certs bridge uses
+the Windows certificate store and the RefineID minidriver.
+
+On Windows 11 x64 with Firefox 162.0.2 and an ACS ACR39U, an ECC citizen
+card worked on Suomi.fi and DVV. An RSA organizational test card also
+worked on DVV. Neither card needed RefineID PKCS#11 registration.
+
+**After a card swap**, if Firefox offers no certificate, first check
+that the new authentication certificate appears in the current user's
+Personal store (`certmgr.msc`). In the organizational card test, Windows
+published the certificates after a Certificate Propagation service
+restart. Opening another private window still failed. Fully exiting
+Firefox and reopening it then allowed sign-in. [Windows #73](https://github.com/refineid/windows/issues/73)
+tracks first-attempt failures and the separate 32-bit Firefox test.
+
+#### Native ARM64 Firefox
+
+Register the RefineID PKCS#11 module once per profile.
+[Firefox 162.0.2 excludes Windows ARM64 from OS Client Certs](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/certverifier/NSSCertDBTrustDomain.cpp#L1683-L1696).
+Changing `security.osclientcerts.autoload` cannot enable it there.
 
 The Card Driver MSI installs the native PKCS#11 module in
 `C:\Program Files\RefineID\refineid_pkcs11.dll`. Use Firefox of the same
 architecture as the module. In Firefox Settings, open **Privacy & Security
 → Certificates → Security Devices → Load**. Enter `RefineID` and select
-the installed DLL. Register it once per profile. Insert a card and check
-that a token appears under **RefineID** before starting sign-in.
+the installed DLL. Insert a card and check that a token appears under
+**RefineID** before starting sign-in.
 
 You can leave Firefox open during upgrades. It uses the new module the next
 time it starts. Before uninstalling, select
