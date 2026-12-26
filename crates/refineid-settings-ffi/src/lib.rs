@@ -360,11 +360,12 @@ pub extern "C" fn refineid_settings_card_in_a_reader() -> bool {
     catch_unwind(card_in_a_reader).unwrap_or(false)
 }
 
-/// Probe whether this machine has a usable local FINEID card stack.
+/// Check the optional Windows Card Module and physical reader inventory.
 ///
 /// `ready` means the minidriver is registered and a reader is present;
-/// `driver_not_installed` means the machine has no FINEID minidriver;
-/// `no_reader` means the minidriver exists but no reader is enumerated.
+/// `driver_not_installed` means there is no `RefineID` registration;
+/// `no_reader` means the minidriver exists but no physical slot is present;
+/// `unknown` means Windows could not complete the check.
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_settings_detect_local_card_support() -> *mut c_char {
     reply_json(|| Ok(detect_local_card_support()))
@@ -374,11 +375,15 @@ fn detect_local_card_support() -> LocalCardSupportReport {
     match refineid_windows_driver_probe::detect() {
         LocalCardSupport::Ready { reader_count } => LocalCardSupportReport {
             state: "ready",
-            reader_count: Some(reader_count),
+            reader_count: Some(reader_count.get()),
         },
         LocalCardSupport::NoReader => LocalCardSupportReport {
             state: "no_reader",
             reader_count: Some(0),
+        },
+        LocalCardSupport::Unknown => LocalCardSupportReport {
+            state: "unknown",
+            reader_count: None,
         },
         LocalCardSupport::DriverNotInstalled => LocalCardSupportReport {
             state: "driver_not_installed",

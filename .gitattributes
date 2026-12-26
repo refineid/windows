@@ -5,6 +5,7 @@
 * text=auto eol=lf
 
 # Binary assets: never line-ending normalized.
+*.pdf binary
 *.png binary
 *.ico binary
 *.dll binary

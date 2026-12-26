@@ -31,7 +31,8 @@ const PATH_SEPARATOR: char = '\\';
 
 /// Whether a registration's card module value `value` names the Card
 /// Module: its file name, bare or at the end of a path, in any case.
-fn names_card_module(value: &str) -> bool {
+#[must_use]
+pub fn names_card_module(value: &str) -> bool {
     value
         .rsplit(PATH_SEPARATOR)
         .next()
