@@ -41,6 +41,7 @@
                 >
                     <InfoBar.ActionButton>
                         <Button
+                            x:Name="GetDriversButton"
                             x:Uid="GetDriversButton"
                             AutomationProperties.AutomationId="GetDriversButton"
                             Click="GetDriversButton_Click"
