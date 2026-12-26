@@ -15,7 +15,7 @@ refineid-pace.workspace = true
 refineid-pcsc.workspace = true
 refineid-rapp.workspace = true
 refineid-rapp-core.workspace = true
-refineid-remote.workspace = true
+refineid-rapp-requester.workspace = true
 refineid-windows-credential-store.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -26,6 +26,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+refineid-remote.workspace = true
 refineid-doc-sign = { workspace = true, features = ["testkit"] }
 
 [lints]

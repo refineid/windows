@@ -230,7 +230,10 @@ fn test_mock_proxy_pairing_and_card_operations() {
     assert_eq!(
         session.card_status(),
         Some(CardStatusMessage {
-            card: CardPresence::Present(CertificateFingerprint::of_certificate(&der)),
+            card: CardPresence::Present(
+                CertificateFingerprint::of_certificate(&der),
+                refineid_rapp::RappSigningAvailability::Available
+            ),
             reader: CardReader::Absent,
         })
     );

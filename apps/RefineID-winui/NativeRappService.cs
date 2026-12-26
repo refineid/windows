@@ -60,7 +60,7 @@ internal static partial class NativeRappService
     private static partial nint ForgetPairingsNative();
 
     [LibraryImport(Library, EntryPoint = "refineid_rapp_end_pairing")]
-    private static partial void EndPairingNative(ulong handle);
+    private static partial nint EndPairingNative(ulong handle);
 
     [LibraryImport(Library, EntryPoint = "refineid_rapp_read_card")]
     private static partial nint ReadCardNative(ulong handle);
@@ -127,7 +127,7 @@ internal static partial class NativeRappService
         );
 
     /// <summary>Releases the handle and its background resources.</summary>
-    internal static void EndPairing(ulong handle) => EndPairingNative(handle);
+    internal static void EndPairing(ulong handle) => StringFree(EndPairingNative(handle));
 
     /// <summary>Connects to the paired card and reads its public status, identity, and certificate.</summary>
     internal static CardReading ReadCard(ulong handle) =>

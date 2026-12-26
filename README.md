@@ -343,8 +343,7 @@ restarts; the script says when that is needed.
 ## Remote authorization (RAPP)
 
 `crates/refineid-rapp-core` implements the requester role of the Remote
-Authorization Proxy Protocol, RAPP v26.11.2 (specified in refineid-core
-`doc/protocols/rapp-v26.11.2.md`), through the `refineid_rapp` engine.
+Authorization Proxy Protocol, [RAPP v26.12.26](core/Documentation/protocols/rapp-v26.12.26.md), through the `refineid_rapp` engine.
 RAPP lets this Windows machine use an identity card held by the holder's
 phone: pairing takes the six-character code the phone shows (`CPace`,
 then `Noise_XXpsk3`), every session is a mutually authenticated
@@ -360,6 +359,14 @@ message of the next one. The crate carries the stream transport
 `fi.refineid.stream`; `refineid-rapp-ble` carries `fi.refineid.rapp.ble`.
 `refineid-rapp-cli` is the development requester and mock custodian. The
 phone-side custodians live in their own platform repositories.
+
+WinUI enables phone signing only when the paired phone reports signing
+available for the displayed card on a live session. The browser identity
+grace period does not apply to signing. A required PIN 2 change leaves
+PIN 1 authentication and document verification available. The signing
+session reads the qualified certificate before asking for a signature.
+If the phone withdraws signing or changes cards, Core discards that
+selection even if the same card returns.
 
 ## Accessibility and UI Automation (UIA)
 

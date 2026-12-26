@@ -60,7 +60,7 @@ internal sealed partial class MainPage : Page
     private readonly List<string> queuedDocuments = [];
 
     private LocalCardSnapshot? localCard;
-    private string? remoteHolder;
+    private RemoteIdentity? remoteIdentity;
     private string? contactlessReaderWithoutCan;
     private bool hasPairing;
     private string? selectedReader;
@@ -140,6 +140,10 @@ internal sealed partial class MainPage : Page
 #endif
                 await this.RunRemoteCardAsync(quiet).ConfigureAwait(true);
             }
+            else if (this.hasPairing)
+            {
+                await this.RunRemoteCardAsync(quiet: true).ConfigureAwait(true);
+            }
         }
         catch (Exception error)
         {
@@ -175,6 +179,8 @@ internal sealed partial class MainPage : Page
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
         this.isLoaded = false;
+        this.pairingGeneration++;
+        this.ReleaseRemoteIdentity();
         this.inspectionGeneration++;
         this.cardPollTimer.Stop();
         this.CancelOutcomeAutoClear();
@@ -404,7 +410,7 @@ internal sealed partial class MainPage : Page
         if (dialog.PairedHandle is ulong pairedHandle)
         {
             ulong generation = ++this.pairingGeneration;
-            this.remoteHolder = null;
+            this.ReleaseRemoteIdentity();
             this.hasPairing = true;
             this.RefreshUi();
             await this.ReadPairedCardAsync(pairedHandle, quiet: false, generation)
@@ -429,7 +435,8 @@ internal sealed partial class MainPage : Page
                 return;
             }
 
-            this.remoteHolder = reading.Identity.DisplayName;
+            this.ReleaseRemoteIdentity();
+            this.remoteIdentity = new RemoteIdentity(handle, reading.Identity.DisplayName);
             this.StatusInfoBar.IsOpen = false;
             this.RefreshUi();
         }
@@ -458,7 +465,44 @@ internal sealed partial class MainPage : Page
                 this.SetBusy(false);
             }
 
-            NativeRappService.EndPairing(handle);
+            if (this.remoteIdentity?.Handle != handle)
+            {
+                NativeRappService.EndPairing(handle);
+            }
+        }
+    }
+
+    private void ReleaseRemoteIdentity()
+    {
+        if (this.remoteIdentity is RemoteIdentity identity)
+        {
+            this.remoteIdentity = null;
+            NativeRappService.EndPairing(identity.Handle);
+        }
+    }
+
+    // Poll reads the watch snapshot under a native lock. It never contacts the phone.
+    private void RefreshSigningOffer()
+    {
+        if (this.remoteIdentity is not RemoteIdentity identity)
+        {
+            return;
+        }
+
+        bool available;
+        try
+        {
+            available = NativeRappService.PollPairing(identity.Handle).SigningAvailable;
+        }
+        catch (Exception error) when (error is NativeRappException or JsonException)
+        {
+            available = false;
+        }
+
+        if (identity.SigningAvailable != available)
+        {
+            this.remoteIdentity = identity with { SigningAvailable = available };
+            this.RefreshUi();
         }
     }
 
@@ -492,7 +536,7 @@ internal sealed partial class MainPage : Page
         {
             await Task.Run(NativeRappService.ForgetPairings).ConfigureAwait(true);
             this.StatusInfoBar.IsOpen = false;
-            this.remoteHolder = null;
+            this.ReleaseRemoteIdentity();
             this.hasPairing = false;
             this.RefreshUi();
             if (this.isLoaded && ReferenceEquals(this.Frame?.Content, this))
@@ -658,6 +702,7 @@ internal sealed partial class MainPage : Page
             return;
         }
 
+        this.RefreshSigningOffer();
         this.checkingLocalCard = true;
         try
         {
@@ -1440,6 +1485,7 @@ internal sealed partial class MainPage : Page
     )]
     private async void SignDocuments_Click(object sender, RoutedEventArgs args)
     {
+        this.RefreshSigningOffer();
         if (
             this.documentBusy
             || this.modalDialogOpen
@@ -1980,7 +2026,7 @@ internal sealed partial class MainPage : Page
             return false;
         }
 
-        return this.remoteHolder is not null;
+        return this.remoteIdentity is { SigningAvailable: true };
     }
 
     private void SetIdentityDisplay(string text, Brush? foreground, bool interactive)
@@ -2066,10 +2112,10 @@ internal sealed partial class MainPage : Page
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }
-        else if (this.remoteHolder is not null)
+        else if (this.remoteIdentity is RemoteIdentity identity)
         {
             this.SetIdentityDisplay(
-                this.remoteHolder,
+                identity.DisplayName,
                 LookupBrush("TextFillColorPrimaryBrush"),
                 interactive: false
             );
@@ -2210,4 +2256,10 @@ internal sealed partial class MainPage : Page
         this.StatusInfoBar.Message = message;
         this.StatusInfoBar.IsOpen = true;
     }
+
+    private sealed record RemoteIdentity(
+        ulong Handle,
+        string DisplayName,
+        bool SigningAvailable = false
+    );
 }

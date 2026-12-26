@@ -58,8 +58,18 @@ impl CardSighting {
     /// back of the clock stretches the offer by less than one grace.
     #[must_use]
     pub fn stands_for(&self, certificate: &OwnedCert, now_ms: u64) -> bool {
-        CertificateFingerprint::of_certificate(&certificate.to_der()) == self.fingerprint
-            && !self.lapsed_at(now_ms)
+        self.stands_for_fingerprint(
+            CertificateFingerprint::of_certificate(&certificate.to_der()),
+            now_ms,
+        )
+    }
+
+    pub(crate) fn stands_for_fingerprint(
+        &self,
+        fingerprint: CertificateFingerprint,
+        now_ms: u64,
+    ) -> bool {
+        fingerprint == self.fingerprint && !self.lapsed_at(now_ms)
     }
 
     /// Whether this sighting can bound no offer at `now_ms`: the grace has

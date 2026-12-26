@@ -360,10 +360,27 @@ pub fn offer_stands<S: PairingStore + ?Sized>(
     certificate: &OwnedCert,
     now_ms: u64,
 ) -> bool {
+    fingerprint_offer_stands(
+        store,
+        pair_id,
+        refineid_rapp::CertificateFingerprint::of_certificate(&certificate.to_der()),
+        now_ms,
+    )
+}
+
+/// Check a fingerprint already computed when decoding the certificate.
+/// This grace applies only to browser identity, never to document signing.
+#[must_use]
+pub fn fingerprint_offer_stands<S: PairingStore + ?Sized>(
+    store: &S,
+    pair_id: PairId,
+    fingerprint: refineid_rapp::CertificateFingerprint,
+    now_ms: u64,
+) -> bool {
     store.get(pair_id).is_ok_and(PairingRecord::serves)
         && store
             .card_sighting(pair_id)
-            .is_some_and(|sighting| sighting.stands_for(certificate, now_ms))
+            .is_some_and(|sighting| sighting.stands_for_fingerprint(fingerprint, now_ms))
 }
 
 /// What the revocation notice leaves of `records` at `now_ms`: a revoked

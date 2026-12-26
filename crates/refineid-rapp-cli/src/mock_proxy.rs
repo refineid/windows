@@ -158,15 +158,36 @@ impl MockProxyOptions {
         })
     }
 
+    /// Use the same retry evidence for the advertised offer and its execution.
+    fn retry_allowed(&self, slot: PinSlot) -> bool {
+        let remaining = match slot {
+            PinSlot::Pin1 => self.pin1_attempts,
+            PinSlot::Pin2 => self.pin2_attempts,
+        };
+        let Some(retries) = PinRetries::from_nibble(remaining) else {
+            return false;
+        };
+        let status = PinStatus::Remaining(retries);
+        let scheme = PinReferenceScheme::Citizen;
+        check_retry_floor_with_scheme(slot.into(), status, scheme).is_ok()
+            && !reports_no_tries_left(status, scheme)
+    }
+
     /// The card status every session reports. The mock phone reads cards
     /// over NFC only, so it reports no card reader (section 8.4 item 1).
     fn card_status(&self) -> CardStatusMessage {
         let card = if self.card_absent {
             CardPresence::Absent
         } else {
-            CardPresence::Present(CertificateFingerprint::of_certificate(
-                &self.certificate.to_der(),
-            ))
+            let signing = if self.retry_allowed(PinSlot::Pin2) {
+                refineid_rapp::RappSigningAvailability::Available
+            } else {
+                refineid_rapp::RappSigningAvailability::Unavailable
+            };
+            CardPresence::Present(
+                CertificateFingerprint::of_certificate(&self.certificate.to_der()),
+                signing,
+            )
         };
         CardStatusMessage {
             card,
@@ -987,19 +1008,13 @@ fn execute(
             .operations
             .finish_failure(operation_id, ProxyFailure::CardError));
     }
-    let (slot, remaining) = match operation {
+    let slot = match operation {
         CardOperation::BrowserAuthenticate { .. } | CardOperation::WebEidAuthenticate { .. } => {
-            (PinSlot::Pin1, options.pin1_attempts)
+            PinSlot::Pin1
         }
-        _ => (PinSlot::Pin2, options.pin2_attempts),
+        _ => PinSlot::Pin2,
     };
-    let status = PinRetries::from_nibble(remaining).map_or(PinStatus::NoInfo, PinStatus::Remaining);
-    // At zero tries the card would answer for itself, and a blocked PIN is
-    // a RAPP `retry_floor` result on the wire: this mock has no card to ask.
-    let scheme = PinReferenceScheme::Citizen;
-    if check_retry_floor_with_scheme(slot.into(), status, scheme).is_err()
-        || reports_no_tries_left(status, scheme)
-    {
+    if !options.retry_allowed(slot) {
         println!("refusing {operation:?}: the retry floor");
         return Ok(session
             .operations

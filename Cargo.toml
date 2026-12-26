@@ -53,6 +53,7 @@ refineid-pcsc = { path = "core/crates/pcsc" }
 refineid-pkcs11 = { path = "core/crates/pkcs11", default-features = false }
 refineid-pkcs15 = { path = "core/crates/pkcs15" }
 refineid-rapp = { path = "core/crates/rapp" }
+refineid-rapp-requester = { path = "core/crates/rapp-requester" }
 refineid-remote = { path = "core/crates/remote" }
 refineid-sign = { path = "core/crates/sign" }
 

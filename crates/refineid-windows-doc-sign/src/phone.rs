@@ -8,7 +8,7 @@
 //! builds, checks and finishes the documents; this module carries its
 //! two calls over the paired phone's session: `read_certificate` with
 //! kind `signature`, then `sign_document` for one document or
-//! `batch_sign_documents` for several (RAPP v26.10.29 section 9.3). The
+//! `batch_sign_documents` for several (RAPP v26.12.26 section 9.3). The
 //! session is this computer's own requester over the stream transport,
 //! dialled from the DNS-SD session record the phone advertises.
 //!
@@ -18,36 +18,25 @@
 use core::fmt;
 use std::time::Duration;
 
-use refineid_doc_sign::remote::{
-    PhoneDocumentOutcome, PhoneRefusal, PhoneSignOptions, PhoneSigningBatch, RemoteSigner,
-    UnvalidatedPhoneCertificate, UnvalidatedPhoneSignature, sign_on_phone,
-};
+use refineid_doc_sign::remote::{PhoneDocumentOutcome, PhoneRefusal, PhoneSignOptions};
 use refineid_doc_sign::service::SignErrorKind;
 use refineid_pcsc::{PcscBackend, ReaderBackend as _};
-use refineid_rapp::ContainedFiles;
 use refineid_rapp_core::engine::{
     AdmissionError, OperationOutcome, Requester, RequesterConfig, Session, SessionError,
 };
 use refineid_rapp_core::ids::PairId;
-use refineid_rapp_core::message::{CloseReason, ResultError};
-use refineid_rapp_core::operations::{
-    CardKeyProfile, CardOperation, CardOperationResult, CertificateKind, SignatureAlgorithm,
-};
+use refineid_rapp_core::message::CloseReason;
+use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
 use refineid_rapp_core::profiles::ProfileName;
 use refineid_rapp_core::store::{PairingRecord, PairingStore as _};
 use refineid_rapp_core::stream::{DialCause, StreamError, dial_session};
 use refineid_rapp_core::transport::TcpFrameTransport;
-use refineid_remote::{RemoteKeyProfile, RemoteSignatureAlgorithm};
+use refineid_rapp_requester::phone_sign::{PhoneLink, refusal_of_result, sign_with_link};
 use refineid_windows_credential_store::{CredentialStoreError, ProtectedPairingStore};
 
 /// One DNS-SD browse for the phone's session service, as the `WinUI`
 /// bridge browses before a card read.
 const SESSION_BROWSE_WINDOW: Duration = Duration::from_millis(3_000);
-
-/// The lifetime of a signing operation: the holder's consent and PIN 2
-/// entry on the phone (RAPP v26.10.29 section 8.1), as the `WinUI` bridge
-/// bounds its card reads.
-const SIGNING_OPERATION_LIFETIME_MS: u64 = 300_000;
 
 /// Where a signing runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,15 +127,6 @@ impl fmt::Display for PhoneLinkError {
 
 impl core::error::Error for PhoneLinkError {}
 
-/// One RAPP operation against the paired phone.
-pub trait PhoneLink {
-    /// Run `operation` and return the phone's result.
-    ///
-    /// # Errors
-    /// [`PhoneLinkError`] when no result arrives.
-    fn run(&mut self, operation: &CardOperation) -> Result<CardOperationResult, PhoneLinkError>;
-}
-
 /// The paired phone over its session: opened on the first operation,
 /// held for the next, closed on drop.
 pub struct PairedPhoneLink {
@@ -207,6 +187,12 @@ impl PairedPhoneLink {
 }
 
 impl PhoneLink for PairedPhoneLink {
+    type Error = PhoneLinkError;
+
+    fn classify_refusal(error: &Self::Error) -> PhoneRefusal {
+        refusal_of(error)
+    }
+
     fn run(&mut self, operation: &CardOperation) -> Result<CardOperationResult, PhoneLinkError> {
         self.session()?;
         let Some(session) = self.session.as_mut() else {
@@ -214,7 +200,11 @@ impl PhoneLink for PairedPhoneLink {
         };
         match self
             .requester
-            .execute(session, operation, SIGNING_OPERATION_LIFETIME_MS)
+            .execute(
+                session,
+                operation,
+                refineid_rapp::DEFAULT_OPERATION_LIFETIME_MS,
+            )
             .map_err(PhoneLinkError::Admission)?
         {
             OperationOutcome::Completed(result) => Ok(result),
@@ -229,148 +219,6 @@ impl Drop for PairedPhoneLink {
             self.requester
                 .disconnect(&mut session, CloseReason::UserDisconnect);
         }
-    }
-}
-
-/// [`RemoteSigner`] over a [`PhoneLink`], keeping the link's own
-/// account of a refusal for the message.
-#[derive(Debug)]
-pub struct PhoneSigner<Link> {
-    /// The phone.
-    link: Link,
-    /// Why the last operation ended without a result.
-    cause: Option<PhoneLinkError>,
-}
-
-impl<Link: PhoneLink> PhoneSigner<Link> {
-    /// A signer over `link`.
-    pub const fn new(link: Link) -> Self {
-        Self { link, cause: None }
-    }
-
-    /// Run `operation`; a failure is kept as the cause and answered as
-    /// its refusal.
-    fn run(&mut self, operation: &CardOperation) -> Result<CardOperationResult, PhoneRefusal> {
-        self.link.run(operation).map_err(|error| {
-            let refusal = refusal_of(&error);
-            self.cause = Some(error);
-            refusal
-        })
-    }
-}
-
-impl<Link: PhoneLink> RemoteSigner for PhoneSigner<Link> {
-    fn signature_certificate(&mut self) -> Result<UnvalidatedPhoneCertificate, PhoneRefusal> {
-        match self.run(&CardOperation::ReadCertificate {
-            kind: CertificateKind::Signature,
-        })? {
-            CardOperationResult::Certificate(der) => Ok(UnvalidatedPhoneCertificate::from_der(der)),
-            CardOperationResult::Inspection(_)
-            | CardOperationResult::Identity(_)
-            | CardOperationResult::Signature(_)
-            | CardOperationResult::Signatures(_) => Err(PhoneRefusal::PhoneFailed),
-        }
-    }
-
-    fn sign(
-        &mut self,
-        batch: &PhoneSigningBatch,
-    ) -> Result<Vec<UnvalidatedPhoneSignature>, PhoneRefusal> {
-        let several = batch.documents().len() > 1;
-        // A package among several documents has no RAPP form (section
-        // 9.3), and core asks for none: the batch is refused unsigned.
-        let operation = operation_for(batch).ok_or(PhoneRefusal::PhoneFailed)?;
-        match (several, self.run(&operation)?) {
-            (false, CardOperationResult::Signature(signature)) => {
-                Ok(vec![UnvalidatedPhoneSignature::from_bytes(signature)])
-            }
-            (true, CardOperationResult::Signatures(signatures)) => Ok(signatures
-                .into_iter()
-                .map(UnvalidatedPhoneSignature::from_bytes)
-                .collect()),
-            (
-                _,
-                CardOperationResult::Inspection(_)
-                | CardOperationResult::Identity(_)
-                | CardOperationResult::Certificate(_)
-                | CardOperationResult::Signature(_)
-                | CardOperationResult::Signatures(_),
-            ) => Err(PhoneRefusal::PhoneFailed),
-        }
-    }
-}
-
-/// The RAPP operation that signs `batch`: `sign_document` for one
-/// document, with a package's files as `contained_files` in container
-/// order, `batch_sign_documents` for several single documents, with the
-/// batch's key profile, algorithm, names and digests unchanged and in
-/// order. `None` for a package among several documents, which RAPP
-/// v26.11.2 section 9.3 does not carry, or a package whose files RAPP
-/// refuses to name.
-fn operation_for(batch: &PhoneSigningBatch) -> Option<CardOperation> {
-    let key_profile = key_profile(batch.key_profile());
-    let algorithm = algorithm(batch.algorithm());
-    match batch.documents() {
-        [document] => Some(CardOperation::SignDocument {
-            document_name: refineid_rapp::DisplayText::reconstruct(
-                document.name().as_str().to_owned(),
-            )
-            .ok()?,
-            contained_files: document
-                .contained_files()
-                .map(|files| ContainedFiles::reconstruct(files.names().to_vec()))
-                .transpose()
-                .ok()?,
-            key_profile,
-            algorithm,
-            digest: document.digest().to_vec(),
-        }),
-        documents
-            if documents
-                .iter()
-                .any(|document| document.contained_files().is_some()) =>
-        {
-            None
-        }
-        documents => Some(CardOperation::BatchSignDocuments {
-            document_names: documents
-                .iter()
-                .map(|document| {
-                    refineid_rapp::DisplayText::reconstruct(document.name().as_str().to_owned())
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?,
-            key_profile,
-            algorithm,
-            digests: documents
-                .iter()
-                .map(|document| document.digest().to_vec())
-                .collect(),
-        }),
-    }
-}
-
-/// The wire's key profile for the batch's.
-const fn key_profile(profile: RemoteKeyProfile) -> CardKeyProfile {
-    match profile {
-        RemoteKeyProfile::EcdsaP256 => CardKeyProfile::EcdsaP256,
-        RemoteKeyProfile::EcdsaP384 => CardKeyProfile::EcdsaP384,
-        RemoteKeyProfile::Rsa2048 => CardKeyProfile::Rsa2048,
-        RemoteKeyProfile::Rsa3072 => CardKeyProfile::Rsa3072,
-    }
-}
-
-/// The wire's signature algorithm for the batch's.
-const fn algorithm(algorithm: RemoteSignatureAlgorithm) -> SignatureAlgorithm {
-    match algorithm {
-        RemoteSignatureAlgorithm::EcdsaSha224 => SignatureAlgorithm::EcdsaSha224,
-        RemoteSignatureAlgorithm::EcdsaSha256 => SignatureAlgorithm::EcdsaSha256,
-        RemoteSignatureAlgorithm::EcdsaSha384 => SignatureAlgorithm::EcdsaSha384,
-        RemoteSignatureAlgorithm::EcdsaSha512 => SignatureAlgorithm::EcdsaSha512,
-        RemoteSignatureAlgorithm::RsaPkcs1Sha256 => SignatureAlgorithm::RsaPkcs1Sha256,
-        RemoteSignatureAlgorithm::RsaPkcs1Sha384 => SignatureAlgorithm::RsaPkcs1Sha384,
-        RemoteSignatureAlgorithm::RsaPkcs1Sha512 => SignatureAlgorithm::RsaPkcs1Sha512,
-        RemoteSignatureAlgorithm::RsaPssSha256 => SignatureAlgorithm::RsaPssSha256,
     }
 }
 
@@ -391,22 +239,6 @@ pub fn refusal_of(error: &PhoneLinkError) -> PhoneRefusal {
         | PhoneLinkError::NotPaired
         | PhoneLinkError::Dial(_)
         | PhoneLinkError::Session(_) => PhoneRefusal::Unreachable,
-    }
-}
-
-/// The refusal a RAPP section 10.3 error stands for.
-const fn refusal_of_result(error: ResultError) -> PhoneRefusal {
-    match error {
-        ResultError::UserCancelled => PhoneRefusal::Declined,
-        ResultError::OperationExpired => PhoneRefusal::Expired,
-        ResultError::CardError => PhoneRefusal::CardUnavailable,
-        ResultError::RetryFloor => PhoneRefusal::RetryFloor,
-        ResultError::Unauthorized => PhoneRefusal::NotGranted,
-        ResultError::UnsupportedParameter => PhoneRefusal::Unsupported,
-        ResultError::OperationFailed
-        | ResultError::Busy
-        | ResultError::DuplicateOperation
-        | ResultError::InvalidLifetime => PhoneRefusal::PhoneFailed,
     }
 }
 
@@ -508,14 +340,13 @@ pub fn sign(
     clippy::result_large_err,
     reason = "core's sign error carries its cause; a failed signing is rare and short-lived"
 )]
-fn sign_over<Link: PhoneLink>(
+fn sign_over<Link: PhoneLink<Error = PhoneLinkError>>(
     link: Link,
     documents: Vec<PhoneSignOptions>,
 ) -> Result<Vec<PhoneDocumentOutcome>, PhoneSignFailure> {
-    let mut signer = PhoneSigner::new(link);
-    sign_on_phone(&mut signer, documents).map_err(|kind| PhoneSignFailure {
-        kind,
-        cause: signer.cause.take(),
+    sign_with_link(link, documents).map_err(|failure| PhoneSignFailure {
+        kind: failure.kind,
+        cause: failure.cause.map(|cause| *cause),
     })
 }
 
@@ -533,6 +364,12 @@ mod tests {
     };
 
     use super::*;
+    use refineid_rapp_core::message::ResultError;
+    use refineid_rapp_core::operations::{CardKeyProfile, CertificateKind, SignatureAlgorithm};
+    use refineid_rapp_requester::bridge::{
+        card_key_profile as key_profile, signature_algorithm as algorithm,
+    };
+    use refineid_remote::{RemoteKeyProfile, RemoteSignatureAlgorithm};
 
     /// First day of the fixture certificate's validity.
     const NOT_BEFORE: u8 = 1;
@@ -626,6 +463,10 @@ mod tests {
     }
 
     impl PhoneLink for &mut ScriptedPhone {
+        type Error = PhoneLinkError;
+        fn classify_refusal(error: &Self::Error) -> PhoneRefusal {
+            refusal_of(error)
+        }
         fn run(
             &mut self,
             operation: &CardOperation,
@@ -707,21 +548,11 @@ mod tests {
         };
         assert_eq!(report.device, SigningDevice::PairedPhone);
         assert!(written.iter().all(|path| path.exists()));
-        assert_eq!(phone.seen.len(), 2);
         assert!(matches!(
-            phone.seen.first(),
-            Some(CardOperation::ReadCertificate {
-                kind: CertificateKind::Signature
-            })
-        ));
-        assert!(matches!(
-            phone.seen.get(1),
-            Some(CardOperation::SignDocument {
-                document_name,
-                key_profile: CardKeyProfile::EcdsaP384,
-                algorithm: SignatureAlgorithm::EcdsaSha384,
-                ..
-            }) if document_name.as_str() == "report.pdf"
+            phone.seen.as_slice(),
+            [CardOperation::ReadCertificate {kind: CertificateKind::Signature},
+             CardOperation::SignDocument {document_name, key_profile: CardKeyProfile::EcdsaP384,
+             algorithm: SignatureAlgorithm::EcdsaSha384, ..}] if document_name.as_str() == "report.pdf"
         ));
     }
 
@@ -736,14 +567,18 @@ mod tests {
             sign_over(&mut phone, documents).unwrap_or_else(|failure| panic!("{failure}"));
         assert!(outcomes.iter().all(Result::is_ok));
         assert!(written.iter().all(|path| path.exists()));
-        assert_eq!(phone.seen.len(), 2);
-        let Some(CardOperation::BatchSignDocuments {
-            document_names,
-            digests,
-            ..
-        }) = phone.seen.get(1)
+        let [
+            CardOperation::ReadCertificate {
+                kind: CertificateKind::Signature,
+            },
+            CardOperation::BatchSignDocuments {
+                document_names,
+                digests,
+                ..
+            },
+        ] = phone.seen.as_slice()
         else {
-            panic!("no batch_sign_documents");
+            panic!("expected exactly a qualified certificate read followed by a batch");
         };
         let actual_names: Vec<&str> = document_names
             .iter()

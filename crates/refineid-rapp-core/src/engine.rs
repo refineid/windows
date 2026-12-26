@@ -548,7 +548,7 @@ pub struct Session<Transport: FrameTransport> {
     /// The transport label failure logs carry for this session.
     transport_label: &'static str,
     end: Option<SessionEnd>,
-    card: Option<CardStatusMessage>,
+    card: refineid_rapp::RequesterCard,
     /// When, on the continuous clock, this session last recorded the card
     /// it hears present; `None` until it records the present status.
     sighted_at_ms: Option<u64>,
@@ -562,7 +562,21 @@ impl<Transport: FrameTransport> Session<Transport> {
     /// (`card.status`, section 8.4): `None` until it has said anything.
     #[must_use]
     pub const fn card_status(&self) -> Option<CardStatusMessage> {
-        self.card
+        self.card.status()
+    }
+
+    /// The current phone signing offer, independent of any retained browser
+    /// identity. The session must also have the document-signing grant.
+    #[must_use]
+    pub fn signing_card(&self) -> Option<refineid_rapp::CertificateFingerprint> {
+        if self
+            .granted_profiles
+            .contains(&ProfileName::DocumentSigning)
+        {
+            self.card.signing_card()
+        } else {
+            None
+        }
     }
 
     /// The pairing this session belongs to.
@@ -607,6 +621,7 @@ impl<Transport: FrameTransport> Session<Transport> {
         }
         self.runtime.close_session();
         self.operations.session_closed();
+        self.card = refineid_rapp::RequesterCard::default();
         self.end = Some(end);
         self.open = None;
         match end.treatment() {
@@ -1388,7 +1403,7 @@ impl<Store: PairingStore> Requester<Store> {
             peer: custodian_name,
             transport_label,
             end: None,
-            card: None,
+            card: refineid_rapp::RequesterCard::default(),
             sighted_at_ms: None,
             open: self.withdrawal.as_ref().map(Withdrawal::session_opened),
         };
@@ -1595,6 +1610,9 @@ impl<Store: PairingStore> Requester<Store> {
         if !session.granted_profiles.contains(&profile) {
             return Err(AdmissionError::ProfileNotGranted);
         }
+        if profile == ProfileName::DocumentSigning && !self.refresh_signing_status(session) {
+            return Ok(OperationOutcome::Lost);
+        }
         let operation_id = OperationId::random().map_err(|_| AdmissionError::RandomUnavailable)?;
         let request = OperationRequest::reconstruct(
             operation_id,
@@ -1604,6 +1622,9 @@ impl<Store: PairingStore> Requester<Store> {
             operation.clone(),
         )
         .map_err(AdmissionError::Operation)?;
+        let Some(binding) = session.card.begin(&request) else {
+            return Ok(OperationOutcome::Rejected(ResultError::CardError));
+        };
         let message = session
             .operations
             .begin(request)
@@ -1624,7 +1645,14 @@ impl<Store: PairingStore> Requester<Store> {
         loop {
             match self.next_event(session) {
                 Event::Progress(id, event) if id == operation_id => observe(event),
-                Event::Finished(id, outcome) if id == operation_id => return Ok(outcome),
+                Event::Finished(id, outcome) if id == operation_id => {
+                    if matches!(outcome, OperationOutcome::Completed(_))
+                        && !session.card.complete(binding)
+                    {
+                        return Ok(OperationOutcome::Lost);
+                    }
+                    return Ok(outcome);
+                }
                 Event::Ended => return Ok(OperationOutcome::Lost),
                 Event::Idle | Event::Progress(..) | Event::Finished(..) => {}
             }
@@ -1701,6 +1729,45 @@ impl<Store: PairingStore> Requester<Store> {
         }
     }
 
+    /// Wait for the initial report and drain queued changes, including
+    /// those received while hashing documents. Bound a continuously busy
+    /// channel by the same withdrawal responsiveness budget as other I/O.
+    fn refresh_signing_status<Transport: FrameTransport>(
+        &mut self,
+        session: &mut Session<Transport>,
+    ) -> bool {
+        let deadline = Instant::now() + SESSION_RECEIVE_TICK;
+        while session.card_status().is_none() && Instant::now() < deadline {
+            if self.keep_alive(session).is_err() {
+                return false;
+            }
+        }
+        loop {
+            self.close_if_withdrawn(session);
+            if session.end.is_some() {
+                return false;
+            }
+            let frame = match session.transport.pending_frame(deadline) {
+                Ok(None) => return true,
+                Ok(Some(frame)) => frame,
+                Err(_) => {
+                    session.finish(SessionEnd::TransportLoss);
+                    return false;
+                }
+            };
+            // Apply even a close received at the deadline, especially revocation.
+            self.process_frame(session, &frame);
+            self.record_sighting(session);
+            if session.end.is_some() {
+                return false;
+            }
+            if Instant::now() >= deadline {
+                session.finish(SessionEnd::LocalClose);
+                return false;
+            }
+        }
+    }
+
     /// Advances the session by one receive and records the card it hears
     /// present.
     fn next_event<Transport: FrameTransport>(&mut self, session: &mut Session<Transport>) -> Event {
@@ -1718,9 +1785,9 @@ impl<Store: PairingStore> Requester<Store> {
     /// the next event.
     fn record_sighting<Transport: FrameTransport>(&mut self, session: &mut Session<Transport>) {
         let Some(CardStatusMessage {
-            card: CardPresence::Present(fingerprint),
+            card: CardPresence::Present(fingerprint, _),
             ..
-        }) = session.card
+        }) = session.card_status()
         else {
             return;
         };
@@ -1789,7 +1856,15 @@ impl<Store: PairingStore> Requester<Store> {
             session.finish(SessionEnd::IntegrityFailure);
             return Event::Ended;
         };
-        let message = match session.runtime.receive(&frame, current_time_ms()) {
+        self.process_frame(session, &frame)
+    }
+
+    fn process_frame<Transport: FrameTransport>(
+        &mut self,
+        session: &mut Session<Transport>,
+        frame: &BinaryFrame,
+    ) -> Event {
+        let message = match session.runtime.receive(frame, current_time_ms()) {
             Ok(RuntimeReceive::Message(message)) => message,
             Ok(RuntimeReceive::Send(pong)) => {
                 return if session.deliver(&pong) {
@@ -1872,7 +1947,7 @@ fn dispatch<Transport: FrameTransport>(
 ) -> Dispatched {
     Dispatched::Event(match session.operations.receive(message) {
         Ok(RequesterDispatch::CardStatus(status)) => {
-            session.card = Some(status);
+            session.card.report(status);
             session.sighted_at_ms = None;
             Event::Idle
         }
