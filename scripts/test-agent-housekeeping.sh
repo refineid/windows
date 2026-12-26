@@ -217,4 +217,120 @@ expect_present "${label}" "${racing}" racing
 [[ "$(git -C "${racing}" log -1 --format=%s)" == "New work during report" ]] || { echo "FAIL ${label}: new commit lost" >&2; exit 1; }
 echo "ok: ${label}"
 
+# An initialized submodule has its own repository under the linked
+# worktree's administration directory. A clean parent alone proves little.
+label="submodule worktrees"
+source_repo="${sandbox}/library"
+git init --quiet -b main "${source_repo}"
+echo "* text=auto eol=lf" >"${source_repo}/.gitattributes"
+echo "public" >"${source_repo}/tracked"
+git -C "${source_repo}" add .gitattributes tracked
+git -C "${source_repo}" -c user.name=Test -c user.email=test@example.invalid \
+  commit --quiet -m "Published library"
+module="card library"
+git -C "${repo}" -c protocol.file.allow=always submodule add --quiet \
+  --name libraries/card "${source_repo}" "${module}"
+printf '%s\n' '.env' 'tests/**/bin/' 'target/' >"${repo}/.gitignore"
+git -C "${repo}" add .gitignore
+git -C "${repo}" commit --quiet -m "Record library"
+
+make_candidate() {
+  local checkout="${worktrees}/$1"
+  git -C "${repo}" worktree add --quiet "${checkout}" -b "$1" main
+  git -C "${checkout}" -c protocol.file.allow=always submodule update --quiet --init
+  set_mtime "${checkout}" "$(seconds_ago "${idle_seconds}")"
+}
+
+make_candidate clean-module
+make_candidate hidden-work
+make_candidate locked-module
+git -C "${repo}" worktree lock "${worktrees}/locked-module"
+
+# Even with a clean index at the recorded commit, a local-only branch
+# must survive. Report mode and a scoped clean must leave other trees alone.
+hidden="${worktrees}/hidden-work/${module}"
+original=$(git -C "${hidden}" rev-parse HEAD)
+git -C "${hidden}" switch --quiet -c unpublished
+echo "private" >>"${hidden}/tracked"
+git -C "${hidden}" -c user.name=Test -c user.email=test@example.invalid \
+  commit --quiet -am "Local library work"
+git -C "${hidden}" switch --quiet --detach "${original}"
+output=$(run_housekeeping --branch clean-module)
+expect_verdict "${label}" "REMOVE (rerun with --clean)" "${output}"
+expect_present "${label}" "${worktrees}/clean-module" clean-module
+output=$(run_housekeeping --clean --branch hidden-work)
+expect_verdict "${label}" "REVIEW (submodule has unpublished history)" "${output}"
+expect_present "${label}" "${worktrees}/clean-module" clean-module
+git -C "${hidden}" show-ref --verify --quiet refs/heads/unpublished
+
+# Override local settings that normally hide dirty and untracked files.
+git -C "${repo}" config submodule.libraries/card.ignore all
+git -C "${repo}" config status.showUntrackedFiles no
+echo "untracked" >"${hidden}/notes"
+output=$(run_housekeeping --clean --branch hidden-work)
+expect_verdict "${label}" "KEEP (live claim)" "${output}"
+[[ -f "${hidden}/notes" ]]
+git -C "${repo}" config --unset status.showUntrackedFiles
+git -C "${repo}" config --unset submodule.libraries/card.ignore
+
+# Both of these look clean to ordinary status. Hidden index changes
+# and ignored parent files must block the force path.
+candidate="${worktrees}/clean-module"
+git -C "${candidate}/${module}" update-index --assume-unchanged tracked
+output=$(run_housekeeping --clean --branch clean-module)
+expect_verdict "${label}" "REVIEW (index contains hidden" "${output}"
+git -C "${candidate}/${module}" update-index --no-assume-unchanged tracked
+echo "private" >"${candidate}/.env"
+set_mtime "${candidate}" "$(seconds_ago "${idle_seconds}")"
+output=$(run_housekeeping --clean --branch clean-module)
+expect_verdict "${label}" "REVIEW (checkout contains ignored local files)" "${output}"
+[[ -f "${candidate}/.env" ]]
+rm "${candidate}/.env"
+mkdir -p "${candidate}/tests/sample/bin"
+echo "generated" >"${candidate}/tests/sample/bin/output"
+set_mtime "${candidate}" "$(seconds_ago "${idle_seconds}")"
+
+# Keep a recoverable commit even without a ref or checkout.
+make_candidate deinitialized
+orphan="${worktrees}/deinitialized"
+git -C "${orphan}/${module}" -c user.name=Test -c user.email=test@example.invalid \
+  commit-tree 'HEAD^{tree}' -m "Local orphan" >/dev/null
+git -C "${orphan}" submodule deinit --quiet -- "${module}"
+set_mtime "${orphan}" "$(seconds_ago "${idle_seconds}")"
+output=$(run_housekeeping --clean --branch deinitialized)
+expect_verdict "${label}" "REVIEW (submodule has recoverable local commits)" "${output}"
+expect_present "${label}" "${orphan}" deinitialized
+
+output=$(run_housekeeping --clean --branch locked-module)
+expect_verdict "${label}" "REVIEW (locked worktree)" "${output}"
+expect_present "${label}" "${worktrees}/locked-module" locked-module
+
+# A borrowed object directory inside the candidate disappears with it.
+# Once the same store is outside the checkout, both independent external
+# stores can contribute commits without preventing cleanup.
+store="${worktrees}/saved-reference"
+mkdir -p "${candidate}/target"
+git init --quiet -b main "${store}"
+for other in "${store}" "${source_repo}"; do
+  empty_tree=$(git -C "${other}" mktree </dev/null)
+  git -C "${other}" -c user.name=Test -c user.email=test@example.invalid \
+    commit-tree "${empty_tree}" -m "Different objects from ${other##*/}" >/dev/null
+done
+objects=$(git -C "${candidate}/${module}" rev-parse --path-format=absolute --git-path objects)
+library_objects=$(git -C "${source_repo}" rev-parse --path-format=absolute --git-path objects)
+mv "${store}/.git/objects" "${candidate}/target/objects"
+printf '%s\n' "${library_objects}" "${candidate}/target/objects" >"${objects}/info/alternates"
+set_mtime "${candidate}" "$(seconds_ago "${idle_seconds}")"
+output=$(run_housekeeping --clean --branch clean-module)
+expect_verdict "${label}" "REVIEW (unexpected alternate object store)" "${output}"
+expect_present "${label}" "${candidate}" clean-module
+mv "${candidate}/target/objects" "${store}/.git/objects"
+printf '%s\n' "${library_objects}" "${store}/.git/objects" >"${objects}/info/alternates"
+output=$(run_housekeeping --clean --branch clean-module)
+expect_verdict "${label}" "REMOVED" "${output}"
+expect_absent "${label}" "${worktrees}/clean-module" clean-module
+expect_present "${label}" "${worktrees}/hidden-work" hidden-work
+[[ "$(git -C "${repo}/${module}" rev-parse HEAD)" == "${original}" ]]
+echo "ok: ${label}"
+
 echo "ok: all housekeeping verdicts"
