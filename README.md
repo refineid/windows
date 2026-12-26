@@ -31,6 +31,10 @@ used. Windows requires a small `unsafe extern "system"` boundary for the Card
 Module function table and caller-owned pointers; the protocol, parsing, PIN
 handling, and cryptographic state machines remain safe Rust.
 
+[Follow a browser request](doc/browser-architecture-and-rapp.md#2-where-windows-meets-core)
+through the Windows certificate store or direct PKCS#11. The guide
+separates certificate publication from use of the card's private key.
+
 Status: beta. The imported reference implementation has been hardware-tested
 with FINEID S4-1 v3.1 and v4.0 cards, including:
 
