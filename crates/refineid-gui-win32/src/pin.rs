@@ -15,7 +15,7 @@ use refineid_auth::{
 };
 use refineid_card_manager_core::card_pin::{
     ActivateOptions, ActivatePreflightOutcome, ActivateReport, ActivationInput, ActivationMode,
-    CardPinError, ChangePinCredentials, ChangePinOptions, ChangePinReport, MaintenancePrompt,
+    CardPinError, ChangePinCredentials, ChangePinOptions, ChangePinReport, DisplayedMaintenance,
     UnblockPinOptions, UnblockPinReport, UnblockPinTarget,
 };
 use refineid_card_manager_core::service;
@@ -205,7 +205,7 @@ pub fn prepare(
 /// the live card matches before any credential command goes out.
 pub fn run_job(
     job: PinJob,
-    prompt: MaintenancePrompt,
+    prompt: DisplayedMaintenance,
     expected_serial: &str,
 ) -> Result<String, String> {
     if expected_serial.is_empty() {
@@ -475,7 +475,7 @@ fn zeroize_all(fields: &mut [Vec<u8>]) {
 
 fn run_change(
     credentials: ChangePinCredentials,
-    prompt: MaintenancePrompt,
+    prompt: DisplayedMaintenance,
     serial: &ChipSerial,
 ) -> Result<String, String> {
     let options = ChangePinOptions {
@@ -489,7 +489,7 @@ fn run_change(
 fn run_unblock(
     puk: Puk,
     new: UnblockPinTarget,
-    prompt: MaintenancePrompt,
+    prompt: DisplayedMaintenance,
     serial: &ChipSerial,
 ) -> Result<String, String> {
     let options = UnblockPinOptions {
@@ -502,7 +502,7 @@ fn run_unblock(
 }
 
 fn run_activate(
-    prompt: MaintenancePrompt,
+    prompt: DisplayedMaintenance,
     serial: &ChipSerial,
     code: ActivationInput,
     pin1: Option<Pin1>,

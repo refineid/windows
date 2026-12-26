@@ -59,13 +59,16 @@ pub fn inspect_contactless(
 ///
 /// # Errors
 /// A competing mutation is in progress or the prompt lock is unavailable.
-pub fn begin_maintenance(reader: String) -> Result<pin::MaintenancePrompt, CardPinError> {
-    pin::MaintenancePrompt::capture(&ReaderId::new(reader))
+pub fn begin_maintenance(
+    entry: pin::MaintenanceEntry,
+    reader: String,
+) -> Result<pin::DisplayedMaintenance, CardPinError> {
+    pin::DisplayedMaintenance::capture(&PcscBackend, entry, &ReaderId::new(reader))
 }
 
 fn selected(
     expected: &ChipSerial,
-    prompt: pin::MaintenancePrompt,
+    prompt: pin::DisplayedMaintenance,
 ) -> Result<pin::BoundCardSession, CardPinError> {
     DocumentRegistry::default().open_displayed_maintenance(&PcscBackend, prompt, expected)
 }
@@ -76,7 +79,7 @@ fn selected(
 /// Returns selection, policy and activation errors including partial completion.
 pub fn activate(
     expected: &ChipSerial,
-    prompt: pin::MaintenancePrompt,
+    prompt: pin::DisplayedMaintenance,
     options: ActivateOptions,
 ) -> Result<ActivateReport, CardPinError> {
     let session = selected(expected, prompt)?;

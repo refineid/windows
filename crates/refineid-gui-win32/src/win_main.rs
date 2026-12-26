@@ -1790,6 +1790,7 @@ fn reset_pin_edit_handles(edits: &[HWND; PIN_FIELD_SLOTS]) {
 }
 
 fn start_pin_execute() {
+    let entry = refineid_card_manager_core::card_pin::MaintenanceEntry::start();
     let snapshot = STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let state = guard.as_mut()?;
@@ -1817,7 +1818,9 @@ fn start_pin_execute() {
     let Some((reader, serial, lengths, mode, field_count, edits)) = snapshot else {
         return;
     };
-    let prompt = match refineid_card_manager_core::service::begin_maintenance(reader) {
+    let prompt = match entry
+        .and_then(|entry| refineid_card_manager_core::service::begin_maintenance(entry, reader))
+    {
         Ok(prompt) => prompt,
         Err(error) => {
             reset_pin_edit_handles(&edits);

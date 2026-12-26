@@ -900,11 +900,13 @@ pub unsafe extern "C" fn refineid_settings_change_pin(
     confirmation_length: usize,
 ) -> *mut c_char {
     reply_json(|| {
+        let entry = refineid_card_manager_core::card_pin::MaintenanceEntry::start()
+            .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         // SAFETY: Every pointer is validated and copied before use.
         let reader = unsafe { copy_utf8(reader, reader_length, MAX_READER_NAME_BYTES, "reader") }?;
         // SAFETY: See the comment above.
         let serial = unsafe { copy_utf8(serial, serial_length, MAX_SERIAL_BYTES, "card serial") }?;
-        let prompt = service::begin_maintenance(reader)
+        let prompt = service::begin_maintenance(entry, reader)
             .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         let slot = parse_slot(slot)?;
         let credentials = match slot {
@@ -988,11 +990,13 @@ pub unsafe extern "C" fn refineid_settings_unblock_pin(
     confirmation_length: usize,
 ) -> *mut c_char {
     reply_json(|| {
+        let entry = refineid_card_manager_core::card_pin::MaintenanceEntry::start()
+            .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         // SAFETY: Every pointer is validated and copied before use.
         let reader = unsafe { copy_utf8(reader, reader_length, MAX_READER_NAME_BYTES, "reader") }?;
         // SAFETY: See the comment above.
         let serial = unsafe { copy_utf8(serial, serial_length, MAX_SERIAL_BYTES, "card serial") }?;
-        let prompt = service::begin_maintenance(reader)
+        let prompt = service::begin_maintenance(entry, reader)
             .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         let slot = parse_slot(slot)?;
         // SAFETY: Secret inputs are copied into zeroizing domain types.
@@ -1065,11 +1069,13 @@ pub unsafe extern "C" fn refineid_settings_activate(
     allow_reactivate: u8,
 ) -> *mut c_char {
     reply_json(|| {
+        let entry = refineid_card_manager_core::card_pin::MaintenanceEntry::start()
+            .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         // SAFETY: Every pointer is validated and copied before use.
         let reader = unsafe { copy_utf8(reader, reader_length, MAX_READER_NAME_BYTES, "reader") }?;
         // SAFETY: See the comment above.
         let serial = unsafe { copy_utf8(serial, serial_length, MAX_SERIAL_BYTES, "card serial") }?;
-        let prompt = service::begin_maintenance(reader)
+        let prompt = service::begin_maintenance(entry, reader)
             .map_err(|error| card_pin_error_to_api_failure("card_session_revoked", &error))?;
         // SAFETY: Secret inputs are copied into zeroizing domain types.
         let activation_code = unsafe {

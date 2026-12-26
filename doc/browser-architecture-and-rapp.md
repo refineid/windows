@@ -232,10 +232,12 @@ pass between Rust components adds work without checking the live card.
 
 The [registry entry points](../core/Documentation/architecture/document-sources.md#operation-entry-points)
 also serve the Windows settings app. WinUI and Win32 return the displayed
-reader name and chip serial. The native entry captures a Core maintenance
-prompt before copying the credentials or queuing work. Core checks that
-prompt and both identifiers in `open_displayed_maintenance`, then owns
-the insertion, retry checks and transaction.
+reader name and chip serial. The native entry starts a `MaintenanceEntry`
+before copying identifiers. Core binds a `DisplayedMaintenance` to the
+current insertion before the caller copies credentials or queues work.
+`open_displayed_maintenance` checks the original prompt generation,
+insertion counter, reader and chip, then owns the retry checks and
+transaction.
 The Windows ABI cannot report a removal and return of the same chip before
 that request. A retained Core snapshot can carry the earlier insertion.
 
