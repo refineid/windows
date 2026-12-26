@@ -216,6 +216,7 @@ struct ContactSlot {
 /// One bounded, process-local observation. Never retain a handle, PIN
 /// state, visibility or CSP overrides. Rebuild the descriptor per context.
 struct QualifiedObservation {
+    timer: core::num::NonZeroIsize,
     observed: std::time::Instant,
     slot: ContactSlot,
     authentication: OwnedCert,
@@ -232,7 +233,6 @@ impl QualifiedObservation {
         // The PC/SC event count is 16 bits. Bound reuse to the burst of
         // provider requests, never renew it on hits or retain it indefinitely
         // as evidence across a counter wrap.
-        const DISCOVERY_BURST: std::time::Duration = std::time::Duration::from_secs(10);
         if self.observed.elapsed() >= DISCOVERY_BURST
             || &self.slot != slot
             || &self.authentication != authentication
@@ -270,10 +270,15 @@ impl QualifiedCache {
             return Ok(descriptor);
         }
         let descriptor = load(channel)?;
+        let observed = std::time::Instant::now();
         confirm(channel)?;
-        if let Ok(mut entry) = self.0.lock() {
+        if let Some(timer) = retain_for_discovery(observed)
+            && let Ok(mut entry) = self.0.lock()
+            && observed.elapsed() < DISCOVERY_BURST
+        {
             *entry = Some(QualifiedObservation {
-                observed: std::time::Instant::now(),
+                timer,
+                observed,
                 slot: bound.slot.clone(),
                 authentication: authentication.clone(),
                 qualified: descriptor.certificate.clone(),
@@ -285,6 +290,95 @@ impl QualifiedCache {
 }
 
 static QUALIFIED: QualifiedCache = QualifiedCache(Mutex::new(None));
+const DISCOVERY_BURST: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl QualifiedCache {
+    fn expire(&self, timer: isize) {
+        if let Ok(mut entry) = self.0.lock() {
+            // A timer cannot be reused until its callback closes it.
+            let _expired = entry.take_if(|leaf| leaf.timer.get() == timer);
+        }
+    }
+}
+
+/// The Base CSP can unload the module between two contexts on one
+/// insertion. Hold one temporary loader reference per physical discovery.
+/// There is no reference renewal on a hit and no card work on the timer.
+#[cfg(not(test))]
+fn retain_for_discovery(observed: std::time::Instant) -> Option<core::num::NonZeroIsize> {
+    use windows_sys::Win32::Foundation::{FILETIME, FreeLibrary};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleHandleExW,
+    };
+    use windows_sys::Win32::System::Threading::{CreateThreadpoolTimer, SetThreadpoolTimer};
+
+    const NANOS_PER_TICK: u128 = 100;
+    let remaining = DISCOVERY_BURST.checked_sub(observed.elapsed())?;
+    if remaining.is_zero() {
+        return None;
+    }
+    let ticks = i64::try_from(remaining.as_nanos().div_ceil(NANOS_PER_TICK)).ok()?;
+    let relative = (-ticks).cast_unsigned();
+    let due = FILETIME {
+        dwLowDateTime: u32::try_from(relative & u64::from(u32::MAX)).ok()?,
+        dwHighDateTime: u32::try_from(relative >> u32::BITS).ok()?,
+    };
+    let mut module = core::ptr::null_mut();
+    // SAFETY: the callback address is in this DLL. Obtain an ordinary
+    // counted reference while the caller still owns its own reference.
+    if unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            (expire_discovery as *const ()).cast(),
+            &raw mut module,
+        )
+    } == 0
+    {
+        return None;
+    }
+    // SAFETY: the callback owns the counted module reference. A null
+    // environment selects the process pool. The timer starts unarmed.
+    let timer = unsafe { CreateThreadpoolTimer(Some(expire_discovery), module, core::ptr::null()) };
+    let Some(timer) = core::num::NonZeroIsize::new(timer) else {
+        // SAFETY: no callback was registered, so release exactly our reference.
+        unsafe {
+            FreeLibrary(module);
+        }
+        return None;
+    };
+    // SAFETY: Windows copies the relative deadline. Zero period schedules
+    // a single callback, which also closes this timer.
+    unsafe {
+        SetThreadpoolTimer(timer.get(), &raw const due, 0, 0);
+    }
+    Some(timer)
+}
+
+#[cfg(not(test))]
+unsafe extern "system" fn expire_discovery(
+    instance: windows_sys::Win32::System::Threading::PTP_CALLBACK_INSTANCE,
+    module: *mut c_void,
+    timer: windows_sys::Win32::System::Threading::PTP_TIMER,
+) {
+    use windows_sys::Win32::System::Threading::{
+        CloseThreadpoolTimer, FreeLibraryWhenCallbackReturns,
+    };
+    // SAFETY: this one-shot callback owns both resources. Windows defers
+    // the decrement and timer destruction until callback return.
+    unsafe {
+        FreeLibraryWhenCallbackReturns(instance, module);
+    }
+    QUALIFIED.expire(timer);
+    unsafe {
+        CloseThreadpoolTimer(timer);
+    }
+}
+
+// The unit-test executable has no DLL reference to acquire.
+#[cfg(test)]
+const fn retain_for_discovery(_: std::time::Instant) -> Option<core::num::NonZeroIsize> {
+    core::num::NonZeroIsize::new(1)
+}
 
 impl core::fmt::Debug for ContactInsertion {
     fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -452,9 +546,14 @@ impl CardCapabilityModel {
             // A blocked PIN1 withdraws only authentication. Setup withdraws
             // both roles. Never keep a stale ready offer after a rebind.
             let readiness = fresh.readiness();
+            let offer = fresh.offer();
             self.observation = Some(std::sync::Arc::new(fresh));
-            if readiness != AuthenticationReadiness::Ready {
-                self.containers.clear();
+            self.containers.clear();
+            if let Some(offer) = offer {
+                self.containers.push(
+                    CardModel::authentication_container(offer).ok_or(SCARD_F_INTERNAL_ERROR)?,
+                );
+                self.apply_records_to_containers();
             }
             if readiness == AuthenticationReadiness::AwaitingActivation {
                 self.pending = None;
@@ -1081,6 +1180,7 @@ mod tests {
                 .resolve(&rebound, &auth, &mut (), failed, changed)
                 .is_err()
         );
+        cache.expire(0);
         let reused = cache
             .resolve(&rebound, &auth, &mut (), failed, stable)
             .expect("hit");
@@ -1098,6 +1198,15 @@ mod tests {
             .as_mut()
             .expect("observed")
             .observed -= AFTER_BURST;
+        assert!(
+            cache
+                .resolve(&rebound, &auth, &mut (), failed, stable)
+                .is_err()
+        );
+        cache
+            .resolve(&first, &auth, &mut (), read, stable)
+            .expect("refill");
+        cache.expire(1);
         assert!(
             cache
                 .resolve(&rebound, &auth, &mut (), failed, stable)

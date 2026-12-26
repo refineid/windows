@@ -95,3 +95,10 @@ authentication observation. A matching qualified leaf can then serve
 the new context without importing the earlier handle's CSP overrides.
 Compare readers with the same card, transport and build. Keep each
 reader's first observation separate from its timed reinsertions.
+
+To check module lifetime, use an isolated process and release the DLL
+after each context. Repeat immediately, then wait beyond the ten-second
+window. Verify that the second request uses the parsed qualified leaf,
+that a hit does not renew the timer and that Windows unloads the DLL once
+the timer releases the final reference. Check the two roles again after
+reloading. The test only reads public files.

@@ -227,7 +227,7 @@ service and compares the binding with the known certificate. It rechecks
 the current reader, service, registration, propagation policy and issuer
 path before adding a missing Personal entry. No root trust changes.
 
-The listener drains a complete queued message before testing the wait
+The listener accepts only a complete message received before the wait
 deadline. The pipe wait performs no PC/SC inventory. Receipt alone grants
 no right to publish. After receipt each check reads a fresh inventory on
 one context and rejects removal, changed counters and additional cards.
@@ -265,7 +265,16 @@ checks before and after the lookup. Never cache a handle, PIN decision or
 customized container. A failed or interrupted read cannot populate the
 cache. Separate processes each obtain their own evidence. Reuse across
 contexts expires ten seconds after the physical read, with no renewal on
-a cache hit. A setup observation invalidates both offers, a blocked PIN1
+a cache hit. A one-shot Windows thread-pool timer owns a counted DLL
+reference for this interval so that releasing one CSP context cannot
+discard the observation before the next context. The callback expires only
+its own observation, closes the timer and releases the reference on return.
+The callback has no card handle or credential. Closing the final card
+context clears positive PIN state even if the DLL remains mapped. Only a
+verified handle can report PIN authentication. Local logout remains
+available after an interrupted observation. Failed timer setup skips
+reuse. The deadline check also applies when callback scheduling is delayed.
+A setup observation invalidates both offers, a blocked PIN1
 withdraws authentication independently, and an interrupted authentication
 read retires the channel until a fresh context is acquired.
 

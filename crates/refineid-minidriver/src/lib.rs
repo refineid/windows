@@ -505,6 +505,8 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
         card,
         pin1_authenticated: false,
     }));
+    // Module residency and private state have independent lifetimes.
+    *LIVE_CONTEXTS.lock().unwrap_or_else(PoisonError::into_inner) += 1;
     cd.pvVendorSpecific = Box::into_raw(ctx).cast();
 
     cd.pfnCardDeleteContext = Some(entry!(CardDeleteContext));
@@ -584,6 +586,19 @@ unsafe extern "system" fn CardDeleteContext(pCardData: *mut CARD_DATA) -> DWORD 
             drop(Box::from_raw(cd.pvVendorSpecific.cast::<Mutex<Ctx>>()));
         }
         cd.pvVendorSpecific = core::ptr::null_mut();
+        let mut active = LIVE_CONTEXTS.lock().unwrap_or_else(PoisonError::into_inner);
+        *active = active.saturating_sub(1);
+        // Keep the count locked until clearing finishes so a newly opened
+        // context cannot inherit a PIN from the previous group of callers.
+        if *active == 0
+            && let Some(cache) = PIN_SAFETY
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_mut()
+        {
+            cache.clear_positive();
+        }
+        drop(active);
     }
     SCARD_S_SUCCESS
 }
@@ -787,7 +802,7 @@ const fn no_such_file_status(reason: NoSuchFile) -> DWORD {
 }
 
 #[cfg(windows)]
-unsafe fn checked_card_data_and_ctx<'a>(
+unsafe fn local_context<'a>(
     pCardData: *mut CARD_DATA,
 ) -> Result<(&'a CARD_DATA, MutexGuard<'a, Ctx>), DWORD> {
     if pCardData.is_null() {
@@ -798,7 +813,14 @@ unsafe fn checked_card_data_and_ctx<'a>(
         return Err(SCARD_E_INVALID_HANDLE);
     }
     let mutex = unsafe { &*(cd.pvVendorSpecific.cast::<Mutex<Ctx>>()) };
-    let mut ctx = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    Ok((cd, mutex.lock().unwrap_or_else(PoisonError::into_inner)))
+}
+
+#[cfg(windows)]
+unsafe fn checked_card_data_and_ctx<'a>(
+    pCardData: *mut CARD_DATA,
+) -> Result<(&'a CARD_DATA, MutexGuard<'a, Ctx>), DWORD> {
+    let (cd, mut ctx) = unsafe { local_context(pCardData) }?;
     if matches!(ctx.session.get_mut(), Ok(CardSessionSlot::Retired)) {
         return Err(SCARD_E_INVALID_HANDLE);
     }
@@ -939,6 +961,11 @@ fn prepare_local_transaction(
     Ok(Some(pcsc_tx))
 }
 
+#[cfg(windows)]
+static LIVE_CONTEXTS: Mutex<usize> = Mutex::new(0);
+#[cfg(windows)]
+static PIN_SAFETY: Mutex<Option<PinSafetyCache>> = Mutex::new(None);
+
 /// Access the process-wide PIN safety cache. Holds positive PIN 1 state
 /// and process-lifetime rejection memory across Card Module contexts.
 #[cfg(windows)]
@@ -947,7 +974,6 @@ fn prepare_local_transaction(
     reason = "closure f requires mutable access to the PinSafetyCache while holding the lock"
 )]
 fn with_pin_safety<R>(f: impl FnOnce(&mut PinSafetyCache) -> R) -> Result<R, DWORD> {
-    static PIN_SAFETY: Mutex<Option<PinSafetyCache>> = Mutex::new(None);
     let mut guard = PIN_SAFETY.lock().map_err(|_| SCARD_F_INTERNAL_ERROR)?;
     if guard.is_none() {
         let cache = PinSafetyCache::new().map_err(|_| SCARD_F_INTERNAL_ERROR)?;
@@ -1380,18 +1406,20 @@ fn pin_cache_policy(pin_id: DWORD) -> DWORD {
 }
 
 #[cfg(windows)]
-fn authenticated_pin_set(ctx: &Ctx) -> DWORD {
+fn authenticated_pin_set(ctx: &Ctx, handle: SCARDHANDLE) -> DWORD {
+    let Ok(session) = ctx.session.lock() else {
+        return PIN_SET_NONE;
+    };
+    if handle == INVALID_SCARD_HANDLE || session.h_card() != handle {
+        return PIN_SET_NONE;
+    }
+    // A held retry candidate in another context does not authenticate
+    // this handle. Signing still requires the live serial and PIN checks.
     let mut pin_set = PIN_SET_NONE;
-    let has_pin1 = ctx.pin1_authenticated
-        || with_pin_safety(|cache| cache.has_positive_pin1()).unwrap_or(false);
-    if has_pin1 {
+    if ctx.pin1_authenticated {
         pin_set |= create_pin_set(PIN_ID_AUTH);
     }
-    let has_pin2 = ctx
-        .session
-        .lock()
-        .is_ok_and(|session| session.is_qualified_verified());
-    if has_pin2 {
+    if session.is_qualified_verified() {
         pin_set |= create_pin_set(PIN_ID_QUALIFIED_SIG);
     }
     pin_set
@@ -2685,7 +2713,7 @@ unsafe extern "system" fn CardDeauthenticate(
     _pwszUserId: LPWSTR,
     _dwFlags: DWORD,
 ) -> DWORD {
-    let (_cd, mut ctx) = match unsafe { checked_card_data_and_ctx_mut(pCardData) } {
+    let (_cd, mut ctx) = match unsafe { local_context(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
@@ -2699,7 +2727,7 @@ unsafe extern "system" fn CardDeauthenticateEx(
     PinId: DWORD,
     _dwFlags: DWORD,
 ) -> DWORD {
-    let (_cd, mut ctx) = match unsafe { checked_card_data_and_ctx_mut(pCardData) } {
+    let (_cd, mut ctx) = match unsafe { local_context(pCardData) } {
         Ok(values) => values,
         Err(rc) => return rc,
     };
@@ -2978,7 +3006,14 @@ unsafe extern "system" fn CardGetProperty(
             ],
         )
     } {
-        return unsafe { write_dword_out(pbData, cbData, pdwDataLen, authenticated_pin_set(&ctx)) };
+        return unsafe {
+            write_dword_out(
+                pbData,
+                cbData,
+                pdwDataLen,
+                authenticated_pin_set(&ctx, cd.hScard),
+            )
+        };
     }
 
     if unsafe {
@@ -4159,6 +4194,28 @@ mod tests {
                 write_attempts_remaining(&raw mut attempts, Some(DWORD::from(TWO_RETRIES)));
             }
             assert_eq!(attempts, DWORD::from(TWO_RETRIES));
+        }
+
+        #[test]
+        fn authentication_report_requires_the_verified_handle() {
+            use crate::{PIN_SET_NONE, authenticated_pin_set, create_pin_set};
+            let mut ctx = test_ctx(true);
+            ctx.session
+                .get_mut()
+                .expect("lock")
+                .disarm_qualified()
+                .expect("idle")
+                .set_plain_h_card(INITIAL_H_CARD);
+            assert_eq!(
+                authenticated_pin_set(&ctx, INITIAL_H_CARD),
+                create_pin_set(PIN_ID_AUTH)
+            );
+            assert_eq!(
+                authenticated_pin_set(&ctx, RECONNECTED_H_CARD),
+                PIN_SET_NONE
+            );
+            ctx.pin1_authenticated = false;
+            assert_eq!(authenticated_pin_set(&ctx, INITIAL_H_CARD), PIN_SET_NONE);
         }
 
         #[test]

@@ -200,8 +200,8 @@ impl Listener {
         Some(Self { pipe, arrival })
     }
 
-    /// The deadline bounds sleeping. Drain a queued message even when
-    /// Windows schedules us late. Publication still needs live evidence.
+    /// Only a timely message can start confirmation. No reader inventory
+    /// runs between polls. Publication still needs live evidence.
     pub(crate) fn wait(self, card: CardId) -> bool {
         let start = Instant::now();
         poll(
@@ -214,7 +214,13 @@ impl Listener {
 fn poll(mut receive: impl FnMut() -> Receipt, elapsed: impl Fn() -> Duration) -> bool {
     loop {
         match receive() {
-            Receipt::Matched => return true,
+            Receipt::Matched => {
+                if elapsed() < ARRIVAL_LIMIT {
+                    return true;
+                }
+                mark(Stage::ArrivalTimeout);
+                return false;
+            }
             Receipt::Rejected => {
                 mark(Stage::ArrivalRejected);
                 return false;
@@ -267,8 +273,9 @@ mod tests {
     }
 
     #[test]
-    fn drain_queued_notification_before_timing_out_but_never_accept_a_mismatch() {
-        assert!(poll(|| Receipt::Matched, || ARRIVAL_LIMIT));
+    fn only_a_timely_matching_notification_can_begin_confirmation() {
+        assert!(poll(|| Receipt::Matched, || Duration::ZERO));
+        assert!(!poll(|| Receipt::Matched, || ARRIVAL_LIMIT));
         assert!(!poll(|| Receipt::Pending, || ARRIVAL_LIMIT));
         assert!(!poll(|| Receipt::Rejected, || Duration::ZERO));
     }
