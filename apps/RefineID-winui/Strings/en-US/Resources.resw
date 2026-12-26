@@ -126,6 +126,9 @@
   <data name="MainPageBusyRing.AutomationProperties.Name" xml:space="preserve">
     <value>Loading identity card data</value>
   </data>
+  <data name="DownloadSignedDriver" xml:space="preserve">
+    <value>Download signed driver</value>
+  </data>
   <data name="DriverLaneHint" xml:space="preserve">
     <value>FINEID driver missing.</value>
   </data>

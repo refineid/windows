@@ -55,6 +55,10 @@ national electronic identity cards.
   issues first; discuss ambiguous findings with the owner or file clear
   out-of-scope defects directly). Independent review uses a distinct
   training organization via [.agents/skills/deep-code-review/SKILL.md](.agents/skills/deep-code-review/SKILL.md).
+- **Signing:** SSH-sign each local commit, including merges. Check
+  `git config --get gpg.format` (ssh), `user.signingkey` and
+  `commit.gpgsign` (true) in this clone. Use `git commit -S` and verify
+  the signatures on GitHub after pushing.
 - **Commits & integration:** imperative commits, no attribution trailers.
   Front agent runs `scripts/agent-housekeeping.sh --clean` before/after
   write tasks, opens PRs, and squash-merges once local hooks, required

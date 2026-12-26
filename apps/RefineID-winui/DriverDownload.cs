@@ -9,8 +9,9 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
-/// <summary>Downloads an unsigned nightly for the native Windows architecture.</summary>
+/// <summary>Selects the native driver from the build’s distribution channel.</summary>
 internal sealed class DriverDownload
 {
     private const string BaseUrl = "https://refineid.github.io/windows/";
@@ -29,6 +30,17 @@ internal sealed class DriverDownload
     );
 
     private readonly string fileName;
+    private readonly string? approvedDigest;
+    internal bool IsSignedRelease => this.approvedDigest is not null;
+
+    private DriverDownload(Version version, string platform, string digest)
+    {
+        this.approvedDigest = digest;
+        this.fileName = $"windows-drivers-stable-{platform}.msi";
+        this.Address = new Uri(
+            $"https://github.com/refineid/windows/releases/download/v{version}/{this.fileName}"
+        );
+    }
 
     private DriverDownload(string fileName)
     {
@@ -43,7 +55,67 @@ internal sealed class DriverDownload
             .Replace("nightly-", "nightly-unsigned-", StringComparison.Ordinal);
 
     // An emulated x64 process on Windows on Arm needs the ARM64 minidriver.
-    internal static DriverDownload? ForThisComputer() => Select(RuntimeInformation.OSArchitecture);
+    internal static DriverDownload? ForThisComputer()
+    {
+#if REFINEID_STORE
+        using Stream? input = typeof(DriverDownload).Assembly.GetManifestResourceStream(
+            "RefineID.DriverRelease.json"
+        );
+        return input is null ? null : Approved(RuntimeInformation.OSArchitecture, input);
+#else
+        return Select(RuntimeInformation.OSArchitecture);
+#endif
+    }
+
+    // Only the embedded approval can identify a stable release. A missing
+    // or invalid record disables the action without consulting Pages.
+    internal static DriverDownload? Approved(Architecture os, Stream input)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(input);
+            JsonElement record = document.RootElement;
+            if (
+                record.ValueKind != JsonValueKind.Object
+                || record.EnumerateObject().Count() != 3
+                || Field(record, "version") is not string text
+                || !Version.TryParse(text, out Version? version)
+                || version.ToString() != text
+                || version.Major is < 10 or > 99
+                || version.Minor is < 1 or > 12
+                || version.Build < 1
+                || version.Build > DateTime.DaysInMonth(2000 + version.Major, version.Minor)
+                || version.Revision is < 0 or > 2359
+                || version.Revision % 100 > 59
+                || Field(record, "arm64") is not string arm
+                || !IsDigest(arm)
+                || Field(record, "x64") is not string intel
+                || !IsDigest(intel)
+                || string.Equals(arm, intel, StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                return null;
+            }
+            return os switch
+            {
+                Architecture.Arm64 => new DriverDownload(version, "arm64", arm),
+                Architecture.X64 => new DriverDownload(version, "x64", intel),
+                _ => null,
+            };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        static string? Field(JsonElement record, string key) =>
+            record.TryGetProperty(key, out JsonElement field)
+            && field.ValueKind == JsonValueKind.String
+                ? field.GetString()
+                : null;
+        static bool IsDigest(string hex) =>
+            hex.Length == SHA256.HashSizeInBytes * 2 && hex.All(char.IsAsciiHexDigit);
+    }
 
     internal static DriverDownload? Select(Architecture os) =>
         os switch
@@ -57,6 +129,13 @@ internal sealed class DriverDownload
     {
         client ??= Client;
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(60));
+        if (this.IsSignedRelease)
+        {
+            byte[] package = await this.FetchReleaseAsync(client, deadline.Token)
+                .ConfigureAwait(false);
+            this.VerifyRelease(package);
+            return package;
+        }
         byte[] sums = await GetAsync(client, Checksums, MaximumChecksumBytes, deadline.Token)
             .ConfigureAwait(false);
         string expected = this.SelectChecksum(sums);
@@ -81,6 +160,42 @@ internal sealed class DriverDownload
         return installer;
     }
 
+    // The shared HTTP handler disables automatic redirects. Follow only
+    // GitHub's HTTPS release-asset redirect, with the original deadline.
+    private async Task<byte[]> FetchReleaseAsync(HttpClient client, CancellationToken token)
+    {
+        using HttpResponseMessage response = await client
+            .GetAsync(this.Address, HttpCompletionOption.ResponseHeadersRead, token)
+            .ConfigureAwait(false);
+        if (
+            response.StatusCode == HttpStatusCode.Found
+            && response.Headers.Location is { IsAbsoluteUri: true, IsDefaultPort: true } target
+            && target.Scheme == Uri.UriSchemeHttps
+            && target.UserInfo.Length == 0
+            && target.Host == "release-assets.githubusercontent.com"
+        )
+        {
+            return await GetAsync(client, target, MaximumInstallerBytes, token)
+                .ConfigureAwait(false);
+        }
+        return await ReadAsync(response, MaximumInstallerBytes, token).ConfigureAwait(false);
+    }
+
+    private void VerifyRelease(ReadOnlySpan<byte> package)
+    {
+        if (
+            this.approvedDigest is string expected
+            && !string.Equals(
+                Convert.ToHexString(SHA256.HashData(package)),
+                expected,
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            throw new InvalidDataException("Unapproved driver package.");
+        }
+    }
+
     internal async Task SaveAsync(string path, ReadOnlyMemory<byte> installer)
     {
         if (
@@ -91,6 +206,7 @@ internal sealed class DriverDownload
             throw new InvalidDataException("Expected a local Windows Installer path.");
         }
 
+        this.VerifyRelease(installer.Span);
         // Keep the previous installer intact until the complete replacement,
         // including its Internet zone marker, is ready on the same volume.
         string temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
@@ -131,9 +247,18 @@ internal sealed class DriverDownload
         using HttpResponseMessage response = await client
             .GetAsync(address, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
+        return await ReadAsync(response, limit, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> ReadAsync(
+        HttpResponseMessage response,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
         if (response.StatusCode != HttpStatusCode.OK)
         {
-            throw new HttpRequestException("Nightly driver download failed.");
+            throw new HttpRequestException("Driver download failed.");
         }
 
         await response.Content.LoadIntoBufferAsync(limit, cancellationToken).ConfigureAwait(false);

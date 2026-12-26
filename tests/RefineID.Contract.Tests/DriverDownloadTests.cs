@@ -37,6 +37,36 @@ public sealed class DriverDownloadTests
     }
 
     [Fact]
+#if REFINEID_STORE && TEST_DRIVER_APPROVAL
+    public void Store_uses_the_embedded_approval_for_the_host()
+    {
+        var platform = RuntimeInformation.OSArchitecture switch
+        {
+            Architecture.Arm64 => "arm64",
+            Architecture.X64 => "x64",
+            _ => null,
+        };
+        var download = DriverDownload.ForThisComputer();
+        if (platform is null)
+        {
+            Assert.Null(download);
+            return;
+        }
+        Assert.NotNull(download);
+        Assert.True(download.IsSignedRelease);
+        Assert.Equal(
+            new Uri(
+                $"https://github.com/refineid/windows/releases/download/v26.12.24.930/windows-drivers-stable-{platform}.msi"
+            ),
+            download.Address
+        );
+    }
+#elif REFINEID_STORE
+    public void Store_without_an_embedded_approval_never_falls_back_to_nightlies()
+    {
+        Assert.Null(DriverDownload.ForThisComputer());
+    }
+#else
     public void The_host_os_determines_the_driver_even_under_emulation()
     {
         string? platform = RuntimeInformation.OSArchitecture switch
@@ -50,6 +80,7 @@ public sealed class DriverDownloadTests
             : new Uri($"{Root}windows-drivers-nightly-{platform}.msi");
         Assert.Equal(expected, DriverDownload.ForThisComputer()?.Address);
     }
+#endif
 
     [Theory]
     [InlineData(Architecture.X86)]

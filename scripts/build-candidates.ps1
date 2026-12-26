@@ -22,7 +22,7 @@ $output = New-Item -ItemType Directory -Path $Destination
 
 # Use the Store revision convention. Symbols and submission metadata are separate.
 & dotnet build $project -c Release "-p:Platform=$arch" `
-    -p:RefineIdStoreBuild=true -p:GenerateAppxPackageOnBuild=true `
+    -p:RefineIdNightlyBuild=true -p:GenerateAppxPackageOnBuild=true `
     -p:AppxPackageSigningEnabled=false -p:UapAppxPackageBuildMode=SideloadOnly `
     -p:DebugType=none -p:DebugSymbols=false "-p:AppxPackageDir=$staging\"
 if ($LASTEXITCODE) { throw 'MSIX build failed.' }
