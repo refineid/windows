@@ -26,9 +26,7 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
-    SC_STATUS_PROCESS_INFO, SERVICE_CONTINUE_PENDING, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
-    SERVICE_START_PENDING, SERVICE_STATUS_PROCESS,
+    SERVICE_CONTINUE_PENDING, SERVICE_RUNNING, SERVICE_START_PENDING,
 };
 use windows_sys::core::w;
 
@@ -80,35 +78,9 @@ fn service() -> (Propagation, u32) {
     if !policy_allows(status, enabled, size) {
         return (Propagation::Blocked, 0);
     }
-    // SAFETY: query only. Each successful open has one close and status
-    // remains writable through the call. Never start or restart the service.
-    unsafe {
-        let manager = OpenSCManagerW(core::ptr::null(), core::ptr::null(), SC_MANAGER_CONNECT);
-        if manager.is_null() {
-            return (Propagation::Blocked, 0);
-        }
-        let service = OpenServiceW(manager, w!("CertPropSvc"), SERVICE_QUERY_STATUS);
-        CloseServiceHandle(manager);
-        if service.is_null() {
-            return (Propagation::Blocked, 0);
-        }
-        let mut state = SERVICE_STATUS_PROCESS::default();
-        let size = u32::try_from(size_of_val(&state)).unwrap_or_default();
-        let mut needed = 0;
-        let ok = QueryServiceStatusEx(
-            service,
-            SC_STATUS_PROCESS_INFO,
-            (&raw mut state).cast(),
-            size,
-            &raw mut needed,
-        );
-        CloseServiceHandle(service);
-        if ok == 0 {
-            (Propagation::Blocked, 0)
-        } else {
-            (service_state(state.dwCurrentState), state.dwProcessId)
-        }
-    }
+    crate::card_service::propagation_status().map_or((Propagation::Blocked, 0), |state| {
+        (service_state(state.dwCurrentState), state.dwProcessId)
+    })
 }
 
 /// One public provider binding learned from a live pair and Core bundle.
