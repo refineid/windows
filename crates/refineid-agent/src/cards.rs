@@ -19,8 +19,8 @@ use refineid_card_ops::document::{
 };
 use refineid_pcsc::{PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId};
 use refineid_windows_credential_store::card_certificates::{
-    AnswerToReset, CardRead, CardReaders, Pass, PersonalCardEntries, PropagationGap, ReaderName,
-    ReaderReading, ReadersReading, remove_entries_of_absent_cards,
+    AnswerToReset, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName, ReaderReading,
+    ReadersReading, remove_entries_of_absent_cards,
 };
 use refineid_windows_credential_store::card_reading::{read_card, served_by_card_module};
 
@@ -44,64 +44,34 @@ const MAX_STATUS_WAIT: Duration = Duration::from_hours(24);
 /// Registration changes are independent of PC/SC insertion events.
 const REGISTRATION_REFRESH: Duration = Duration::from_mins(5);
 
-/// Allow normal Windows propagation to finish. A contact RSA card on
-/// Windows 11 took just over five seconds to publish its second entry.
-const PROPAGATION_GRACE: Duration = Duration::from_secs(6);
+/// Retry a busy insertion promptly once. Bound subsequent retries so that a
+/// setup-only or persistently inaccessible card does not keep the reader busy.
+#[derive(Default)]
+struct Retry(Option<ReadersReading>);
 
-/// Keep a separate deadline per insertion and missing set. An unread
-/// inventory forgets every deadline. A busy second reader cannot reset
-/// the first reader's clock.
-fn observe<T: Clone + Eq>(
-    pending: &mut Vec<(T, Instant)>,
-    gaps: &[T],
-    now: Instant,
-) -> (Vec<T>, Option<Duration>) {
-    pending.retain(|(gap, _)| gaps.contains(gap));
-    for gap in gaps {
-        if !pending.iter().any(|(old, _)| old == gap) {
-            pending.push((gap.clone(), now));
+impl Retry {
+    fn pause(&mut self, seen: &ReadersReading) -> Duration {
+        if self.0.as_ref() == Some(seen) {
+            RETRY_PAUSE
+        } else {
+            self.0 = Some(seen.clone());
+            READING_INTERVAL
         }
     }
-    let mut due = Vec::new();
-    let next = pending
-        .iter()
-        .filter_map(|(gap, first)| {
-            let left = PROPAGATION_GRACE.saturating_sub(now.duration_since(*first));
-            if left.is_zero() {
-                due.push(gap.clone());
-                None
-            } else {
-                Some(left)
-            }
-        })
-        .min();
-    (due, next)
 }
 
 #[test]
-fn grace_is_independent_and_lost_on_unread_inventory() {
-    const HALF_DIVISOR: u32 = 2;
-    let now = Instant::now();
-    let half = PROPAGATION_GRACE / HALF_DIVISOR;
-    let mut pending = Vec::new();
-    assert_eq!(
-        observe(&mut pending, &["a"], now),
-        (vec![], Some(PROPAGATION_GRACE))
-    );
-    assert_eq!(
-        observe(&mut pending, &["a", "b"], now + half),
-        (vec![], Some(half))
-    );
-    assert_eq!(
-        observe(&mut pending, &["a", "b"], now + PROPAGATION_GRACE),
-        (vec!["a"], Some(half))
-    );
-    let later = now + PROPAGATION_GRACE + half;
-    assert_eq!(observe(&mut pending, &[], later), (vec![], None));
-    assert_eq!(
-        observe(&mut pending, &["a"], later),
-        (vec![], Some(PROPAGATION_GRACE))
-    );
+fn retry_is_prompt_only_once_per_insertion() {
+    let mut retry = Retry::default();
+    let first = ReadersReading::default();
+    assert_eq!(retry.pause(&first), READING_INTERVAL);
+    assert_eq!(retry.pause(&first), RETRY_PAUSE);
+    let next = ReadersReading::new(vec![ReaderReading {
+        name: ReaderName::new("contact".into()),
+        card: Some(AnswerToReset::new(vec![1])),
+        card_events: 1,
+    }]);
+    assert_eq!(retry.pause(&next), READING_INTERVAL);
 }
 
 /// Removes the entries of absent cards now, and again after every
@@ -109,37 +79,37 @@ fn grace_is_independent_and_lost_on_unread_inventory() {
 pub fn watch() {
     let mut readers = PcscReaders;
     let mut presentations = crate::card_cas::Presentations::default();
-    let mut pending: Vec<(PropagationGap, Instant)> = Vec::new();
+    let mut retry = Retry::default();
     loop {
         let judged = pass(&mut readers);
         let gaps = match &judged {
             Some(Pass::Judged { gaps, .. }) => gaps.as_slice(),
             _ => &[],
         };
-        let (recover, grace) = observe(&mut pending, gaps, Instant::now());
         if let Some(seen) = judged.as_ref().and_then(Pass::readers)
-            && presentations.present(seen, &recover, || readers.reading().as_ref() == Some(seen))
+            && presentations.present(seen, gaps, || readers.reading().as_ref() == Some(seen))
                 == crate::card_cas::Publication::Retry
         {
-            wait_for_change_or(seen, grace.unwrap_or(RETRY_PAUSE));
+            wait_for_change_or(seen, retry.pause(seen));
             continue;
         }
         match judged {
             Some(Pass::Judged { readers: seen, .. }) => {
+                retry = Retry::default();
                 if seen.readers().iter().any(|reader| reader.card.is_some()) {
                     let delay = presentations
                         .refresh_after()
                         .map_or(REGISTRATION_REFRESH, |expiry| {
                             expiry.min(REGISTRATION_REFRESH)
                         });
-                    wait_for_change_or(&seen, grace.map_or(delay, |wait| wait.min(delay)));
+                    wait_for_change_or(&seen, delay);
                 } else {
                     wait_for_change(&seen);
                 }
             }
             Some(Pass::Deferred {
                 readers: Some(seen),
-            }) => wait_for_change_or(&seen, RETRY_PAUSE),
+            }) => wait_for_change_or(&seen, retry.pause(&seen)),
             Some(Pass::Deferred { readers: None }) | None => sleep(RETRY_PAUSE),
         }
     }
@@ -235,15 +205,22 @@ impl CardReaders for PcscReaders {
         // publishable containers. The pass rechecks the full inventory
         // before removing anything, including the per-slot event counts.
         if served_by_card_module(card) == Some(true)
-            && local_readiness(reader) == Some(AuthenticationReadiness::AwaitingActivation)
+            && let Some(local) = local_authentication(reader)
         {
-            return CardRead::AwaitingActivation;
+            if local.readiness() == AuthenticationReadiness::AwaitingActivation {
+                return CardRead::AwaitingActivation;
+            }
+            if let Some(offer) = local.into_offer() {
+                return refineid_windows_credential_store::card_reading::read_ready_card(
+                    reader, card, &offer,
+                );
+            }
         }
         read_card(reader, card)
     }
 }
 
-fn local_readiness(reader: &ReaderName) -> Option<AuthenticationReadiness> {
+fn local_authentication(reader: &ReaderName) -> Option<LocalAuthentication> {
     use refineid_pcsc::DocumentSession as _;
     let reader_id = ReaderId::new(reader.as_str().to_owned());
     let channel = PcscBackend
@@ -251,9 +228,7 @@ fn local_readiness(reader: &ReaderName) -> Option<AuthenticationReadiness> {
         .ok()?;
     channel
         .read_document(|mut tx| {
-            LocalAuthentication::read(&mut tx, AuthenticationFile::Primary)
-                .ok()
-                .map(|observation| observation.readiness())
+            LocalAuthentication::read(&mut tx, AuthenticationFile::Primary).ok()
         })
         .ok()?
 }

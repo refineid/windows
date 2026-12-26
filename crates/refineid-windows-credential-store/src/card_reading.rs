@@ -8,7 +8,8 @@
 //! to reset which card module serves it; a card no registration gives to
 //! `refineid_minidriver.dll` holds no FINEID entry, and is not touched. A
 //! card the Card Module serves is read through the Microsoft Smart Card Key
-//! Storage Provider, silently, one key container at a time: the provider
+//! Storage Provider, silently. A ready card can supply both key links in
+//! one reader-scoped store. If incomplete, query each container. The provider
 //! asks the Card Module for the container's certificate, as it does for
 //! propagation, so the bytes are the ones propagation wrote. The provider
 //! shares the card with every other program and leaves it as it was; no
@@ -75,6 +76,24 @@ fn card_read(containers: Vec<ContainerRead>) -> CardRead {
 
 #[cfg(windows)]
 pub use windows_reading::{read_card, served_by_card_module};
+
+/// Prefer a single provider read on a ready insertion. An incomplete
+/// snapshot cannot justify deleting the other container's certificate.
+#[cfg(windows)]
+#[must_use]
+pub fn read_ready_card(
+    reader: &ReaderName,
+    card: &crate::card_certificates::AnswerToReset,
+    offer: &refineid_card_ops::document::AuthenticationCertificate,
+) -> CardRead {
+    use crate::card_certificates::ProviderPair;
+    if let Some(source) = provider_store(reader)
+        && let Some(pair) = ProviderPair::matching(&source, offer.certificate())
+    {
+        return CardRead::Linked(pair);
+    }
+    read_card(reader, card)
+}
 
 #[cfg(windows)]
 mod windows_reading {
