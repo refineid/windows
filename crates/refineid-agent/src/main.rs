@@ -42,10 +42,22 @@ mod console;
 mod offer_gate;
 #[cfg(windows)]
 mod session;
+#[cfg(windows)]
+mod upgrade;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    session::run()
+    match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some("--after-upgrade") if upgrade::take_over() => {
+            session::run(session::Start::Replacement)
+        }
+        Some("--after-upgrade") => std::process::ExitCode::SUCCESS,
+        _ => session::run(session::Start::Normal),
+    }
 }
 
 #[cfg(not(windows))]

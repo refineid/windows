@@ -62,8 +62,8 @@ Under [Windows Installer file versioning rules](https://learn.microsoft.com/en-u
 a versioned image replaces an older or unversioned copy even when the
 older file looks user-modified. A process may still hold an old image.
 After an upgrade, check all three installed versions and hashes against
-the extracted MSI. If Windows returns 3010, restart before declaring the
-upgrade complete. Never force a reinstall to make the acceptance test pass.
+the extracted MSI. Report a 3010 result as pending and let the next normal
+restart finish it. Never force a reboot or reinstall for an acceptance test.
 
 ## Uninstall removes what the package wrote
 
@@ -111,22 +111,43 @@ its ProductCode, a fresh one or an upgrade, the package removes:
 
 ### Files in use
 
-The Card Module is loaded by every process that uses a card or the key
-storage provider (browsers, `lsass`, `certutil`). Windows Installer cannot
-delete a loaded DLL. It moves the old copy to `C:\Config.Msi\<name>.rbf`,
-installs the new file in its place at once, and deletes the moved copy when
-Windows restarts (`PendingFileRenameOperations`, log message 1903). Every
-process started after the installation loads the new module; a process
-that had the old one loaded keeps it until it exits. The agent runs in
-each signed-in user's session, so its file is in use in the same way: the
-upgrade replaces it, the running agent keeps the earlier build until the
-user signs out, and the next sign-in starts the new one. The installation
-still reports success (exit code 0): nothing of the new build waits for
-the restart. Windows Installer's Restart Manager may also close and
-restart applications in the installing session that hold a file the
-package replaces. The development installer renames a loaded copy beside
-itself and deletes it at restart with
-`MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT)`, and says so.
+Keep Firefox open. Windows can move a loaded file into
+`Config.Msi` as a rollback copy, install its replacement at the original
+path and defer cleanup of the old copy until a normal Windows restart
+(log message 1903). A running process keeps using its existing mapping.
+Firefox loads the update on its next launch. No profile edits are needed.
+
+The package sets [REBOOT](https://learn.microsoft.com/en-us/windows/win32/msi/reboot)
+to `ReallySuppress` and [MSIRESTARTMANAGERCONTROL](https://learn.microsoft.com/en-us/windows/win32/msi/msirestartmanagercontrol)
+to `Disable`. Disabling Restart Manager still permits legacy file prompts.
+For interactive installs the [embedded UI](https://learn.microsoft.com/en-us/windows/win32/msi/msiembeddedui-table)
+requests [elevation-only mode](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msisetinternalui).
+It handles file locks during installation and removal of the earlier MSI
+and reports errors. The package check verifies the embedded DLL against
+the packaged Card Module.
+
+After a major upgrade commits, the installed executable queues behind
+any active request on the user's existing agent pipe. The old watcher
+checks the replacement's installed path, user and session and verifies
+that Windows moved its own executable into rollback storage. It waits
+for the replacement to acknowledge the handoff before withdrawing its
+RAPP offer and exiting. No signing material crosses this connection.
+The new watcher waits for the per-session lock. MSI does not wait.
+
+A stopped watcher stays stopped. If the watcher is still busy at the
+deadline or lacks handoff support, it keeps running until the next sign-in.
+A displaced legacy watcher can still monitor card removal, but the
+Windows RAPP provider rejects the renamed server image until the next
+sign-in. Never relax the installed-server identity check to cover this gap.
+Other sessions are unaffected. Elevated and system helpers skip the handoff.
+A failure to hand off cannot roll back a committed installation.
+
+For a live acceptance check, start with the watcher running and the
+installed PKCS#11 DLL loaded in Firefox. Upgrade normally. Check that the
+Firefox PID, creation time and module base stay unchanged and that a single
+watcher maps the installed executable. Check the MSI log for file dialogs,
+failed actions and the exit code. A second Firefox profile can verify that
+a new process loads the new file without interrupting the first one.
 
 ## Per-user state
 

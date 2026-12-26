@@ -619,6 +619,19 @@ pub fn build(package: &Package<'_>, output: &Path, scratch: &Path) -> Result<(),
     write_registry(&database, package)?;
     write_strays(&database, package)?;
 
+    // Use the same image as the install actions. The embedded
+    // copy is available before InstallValidate, even on a clean machine.
+    insert(
+        &database,
+        "INSERT INTO `MsiEmbeddedUI` (`MsiEmbeddedUI`,`FileName`,`Attributes`,`MessageFilter`,`Data`) VALUES (?,?,?,?,?)",
+        &[
+            Value::Text("RefineIDFilesInUse"),
+            Value::Text("refineid_ui.dll"),
+            Value::Integer(schema::EMBEDDED_UI),
+            Value::Integer(schema::UI_MESSAGES),
+            Value::Stream(package.file.source),
+        ],
+    )?;
     write_custom_actions(&database, package)?;
     write_service(&database, package)?;
     write_upgrade_rules(&database, package, &upgrade_code, &version)?;
@@ -665,6 +678,10 @@ fn write_identity(
         ("SecureCustomProperties", SECURE_CUSTOM_PROPERTIES),
         // Per-machine: the module lands in a system directory.
         ("ALLUSERS", "1"),
+        // Allow installed images to move to MSI rollback storage. Do not
+        // ask Restart Manager to close browsers or reboot Windows.
+        ("MSIRESTARTMANAGERCONTROL", "Disable"),
+        ("REBOOT", "ReallySuppress"),
         // There are no optional features, so offer no Change button.
         ("ARPNOMODIFY", "1"),
     ];
@@ -1153,6 +1170,18 @@ fn write_strays(database: &Database, package: &Package<'_>) -> Result<(), BuildE
 /// Writes the custom actions, their rollback actions, and their sequence
 /// rows.
 fn write_custom_actions(database: &Database, package: &Package<'_>) -> Result<(), BuildError> {
+    // Type 18 launches an installed executable. Never use NoImpersonate:
+    // the watcher belongs to the interactive user, not the installer service.
+    insert(
+        database,
+        "INSERT INTO `CustomAction` (`Action`,`Type`,`Source`,`Target`) VALUES (?,?,?,?)",
+        &[
+            Value::Text(schema::HANDOFF),
+            Value::Integer(schema::ASYNC_INSTALLED_EXE),
+            Value::Text(package.agent.key),
+            Value::Text("--after-upgrade"),
+        ],
+    )?;
     for row in custom_action_rows(package.custom_actions) {
         insert(
             database,

@@ -93,6 +93,56 @@ fn exchange(message: &[u8], deadline: Duration) -> Result<Vec<u8>, PipeError> {
     overlapped::read(pipe.0, MAX_MESSAGE, &event, ends)
 }
 
+/// Fixed control messages never enter the signing protocol. Only an
+/// installed replacement and a displaced watcher exchange them.
+pub(crate) const OFFER: &[u8] = b"RefineID.Watcher.Offer";
+pub(crate) const ACCEPT: &[u8] = b"RefineID.Watcher.Accept";
+
+pub(crate) fn rollback_copy(path: &std::path::Path) -> bool {
+    path.parent()
+        .and_then(std::path::Path::file_name)
+        .is_some_and(|name| name.eq_ignore_ascii_case("Config.Msi"))
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rbf"))
+}
+
+/// Request the previous watcher's slot in the ordinary client queue.
+/// No signing data is sent, and signature requests keep their strict
+/// installed-server check in `exchange`.
+///
+/// # Errors
+/// Returns a pipe or identity error when no eligible server responds.
+pub fn request_handoff() -> Result<bool, PipeError> {
+    const WAIT: Duration = Duration::from_secs(5);
+    let identity = ProcessIdentity::current()?;
+    let name = wide(&pipe_name(&identity.user.to_sddl()?, identity.session));
+    // Queue beyond a normal in-flight signature. Only the small control
+    // exchange gets the shorter deadline. This helper is asynchronous.
+    let pipe = open(&name, Instant::now() + crate::SIGNATURE_DEADLINE + WAIT)?;
+    let mut pid = 0;
+    // SAFETY: the connected pipe and output are live.
+    if unsafe { GetNamedPipeServerProcessId(pipe.0, &raw mut pid) } == 0 {
+        return Err(PipeError::last(PipeError::Identity));
+    }
+    let previous = ProcessIdentity::of(pid)?;
+    if !identity.same_user_and_session(&previous) || !rollback_copy(&previous.image) {
+        return Ok(false);
+    }
+    confirm(&pipe, Instant::now() + WAIT)
+}
+
+pub(crate) fn confirm(pipe: &Pipe, ends: Instant) -> Result<bool, PipeError> {
+    let event = Event::new()?;
+    if overlapped::read(pipe.0, OFFER.len(), &event, ends)? != OFFER {
+        return Ok(false);
+    }
+    overlapped::write(pipe.0, ACCEPT, &event, ends)?;
+    // Keep the connection alive until the old agent consumes the reply.
+    let _ = overlapped::read(pipe.0, OFFER.len(), &event, ends);
+    Ok(true)
+}
+
 /// Opens the pipe, waiting while its one instance serves another client.
 pub(crate) fn open(name: &[u16], ends: Instant) -> Result<Pipe, PipeError> {
     loop {

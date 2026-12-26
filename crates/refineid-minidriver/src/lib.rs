@@ -78,6 +78,8 @@ mod cardmod;
 #[cfg(any(windows, test))]
 mod ffi;
 #[cfg(windows)]
+mod installer_ui;
+#[cfg(windows)]
 mod ksp;
 #[cfg(windows)]
 mod ksp_register;
