@@ -80,3 +80,18 @@ when the certificate matches.
 
 These measurements exclude physical insertion, Windows propagation and
 browser selection.
+
+## Returning cards and handle changes
+
+Time receipt (28) from the service write (38). The watcher polls the
+local pipe alone, then checks the inventory (44) before publication.
+Distinguish timeout (42), rejected message (43) and lost insertion (46).
+A first encounter or a different document can require full discovery.
+
+Count physical qualified reads (40 to 41) separately from reuse (45)
+per process and insertion. The ten-second reuse window starts at the
+successful physical read. A replacement handle still requires a live
+authentication observation. A matching qualified leaf can then serve
+the new context without importing the earlier handle's CSP overrides.
+Compare readers with the same card, transport and build. Keep each
+reader's first observation separate from its timed reinsertions.

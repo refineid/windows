@@ -227,6 +227,11 @@ service and compares the binding with the known certificate. It rechecks
 the current reader, service, registration, propagation policy and issuer
 path before adding a missing Personal entry. No root trust changes.
 
+The listener drains a complete queued message before testing the wait
+deadline. The pipe wait performs no PC/SC inventory. Receipt alone grants
+no right to publish. After receipt each check reads a fresh inventory on
+one context and rejects removal, changed counters and additional cards.
+
 A missed notification, failed check or ambiguous inventory falls back to
 normal discovery. After successful recovery, avoid competing with the
 browser for the reader until the next change or the short reconciliation
@@ -252,6 +257,17 @@ read. During explicit PIN verification the shared positive cache is
 cleared inside the transaction before deferred discovery can fail.
 Only a visible authentication file with a usable signature size can
 trigger the arrival notification.
+
+One process can retain the last parsed qualified certificate and algorithm
+for a ready contact document. Reuse requires matching reader, nonzero event
+count and structured authentication certificate, with live continuity
+checks before and after the lookup. Never cache a handle, PIN decision or
+customized container. A failed or interrupted read cannot populate the
+cache. Separate processes each obtain their own evidence. Reuse across
+contexts expires ten seconds after the physical read, with no renewal on
+a cache hit. A setup observation invalidates both offers, a blocked PIN1
+withdraws authentication independently, and an interrupted authentication
+read retires the channel until a fresh context is acquired.
 
 After removal, check the empty reader again after 500 ms and once more
 after 10 seconds for a late Windows write. A new insertion interrupts

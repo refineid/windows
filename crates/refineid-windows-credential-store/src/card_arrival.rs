@@ -38,7 +38,8 @@ struct Arrival {
 
 impl Arrival {
     fn new(reader: &str, generation: u32, service: u32) -> Option<Self> {
-        if reader.is_empty() || generation == 0 || service == 0 {
+        let generation = core::num::NonZeroU16::new(u16::try_from(generation).ok()?)?;
+        if reader.is_empty() || service == 0 {
             return None;
         }
         let key = format!("RefineID arrival v1/{service}/{generation}/{reader}");
@@ -117,7 +118,14 @@ pub fn signal(reader: &str, generation: u32, card: CardId, installed: impl FnOnc
     }
 }
 
-fn receive(pipe: &OwnedHandle, arrival: &Arrival, card: CardId) -> Option<bool> {
+/// Only a complete message from the propagation service can confirm a card.
+enum Receipt {
+    Pending,
+    Rejected,
+    Matched,
+}
+
+fn receive(pipe: &OwnedHandle, arrival: &Arrival, card: CardId) -> Receipt {
     let mut client = 0;
     let mut bytes = [0; SHA256_LEN];
     let mut read = 0;
@@ -125,17 +133,17 @@ fn receive(pipe: &OwnedHandle, arrival: &Arrival, card: CardId) -> Option<bool> 
     // PID even if the client already closed. Never accept a partial digest.
     unsafe {
         if ConnectNamedPipe(pipe.as_raw_handle(), core::ptr::null_mut()) != 0 {
-            return None;
+            return Receipt::Pending;
         }
         match GetLastError() {
-            ERROR_PIPE_LISTENING => return None,
+            ERROR_PIPE_LISTENING => return Receipt::Pending,
             ERROR_PIPE_CONNECTED | ERROR_NO_DATA => {}
-            _ => return Some(false),
+            _ => return Receipt::Rejected,
         }
         if GetNamedPipeClientProcessId(pipe.as_raw_handle(), &raw mut client) == 0
             || client != arrival.service
         {
-            return Some(false);
+            return Receipt::Rejected;
         }
         if ReadFile(
             pipe.as_raw_handle(),
@@ -145,50 +153,81 @@ fn receive(pipe: &OwnedHandle, arrival: &Arrival, card: CardId) -> Option<bool> 
             core::ptr::null_mut(),
         ) == 0
         {
-            return (GetLastError() != ERROR_NO_DATA).then_some(false);
+            return if GetLastError() == ERROR_NO_DATA {
+                Receipt::Pending
+            } else {
+                Receipt::Rejected
+            };
         }
     }
-    Some(read == BINDING_SIZE && Sha256::from_bytes(bytes) == arrival.binding(card))
+    if read == BINDING_SIZE && Sha256::from_bytes(bytes) == arrival.binding(card) {
+        Receipt::Matched
+    } else {
+        Receipt::Rejected
+    }
 }
 
-pub(crate) fn wait(
-    reader: &str,
-    generation: u32,
-    card: CardId,
-    pid: u32,
-    mut stable: impl FnMut() -> bool,
-) -> bool {
-    let Some(arrival) = Arrival::new(reader, generation, pid) else {
-        return false;
-    };
-    let name = arrival.name();
-    // SAFETY: terminated name, first and only server instance, no inheritance
-    // or remote clients. No credentials, commands or variable-length messages.
-    let pipe = unsafe {
-        let raw = CreateNamedPipeW(
-            name.as_ptr(),
-            PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
-            PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            1,
-            0,
-            BINDING_SIZE,
-            0,
-            core::ptr::null(),
-        );
-        if raw == INVALID_HANDLE_VALUE {
+/// One kernel pipe for one reader generation. Polling it must never
+/// contend for the smart-card service that is producing the message.
+pub(crate) struct Listener {
+    pipe: OwnedHandle,
+    arrival: Arrival,
+}
+
+impl Listener {
+    pub(crate) fn open(reader: &str, generation: u32, pid: u32) -> Option<Self> {
+        let arrival = Arrival::new(reader, generation, pid)?;
+        let name = arrival.name();
+        // SAFETY: terminated name, first and only server instance, no inheritance
+        // or remote clients. No credentials, commands or variable-length messages.
+        let pipe = unsafe {
+            let raw = CreateNamedPipeW(
+                name.as_ptr(),
+                PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                0,
+                BINDING_SIZE,
+                0,
+                core::ptr::null(),
+            );
+            if raw == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            OwnedHandle::from_raw_handle(raw)
+        };
+        mark(Stage::Listening);
+        Some(Self { pipe, arrival })
+    }
+
+    /// The deadline bounds sleeping. Drain a queued message even when
+    /// Windows schedules us late. Publication still needs live evidence.
+    pub(crate) fn wait(self, card: CardId) -> bool {
+        let start = Instant::now();
+        poll(
+            || receive(&self.pipe, &self.arrival, card),
+            || start.elapsed(),
+        )
+    }
+}
+
+fn poll(mut receive: impl FnMut() -> Receipt, elapsed: impl Fn() -> Duration) -> bool {
+    loop {
+        match receive() {
+            Receipt::Matched => return true,
+            Receipt::Rejected => {
+                mark(Stage::ArrivalRejected);
+                return false;
+            }
+            Receipt::Pending => {}
+        }
+        let remaining = ARRIVAL_LIMIT.saturating_sub(elapsed());
+        if remaining.is_zero() {
+            mark(Stage::ArrivalTimeout);
             return false;
         }
-        OwnedHandle::from_raw_handle(raw)
-    };
-    mark(Stage::Listening);
-    let start = Instant::now();
-    while start.elapsed() < ARRIVAL_LIMIT && stable() {
-        if let Some(matches) = receive(&pipe, &arrival, card) {
-            return matches && start.elapsed() < ARRIVAL_LIMIT;
-        }
-        std::thread::sleep(CHECK_INTERVAL);
+        std::thread::sleep(CHECK_INTERVAL.min(remaining));
     }
-    false
 }
 
 #[cfg(test)]
@@ -214,25 +253,23 @@ mod tests {
         }
         assert_ne!(wanted.binding(CARD), wanted.binding(OTHER));
         assert!(Arrival::new("contact", 0, pid).is_none());
+        assert!(Arrival::new("contact", u32::MAX, pid).is_none());
         assert!(Arrival::new("contact", FIRST, 0).is_none());
     }
     #[test]
     fn only_the_matching_local_client_can_confirm() {
         let pid = std::process::id();
         for card in [CARD, OTHER] {
-            let mut sent = false;
-            assert_eq!(
-                wait("local test", FIRST, CARD, pid, || {
-                    if !sent {
-                        signal("local test", FIRST, card, |peer| peer == pid);
-                        sent = true;
-                    }
-                    true
-                }),
-                card == CARD
-            );
-            assert!(sent);
+            let listener = Listener::open("local test", FIRST, pid).expect("listener");
+            signal("local test", FIRST, card, |peer| peer == pid);
+            assert_eq!(listener.wait(CARD), card == CARD);
         }
-        assert!(!wait("local test", FIRST, CARD, pid, || false));
+    }
+
+    #[test]
+    fn drain_queued_notification_before_timing_out_but_never_accept_a_mismatch() {
+        assert!(poll(|| Receipt::Matched, || ARRIVAL_LIMIT));
+        assert!(!poll(|| Receipt::Pending, || ARRIVAL_LIMIT));
+        assert!(!poll(|| Receipt::Rejected, || Duration::ZERO));
     }
 }

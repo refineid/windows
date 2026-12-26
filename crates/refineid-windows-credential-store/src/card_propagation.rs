@@ -115,7 +115,7 @@ fn service() -> (Propagation, u32) {
 pub struct ReturningCard {
     reader: crate::card_certificates::ReaderName,
     atr: crate::card_certificates::AnswerToReset,
-    leaf: CardCertificate,
+    pair: ProviderPair,
     id: crate::card_certificates::CardId,
     issuers: refineid_card_ops::document::IssuerPath,
 }
@@ -141,7 +141,7 @@ impl ReturningCard {
         Some(Self {
             reader: reading.name.clone(),
             atr: reading.card.clone()?,
-            leaf: pair.authentication.clone(),
+            pair: pair.clone(),
             id: crate::card_certificates::CardId::of_authentication_certificate(
                 &pair.authentication.to_der(),
             ),
@@ -162,16 +162,12 @@ impl ReturningCard {
         let (Propagation::Running, pid) = service() else {
             return None;
         };
-        if slot.name != self.reader
-            || slot.card.as_ref() != Some(&self.atr)
-            || !crate::card_arrival::wait(
-                self.reader.as_str(),
-                slot.card_events,
-                self.id,
-                pid,
-                &mut stable,
-            )
-        {
+        if slot.name != self.reader || slot.card.as_ref() != Some(&self.atr) {
+            return None;
+        }
+        let listener =
+            crate::card_arrival::Listener::open(self.reader.as_str(), slot.card_events, pid)?;
+        if !listener.wait(self.id) {
             return None;
         }
         mark(Stage::Confirmed);
@@ -180,7 +176,7 @@ impl ReturningCard {
                 && service() == (Propagation::Running, pid)
                 && served_by_card_module(&self.atr) == Some(true)
         };
-        let (cas, expires) = CardCas::revalidate(&self.leaf, &self.issuers)?;
+        let (cas, expires) = CardCas::revalidate(&self.pair.authentication, &self.issuers)?;
         let store = CertStore::open_personal().ok()?;
         // A failed pass returns to full inventory. Only that reconciliation
         // knows which issuers the other readers still need.
@@ -192,13 +188,20 @@ impl ReturningCard {
             store: &store,
             added: Vec::new(),
         };
-        if !batch.add_new(&self.leaf, FINEID_AUTHENTICATION_CONTAINER, &mut current)
-            || (batch.added.is_empty() && !linked_in_store(&store, &self.leaf))
-            || !current()
+        if !batch.add_new(
+            &self.pair.authentication,
+            FINEID_AUTHENTICATION_CONTAINER,
+            &mut current,
+        ) || !current()
         {
             return None;
         }
         batch.commit();
+        // A late propagation from the preceding card needs a prompt full
+        // pass. Only normal inventory reconciliation may remove an entry.
+        if !can_pause(&store, &self.pair) {
+            return None;
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?;
@@ -208,19 +211,28 @@ impl ReturningCard {
 
 /// A racing writer owns its entry. Never repair it in place or extend
 /// the browser grace period for an unrelated or unlinked entry.
-fn linked_in_store(store: &CertStore, leaf: &CardCertificate) -> bool {
-    let mut found = false;
+fn can_pause(store: &CertStore, pair: &ProviderPair) -> bool {
+    let mut linked = false;
+    let mut unexpected = false;
     store.for_each(|ctx| {
-        if let Some((provider, container)) = ctx.key_provider_info()
-            && provider == KSP
-            && container.eq_ignore_ascii_case(FINEID_AUTHENTICATION_CONTAINER)
-            && CardCertificate::from_der(ctx.encoded_der())
-                .is_ok_and(|candidate| &candidate == leaf)
-        {
-            found = true;
+        let Some((provider, container)) = ctx.key_provider_info() else {
+            return;
+        };
+        if !is_fineid_entry(&provider, &container, ctx.encoded_der()) {
+            return;
+        }
+        let Ok(candidate) = CardCertificate::from_der(ctx.encoded_der()) else {
+            unexpected = true;
+            return;
+        };
+        if container.eq_ignore_ascii_case(FINEID_AUTHENTICATION_CONTAINER) {
+            linked |= provider == KSP && candidate == pair.authentication;
+            unexpected |= candidate != pair.authentication;
+        } else {
+            unexpected |= candidate != pair.signing;
         }
     });
-    found
+    linked && !unexpected
 }
 
 impl PropagationGap {
@@ -517,17 +529,26 @@ mod tests {
         let store = CertStore::open_memory().expect("private store");
         let leaf = sample_leaf("auth");
         let other = sample_leaf("other");
-        assert!(!linked_in_store(&store, &leaf));
+        let pair = ProviderPair {
+            authentication: leaf.clone(),
+            signing: other.clone(),
+        };
+        assert!(!can_pause(&store, &pair));
         let mut batch = Publication {
             store: &store,
             added: Vec::new(),
         };
         assert!(batch.add_new(&leaf, FINEID_AUTHENTICATION_CONTAINER, &mut || true));
         assert!(batch.add_new(&other, FINEID_QUALIFIED_CONTAINER, &mut || true));
-        assert!(linked_in_store(&store, &leaf));
-        assert!(!linked_in_store(&store, &other));
+        assert!(can_pause(&store, &pair));
+        assert!(batch.add_new(
+            &sample_leaf("absent"),
+            FINEID_AUTHENTICATION_CONTAINER,
+            &mut || true
+        ));
+        assert!(!can_pause(&store, &pair));
         drop(batch);
-        assert!(!linked_in_store(&store, &leaf));
+        assert!(!can_pause(&store, &pair));
     }
 
     #[test]

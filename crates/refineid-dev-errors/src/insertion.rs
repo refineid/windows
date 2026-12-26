@@ -90,6 +90,16 @@ pub enum Stage {
     QualifiedRead = 40,
     /// The qualified certificate and algorithm were decoded.
     QualifiedReady = 41,
+    /// The listener exhausted the wait without a complete message.
+    ArrivalTimeout = 42,
+    /// The kernel client identity or insertion binding did not match.
+    ArrivalRejected = 43,
+    /// A current reader inventory check completed after notification.
+    InventoryChecked = 44,
+    /// The qualified leaf was already observed on this insertion.
+    QualifiedReused = 45,
+    /// The reader inventory changed or could not be established.
+    InsertionChanged = 46,
 }
 
 /// A timing failure must never affect a card operation.

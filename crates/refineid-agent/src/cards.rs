@@ -175,8 +175,21 @@ fn on_arrival(
 ) {
     let pause = route
         .and_then(|candidate| {
+            // Establish the context only after the notification. Every check
+            // reads all slots afresh, including the insertion counters.
+            let mut context = None;
             candidate.arrive(slot, || {
-                inventory().as_ref().and_then(single_card) == Some(slot)
+                let current = context
+                    .get_or_insert_with(|| Context::establish(Scope::User).ok())
+                    .as_ref()
+                    .and_then(read_states)
+                    .is_some_and(|(reading, _)| single_card(&reading) == Some(slot));
+                mark(if current {
+                    Stage::InventoryChecked
+                } else {
+                    Stage::InsertionChanged
+                });
+                current
             })
         })
         .map_or(READING_INTERVAL, |remaining| remaining.min(RETRY_PAUSE));

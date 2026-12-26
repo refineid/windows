@@ -26,7 +26,7 @@ use refineid_card_ops::document::{
     AuthenticationCertificate, AuthenticationReadiness, LocalAuthentication,
 };
 use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm};
-use refineid_windows_credential_store::card_certificates::CardId;
+use refineid_windows_credential_store::card_certificates::{CardId, ReaderName};
 
 /// Per-`CardAcquireContext` state, stored behind `CARD_DATA`'s
 /// `pvVendorSpecific` (inside a `Mutex<Ctx>`) for the life of the Card Module
@@ -202,9 +202,89 @@ impl ContainerDescriptor {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ContactInsertion {
     handle: SCARDHANDLE,
-    reader: String,
+    slot: ContactSlot,
+}
+
+/// Public metadata may cross Base CSP handles only within this reader
+/// generation and with a matching, freshly read Core authentication leaf.
+#[derive(Clone, PartialEq, Eq)]
+struct ContactSlot {
+    reader: ReaderName,
     generation: NonZeroU16,
 }
+
+/// One bounded, process-local observation. Never retain a handle, PIN
+/// state, visibility or CSP overrides. Rebuild the descriptor per context.
+struct QualifiedObservation {
+    observed: std::time::Instant,
+    slot: ContactSlot,
+    authentication: OwnedCert,
+    qualified: OwnedCert,
+    algorithm: KeyAlgorithm,
+}
+
+impl QualifiedObservation {
+    fn for_document(
+        &self,
+        slot: &ContactSlot,
+        authentication: &OwnedCert,
+    ) -> Option<ContainerDescriptor> {
+        // The PC/SC event count is 16 bits. Bound reuse to the burst of
+        // provider requests, never renew it on hits or retain it indefinitely
+        // as evidence across a counter wrap.
+        const DISCOVERY_BURST: std::time::Duration = std::time::Duration::from_secs(10);
+        if self.observed.elapsed() >= DISCOVERY_BURST
+            || &self.slot != slot
+            || &self.authentication != authentication
+        {
+            return None;
+        }
+        qualified_signature_container(self.qualified.clone(), self.algorithm)
+    }
+}
+
+#[derive(Default)]
+struct QualifiedCache(Mutex<Option<QualifiedObservation>>);
+
+impl QualifiedCache {
+    /// PC/SC serializes discovery for this reader. Never hold a shared
+    /// lock across a card command, a Windows callback or an insertion check.
+    fn resolve<T>(
+        &self,
+        bound: &ContactInsertion,
+        authentication: &OwnedCert,
+        channel: &mut T,
+        load: impl FnOnce(&mut T) -> Result<ContainerDescriptor, DWORD>,
+        confirm: impl FnOnce(&T) -> Result<(), DWORD>,
+    ) -> Result<ContainerDescriptor, DWORD> {
+        let known = self
+            .0
+            .lock()
+            .ok()
+            .and_then(|entry| entry.as_ref()?.for_document(&bound.slot, authentication));
+        if let Some(descriptor) = known {
+            confirm(channel)?;
+            refineid_dev_errors::insertion::mark(
+                refineid_dev_errors::insertion::Stage::QualifiedReused,
+            );
+            return Ok(descriptor);
+        }
+        let descriptor = load(channel)?;
+        confirm(channel)?;
+        if let Ok(mut entry) = self.0.lock() {
+            *entry = Some(QualifiedObservation {
+                observed: std::time::Instant::now(),
+                slot: bound.slot.clone(),
+                authentication: authentication.clone(),
+                qualified: descriptor.certificate.clone(),
+                algorithm: descriptor.key_alg,
+            });
+        }
+        Ok(descriptor)
+    }
+}
+
+static QUALIFIED: QualifiedCache = QualifiedCache(Mutex::new(None));
 
 impl core::fmt::Debug for ContactInsertion {
     fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -220,8 +300,10 @@ impl ContactInsertion {
         let generation = NonZeroU16::new(u16::try_from(state >> u16::BITS).ok()?)?;
         Some(Self {
             handle,
-            reader,
-            generation,
+            slot: ContactSlot {
+                reader: ReaderName::new(reader),
+                generation,
+            },
         })
     }
 
@@ -249,7 +331,7 @@ impl ContactInsertion {
         current: Self,
         prove_identity: impl FnOnce(&Self) -> Result<(), DWORD>,
     ) -> Result<(), DWORD> {
-        if self.arrival() != current.arrival() {
+        if self.slot != current.slot {
             return Err(SCARD_E_INVALID_HANDLE);
         }
         if self.handle != current.handle {
@@ -260,7 +342,10 @@ impl ContactInsertion {
     }
 
     pub(crate) fn arrival(&self) -> (&str, DWORD) {
-        (&self.reader, DWORD::from(self.generation.get()))
+        (
+            self.slot.reader.as_str(),
+            DWORD::from(self.slot.generation.get()),
+        )
     }
 }
 
@@ -277,8 +362,7 @@ impl Ctx {
         }
         let _transaction =
             crate::prepare_local_transaction(slot, &mut self.pin1_authenticated, cd.hScard, false)?;
-        let transport = slot.disarm_qualified()?;
-        self.card.prepare_pending(cd, transport, true)
+        self.card.prepare_pending(cd, slot, true)
     }
 }
 
@@ -339,35 +423,64 @@ impl CardCapabilityModel {
     pub(crate) fn prepare_pending(
         &mut self,
         cd: &CARD_DATA,
-        transport: &mut CardSessionTransport,
+        session: &mut CardSessionSlot,
         require_qualified: bool,
     ) -> Result<(), DWORD> {
         let Some(expected) = self.pending.as_mut() else {
             return Ok(());
         };
-        let observation = self.observation.clone().ok_or(SCARD_F_INTERNAL_ERROR)?;
+        let transport = session.disarm_qualified()?;
         let current = ContactInsertion::observe(cd, transport).ok_or(SCARD_E_INVALID_HANDLE)?;
-        expected.rebind(current, |sample| {
-            let fresh = LocalAuthentication::read(
+        if expected.slot != current.slot {
+            return Err(SCARD_E_INVALID_HANDLE);
+        }
+        if expected.handle != current.handle {
+            let Ok(fresh) = LocalAuthentication::read(
                 transport,
                 refineid_card_ops::document::AuthenticationFile::Primary,
-            )
-            .map_err(|_| SCARD_F_INTERNAL_ERROR)?;
-            if !observation.same_document(&fresh)
-                || fresh.readiness() != AuthenticationReadiness::Ready
-            {
+            ) else {
+                *session = CardSessionSlot::Retired;
+                return Err(crate::ffi::SCARD_E_COMM_DATA_LOST);
+            };
+            let observation = self.observation.as_ref().ok_or(SCARD_F_INTERNAL_ERROR)?;
+            expected.rebind(current, |sample| {
+                if !observation.same_document(&fresh) {
+                    return Err(SCARD_E_INVALID_HANDLE);
+                }
+                sample.confirmed(ContactInsertion::observe(cd, transport).as_ref())
+            })?;
+            // A blocked PIN1 withdraws only authentication. Setup withdraws
+            // both roles. Never keep a stale ready offer after a rebind.
+            let readiness = fresh.readiness();
+            self.observation = Some(std::sync::Arc::new(fresh));
+            if readiness != AuthenticationReadiness::Ready {
+                self.containers.clear();
+            }
+            if readiness == AuthenticationReadiness::AwaitingActivation {
+                self.pending = None;
                 return Err(SCARD_E_INVALID_HANDLE);
             }
-            sample.confirmed(ContactInsertion::observe(cd, transport).as_ref())
-        })?;
+        }
         if !require_qualified {
             return Ok(());
         }
+        let observation = self.observation.clone().ok_or(SCARD_F_INTERNAL_ERROR)?;
         self.resolve_qualified(|bound| {
-            let container = CardModel::read_qualified(&observation, transport)?
-                .ok_or(SCARD_F_INTERNAL_ERROR)?;
-            bound.confirmed(ContactInsertion::observe(cd, transport).as_ref())?;
-            Ok(container)
+            if observation.readiness() != AuthenticationReadiness::Ready {
+                let descriptor = CardModel::read_qualified(&observation, transport)?
+                    .ok_or(SCARD_F_INTERNAL_ERROR)?;
+                bound.confirmed(ContactInsertion::observe(cd, transport).as_ref())?;
+                return Ok(descriptor);
+            }
+            QUALIFIED.resolve(
+                bound,
+                observation.certificate(),
+                transport,
+                |channel| {
+                    CardModel::read_qualified(&observation, channel)?.ok_or(SCARD_F_INTERNAL_ERROR)
+                },
+                |channel| bound.confirmed(ContactInsertion::observe(cd, channel).as_ref()),
+            )
         })
     }
 
@@ -917,6 +1030,89 @@ mod tests {
         current
             .rebind(sample(SECOND, LIVE), |_| Err(super::SCARD_E_INVALID_HANDLE))
             .expect("already verified");
+    }
+
+    #[test]
+    fn only_a_proved_insertion_can_reuse_a_qualified_leaf_across_contexts() {
+        use super::{ContactInsertion, QualifiedCache, SCARD_E_INVALID_HANDLE};
+        const LIVE: u32 = 1 << u16::BITS;
+        const NEXT: u32 = 3 << u16::BITS;
+        let sample = |handle, reader: &str, count| {
+            ContactInsertion::new(handle, (reader.to_owned(), count)).expect("live")
+        };
+        let first = sample(1, "contact", LIVE);
+        const REPLACEMENT_HANDLE: usize = 2;
+        const AFTER_BURST: std::time::Duration = std::time::Duration::from_secs(11);
+        let rebound = sample(REPLACEMENT_HANDLE, "contact", LIVE);
+        let cache = QualifiedCache::default();
+        let auth = fixture_certificate();
+        let other = refineid_cms::x509::OwnedCert::from_der(include_bytes!(
+            "../../refineid-rapp-ffi/src/mock_signing_cert.der"
+        ))
+        .expect("other");
+        let read = |(): &mut ()| {
+            qualified_signature_container(
+                other.clone(),
+                KeyAlgorithm::Rsa {
+                    bits: RSA_3072_BITS,
+                },
+            )
+            .ok_or(SCARD_E_INVALID_HANDLE)
+        };
+        let failed = |(): &mut ()| Err(SCARD_E_INVALID_HANDLE);
+        let stable = |(): &()| Ok(());
+        let changed = |(): &()| Err(SCARD_E_INVALID_HANDLE);
+        assert!(
+            cache
+                .resolve(&first, &auth, &mut (), read, changed)
+                .is_err()
+        );
+        assert!(
+            cache
+                .resolve(&first, &auth, &mut (), failed, stable)
+                .is_err()
+        );
+        let mut original = cache
+            .resolve(&first, &auth, &mut (), read, stable)
+            .expect("read");
+        original.reported_sig_bits = 0;
+        assert!(
+            cache
+                .resolve(&rebound, &auth, &mut (), failed, changed)
+                .is_err()
+        );
+        let reused = cache
+            .resolve(&rebound, &auth, &mut (), failed, stable)
+            .expect("hit");
+        assert_eq!(reused.certificate, other);
+        assert_ne!(original.reported_sig_bits, reused.reported_sig_bits);
+        assert!(
+            cache
+                .resolve(&rebound, &other, &mut (), failed, stable)
+                .is_err()
+        );
+        cache
+            .0
+            .lock()
+            .expect("lock")
+            .as_mut()
+            .expect("observed")
+            .observed -= AFTER_BURST;
+        assert!(
+            cache
+                .resolve(&rebound, &auth, &mut (), failed, stable)
+                .is_err()
+        );
+        cache
+            .resolve(&first, &auth, &mut (), read, stable)
+            .expect("refill");
+        for different in [sample(1, "other", LIVE), sample(1, "contact", NEXT)] {
+            assert!(
+                cache
+                    .resolve(&different, &auth, &mut (), failed, stable)
+                    .is_err()
+            );
+        }
     }
 
     #[test]

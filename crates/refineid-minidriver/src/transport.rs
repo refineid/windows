@@ -372,6 +372,9 @@ pub(crate) enum CardSessionSlot {
         session: QualifiedSignSession<CardSessionTransport>,
         meta: QualifiedSessionMeta,
     },
+    /// Drop the connection after an interrupted Core observation.
+    /// Only a new `CardAcquireContext` can establish another channel.
+    Retired,
     /// Transient placeholder while a fallible ownership transition owns the
     /// transport; never left behind on any normal return path.
     Transitioning,
@@ -395,7 +398,7 @@ impl CardSessionSlot {
         match self {
             Self::Idle(transport) => transport.h_card(),
             Self::QualifiedVerified { meta, .. } => meta.h_card,
-            Self::Transitioning => 0,
+            Self::Retired | Self::Transitioning => 0,
         }
     }
 
@@ -410,6 +413,7 @@ impl CardSessionSlot {
         }
         match self {
             Self::Idle(transport) => Ok(transport),
+            Self::Retired => Err(crate::ffi::SCARD_E_INVALID_HANDLE),
             Self::QualifiedVerified { .. } | Self::Transitioning => Err(SCARD_F_INTERNAL_ERROR),
         }
     }

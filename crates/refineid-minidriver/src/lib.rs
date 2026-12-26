@@ -798,7 +798,10 @@ unsafe fn checked_card_data_and_ctx<'a>(
         return Err(SCARD_E_INVALID_HANDLE);
     }
     let mutex = unsafe { &*(cd.pvVendorSpecific.cast::<Mutex<Ctx>>()) };
-    let ctx = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut ctx = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    if matches!(ctx.session.get_mut(), Ok(CardSessionSlot::Retired)) {
+        return Err(SCARD_E_INVALID_HANDLE);
+    }
     Ok((cd, ctx))
 }
 
@@ -1673,15 +1676,18 @@ fn verify_card_pin(
         Ok(generation) => generation,
         Err(error) => return (error, None),
     };
+    // Deferred reads can fail. The previous positive PIN must already
+    // be retired, and no card switch may separate discovery from VERIFY.
+    if let Err(status) = ctx
+        .card
+        .prepare_pending(cd, &mut session, slot == PinSlot::Pin2)
+    {
+        return (status, None);
+    }
     let tx = match session.disarm_qualified() {
         Ok(tx) => tx,
         Err(error) => return (error, None),
     };
-    // Deferred reads can fail. The previous positive PIN must already
-    // be retired, and no card switch may separate discovery from VERIFY.
-    if let Err(status) = ctx.card.prepare_pending(cd, tx, slot == PinSlot::Pin2) {
-        return (status, None);
-    }
     let serial = match live_token_serial(tx) {
         Ok(serial) => serial,
         Err(error) => return (error, None),
@@ -1982,22 +1988,30 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
         ctx.pin1_authenticated = false;
         transport.set_plain_h_card(cd.hScard);
     } else {
-        let readiness = observation
-            .profile()
-            .recheck(transport)
-            .ok_or(SCARD_F_INTERNAL_ERROR)?;
+        let Some(readiness) = observation.profile().recheck(transport) else {
+            *slot = CardSessionSlot::Retired;
+            return Err(SCARD_E_COMM_DATA_LOST);
+        };
         if readiness == ctx.card.readiness() {
             return Ok(());
         }
     }
     // A replacement handle has no evidence of continuity. Check the
     // entire observation even when both cards have the same readiness.
+    let insertion = ContactInsertion::observe(cd, transport);
     let updated = LocalAuthentication::read(transport, AuthenticationFile::Primary)
         .ok()
-        .and_then(|leaf| CardModel::build_card_model(leaf, transport, None));
+        .and_then(|leaf| {
+            if let Some(before) = &insertion {
+                before
+                    .confirmed(ContactInsertion::observe(cd, transport).as_ref())
+                    .ok()?;
+            }
+            CardModel::build_card_model(leaf, transport, insertion)
+        });
     let Some(observed) = updated else {
-        transport.invalidate_h_card();
-        return Err(SCARD_F_INTERNAL_ERROR);
+        *slot = CardSessionSlot::Retired;
+        return Err(SCARD_E_COMM_DATA_LOST);
     };
     let Some(updated) = ctx.card.refreshed(observed) else {
         transport.invalidate_h_card();
@@ -3006,11 +3020,13 @@ unsafe extern "system" fn CardGetProperty(
             ],
         )
     } {
-        if let Err(status) = ctx.load_qualified(cd) {
-            return status;
-        }
         let algs = match dwFlags {
-            CARD_ASYMMETRIC_OPERATION => encode_multisz(&ctx.card.algorithms()),
+            CARD_ASYMMETRIC_OPERATION => {
+                if let Err(status) = ctx.load_qualified(cd) {
+                    return status;
+                }
+                encode_multisz(&ctx.card.algorithms())
+            }
             CARD_CIPHER_OPERATION => encode_multisz(&[]),
             _ => return SCARD_E_INVALID_PARAMETER,
         };
@@ -4143,6 +4159,19 @@ mod tests {
                 write_attempts_remaining(&raw mut attempts, Some(DWORD::from(TWO_RETRIES)));
             }
             assert_eq!(attempts, DWORD::from(TWO_RETRIES));
+        }
+
+        #[test]
+        fn retired_channel_cannot_rebind_for_a_retry() {
+            let mut slot = CardSessionSlot::Retired;
+            let mut authenticated = false;
+            for handle in [INITIAL_H_CARD, RECONNECTED_H_CARD] {
+                assert_eq!(
+                    sync_transport_handle(&mut slot, &mut authenticated, handle),
+                    Err(SCARD_E_INVALID_HANDLE)
+                );
+                assert!(matches!(slot, CardSessionSlot::Retired));
+            }
         }
 
         #[test]
