@@ -38,6 +38,7 @@ impl CardOperationExt for CardOperation {
             Self::ReadIdentity => "read_identity",
             Self::ReadCertificate { .. } => "read_certificate",
             Self::BrowserAuthenticate { .. } => "browser_authenticate",
+            Self::WebEidAuthenticate { .. } => "web_eid_authenticate",
             Self::SignDocument { .. } => "sign_document",
             Self::BatchSignDocuments { .. } => "batch_sign_documents",
         }

@@ -996,7 +996,9 @@ fn execute(
             .finish_failure(operation_id, ProxyFailure::CardError));
     }
     let (slot, remaining) = match operation {
-        CardOperation::BrowserAuthenticate { .. } => (PinSlot::Pin1, options.pin1_attempts),
+        CardOperation::BrowserAuthenticate { .. } | CardOperation::WebEidAuthenticate { .. } => {
+            (PinSlot::Pin1, options.pin1_attempts)
+        }
         _ => (PinSlot::Pin2, options.pin2_attempts),
     };
     let status = PinRetries::from_nibble(remaining).map_or(PinStatus::NoInfo, PinStatus::Remaining);
@@ -1054,6 +1056,9 @@ fn perform(
             CardOperationResult::Certificate(options.certificate.to_der())
         }
         CardOperation::BrowserAuthenticate {
+            algorithm, digest, ..
+        }
+        | CardOperation::WebEidAuthenticate {
             algorithm, digest, ..
         }
         | CardOperation::SignDocument {
