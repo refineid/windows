@@ -119,7 +119,15 @@ Firefox loads the update on its next launch. No profile edits are needed.
 
 The package sets [REBOOT](https://learn.microsoft.com/en-us/windows/win32/msi/reboot)
 to `ReallySuppress` and [MSIRESTARTMANAGERCONTROL](https://learn.microsoft.com/en-us/windows/win32/msi/msirestartmanagercontrol)
-to `Disable`. Disabling Restart Manager still permits legacy file prompts.
+to `DisableShutdown`. Restart Manager identifies processes holding files
+open without closing them. Fully disabling Restart Manager forces the
+slower legacy file scan. Windows Installer runs
+[`InstallValidate`](https://learn.microsoft.com/en-us/windows/win32/msi/installvalidate-action)
+for both the incoming package and the cached package it removes. An
+upgrade from a package with `Disable` can still pay for one legacy scan.
+When timing an upgrade, check both actions in the verbose MSI log
+separately from time waiting for elevation.
+
 For interactive installs the [embedded UI](https://learn.microsoft.com/en-us/windows/win32/msi/msiembeddedui-table)
 requests [elevation-only mode](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msisetinternalui).
 It handles file locks during installation and removal of the earlier MSI

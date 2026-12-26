@@ -72,8 +72,8 @@ function Get-DriverPayload {
         throw 'Unexpected MSI product or version.'
     }
 
-    if ($properties.REBOOT -cne 'ReallySuppress' -or $properties.MSIRESTARTMANAGERCONTROL -cne 'Disable') {
-        throw 'Expected an upgrade without automatic restarts.'
+    if ($properties.REBOOT -cne 'ReallySuppress' -or $properties.MSIRESTARTMANAGERCONTROL -cne 'DisableShutdown') {
+        throw 'Expected Restart Manager detection without application shutdown or automatic reboot.'
     }
     $view = $database.OpenView("SELECT ``Type``, Source, Target FROM CustomAction WHERE Action='RefineIDWatcherHandoff'")
     $null = $view.Execute()
