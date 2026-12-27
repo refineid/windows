@@ -1139,7 +1139,7 @@ mod tests {
         /// The container of the entry it must leave.
         const OTHER_CONTAINER: &str = "{11111111-2222-3333-4444-555555555555}";
 
-        pub(crate) fn add(store: &CertStore, der: &[u8], container: &str) {
+        pub fn add(store: &CertStore, der: &[u8], container: &str) {
             let mut context: *mut CERT_CONTEXT = core::ptr::null_mut();
             let provider = encode_wide(PROVIDER);
             let container = encode_wide(container);
