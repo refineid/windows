@@ -38,6 +38,7 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
 {
     private const string Library = "refineid_settings_ffi";
     private readonly Action<PinSlot, ScsFeedback, byte>? report;
+    private readonly Func<long> readerGeneration;
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly struct Consent
@@ -79,6 +80,7 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
     [LibraryImport(Library, EntryPoint = "refineid_scs_dispatch")]
     private static partial Assembly DispatchNative(
         ScsNative manager,
+        ulong generation,
         [In] byte[] input,
         nuint length,
         Prompt prompt,
@@ -86,10 +88,11 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
         Reply output
     );
 
-    internal ScsNative(Action<PinSlot, ScsFeedback, byte>? report)
+    internal ScsNative(Action<PinSlot, ScsFeedback, byte>? report, Func<long> readerGeneration)
         : base(true)
     {
         this.report = report;
+        this.readerGeneration = readerGeneration;
         this.SetHandle(Open());
         if (this.IsInvalid)
         {
@@ -156,15 +159,22 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
         PinSlot? slot = null;
         ScsFeedback feedback = ScsFeedback.None;
         byte remaining = 0;
+        long generation = this.readerGeneration();
+        if (generation < 0)
+        {
+            throw new InvalidDataException();
+        }
+        bool Active() => !token.IsCancellationRequested && generation == this.readerGeneration();
         var state = DispatchNative(
             this,
+            (ulong)generation,
             input,
             (nuint)length,
             Ask,
-            () => token.IsCancellationRequested ? 0 : 1,
+            () => Active() ? 1 : 0,
             (p, n, status, retries) =>
             {
-                response = Copy(p, n);
+                response = p == 0 ? null : Copy(p, n);
                 feedback = status;
                 remaining = retries;
             }
@@ -189,7 +199,7 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
                 var origin = Marshal.PtrToStringUTF8(data.Origin);
                 if (
                     origin is null
-                    || token.IsCancellationRequested
+                    || !Active()
                     || data.Slot is not (PinSlot.Pin1 or PinSlot.Pin2)
                     || !Enum.IsDefined(data.Operation)
                 )
@@ -203,7 +213,7 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
                     checked((int)capacity)
                 );
                 pin = requestPin(request, token).GetAwaiter().GetResult();
-                if (pin is null || (nuint)pin.Length > capacity || token.IsCancellationRequested)
+                if (pin is null || (nuint)pin.Length > capacity || !Active())
                 {
                     return 0;
                 }

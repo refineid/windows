@@ -64,7 +64,8 @@ internal sealed class ScsHost : IAsyncDisposable
     internal static ScsHost Start(
         Func<X509Certificate2> identity,
         Func<ScsRequest, CancellationToken, Task<byte[]?>> requestPin,
-        Action<PinSlot, ScsFeedback, byte>? report = null
+        Action<PinSlot, ScsFeedback, byte>? report,
+        Func<long> readerGeneration
     )
     {
         var server = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
@@ -78,7 +79,7 @@ internal sealed class ScsHost : IAsyncDisposable
         {
             server.Bind(new IPEndPoint(IPAddress.Loopback, ScsNative.Port()));
             lease = ClaimIdentity();
-            core = new ScsNative(report);
+            core = new ScsNative(report, readerGeneration);
             server.Listen(ClientLimit);
             certificate = identity();
             return new ScsHost(server, lease, certificate, core, requestPin);
@@ -177,7 +178,6 @@ internal sealed class ScsHost : IAsyncDisposable
         using (var connection = new NetworkStream(client))
         using (var tls = new SslStream(connection))
         {
-            Task? watching = null;
             try
             {
                 deadline.CancelAfter(RequestTimeout);
@@ -191,32 +191,7 @@ internal sealed class ScsHost : IAsyncDisposable
                         deadline.Token
                     )
                     .ConfigureAwait(false);
-                using var input = new MemoryStream();
-                byte[] chunk = new byte[ReadSize];
-                while (true)
-                {
-                    int count = await tls.ReadAsync(chunk, deadline.Token).ConfigureAwait(false);
-                    if (count == 0)
-                    {
-                        return;
-                    }
-                    await input
-                        .WriteAsync(chunk.AsMemory(0, count), deadline.Token)
-                        .ConfigureAwait(false);
-                    byte[]? response = this.core.Dispatch(
-                        input.GetBuffer(),
-                        checked((int)input.Length),
-                        Ask,
-                        deadline.Token
-                    );
-                    if (response is null)
-                    {
-                        continue;
-                    }
-                    deadline.Token.ThrowIfCancellationRequested();
-                    await tls.WriteAsync(response, deadline.Token).ConfigureAwait(false);
-                    return;
-                }
+                await this.ExchangeAsync(tls, deadline).ConfigureAwait(false);
             }
             catch (Exception error)
                 when (error
@@ -229,21 +204,55 @@ internal sealed class ScsHost : IAsyncDisposable
             {
                 // Incomplete, malformed or abandoned requests get no further response.
             }
-            finally
-            {
-                if (watching is not null)
-                {
-                    await deadline.CancelAsync().ConfigureAwait(false);
-                    await watching.ConfigureAwait(false);
-                }
-            }
+        }
+    }
 
-            Task<byte[]?> Ask(ScsRequest request, CancellationToken token)
+    private async Task ExchangeAsync(SslStream tls, CancellationTokenSource deadline)
+    {
+        Task? watching = null;
+        try
+        {
+            using var input = new MemoryStream();
+            byte[] chunk = new byte[ReadSize];
+            while (true)
             {
-                deadline.CancelAfter(ConsentTimeout);
-                watching ??= WatchClientAsync(tls, deadline);
-                return this.requestPin(request, token);
+                int count = await tls.ReadAsync(chunk, deadline.Token).ConfigureAwait(false);
+                if (count == 0)
+                {
+                    return;
+                }
+                await input
+                    .WriteAsync(chunk.AsMemory(0, count), deadline.Token)
+                    .ConfigureAwait(false);
+                byte[]? response = this.core.Dispatch(
+                    input.GetBuffer(),
+                    checked((int)input.Length),
+                    Ask,
+                    deadline.Token
+                );
+                if (response is null)
+                {
+                    continue;
+                }
+                deadline.Token.ThrowIfCancellationRequested();
+                await tls.WriteAsync(response, deadline.Token).ConfigureAwait(false);
+                return;
             }
+        }
+        finally
+        {
+            if (watching is not null)
+            {
+                await deadline.CancelAsync().ConfigureAwait(false);
+                await watching.ConfigureAwait(false);
+            }
+        }
+
+        Task<byte[]?> Ask(ScsRequest request, CancellationToken token)
+        {
+            deadline.CancelAfter(ConsentTimeout);
+            watching ??= WatchClientAsync(tls, deadline);
+            return this.requestPin(request, token);
         }
     }
 

@@ -46,6 +46,12 @@ try
             throw new InvalidDataException("Consent survived connection close");
         }
     }
+    try
+    {
+        _ = ScsIdentity.RemovalFingerprint(key, "different");
+        throw new InvalidDataException("Conflicting identity accepted");
+    }
+    catch (CryptographicException) { }
     var endPoint = new IPEndPoint(IPAddress.Loopback, ScsNative.Port());
     var prompts = 0;
     var handler = new SocketsHttpHandler { UseProxy = false };
@@ -78,7 +84,7 @@ try
         return Task.FromResult<byte[]?>(null);
     }
 
-    await using (ScsHost host = ScsHost.Start(Identity, Refuse))
+    await using (ScsHost host = ScsHost.Start(Identity, Refuse, null, () => 0))
     {
         try
         {
@@ -124,7 +130,7 @@ try
         }
         try
         {
-            await using var duplicate = ScsHost.Start(Identity, Refuse);
+            await using var duplicate = ScsHost.Start(Identity, Refuse, null, () => 0);
             throw new InvalidOperationException("Duplicate listener");
         }
         catch (SocketException) { }
@@ -142,7 +148,7 @@ try
         throw new InvalidOperationException("Port still listening");
     }
     catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionRefused) { }
-    await using var restarted = ScsHost.Start(Identity, Refuse);
+    await using var restarted = ScsHost.Start(Identity, Refuse, null, () => 0);
     _ = await client.GetStringAsync("version");
     Console.WriteLine(
         "Passed TLS, discovery, preflight, origin mismatch, exclusive bind, concurrency, stop and restart."

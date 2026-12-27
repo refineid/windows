@@ -7,7 +7,7 @@
 use std::{ffi::CString, panic::catch_unwind, time::SystemTime};
 
 use refineid_auth::{UnvalidatedSecret, credentials::PIN_MAX_LENGTH};
-use refineid_card_manager_core::scs::{LocalService, PinFailure};
+use refineid_card_manager_core::scs::{LocalService, PinFailure, ReaderGeneration};
 use refineid_scs::{SignOperation, SignPurpose, SignRequest, http, localhost, values};
 use zeroize::Zeroizing;
 
@@ -134,6 +134,7 @@ fn consent(request: &SignRequest<'_>, prompt: Prompt) -> Option<UnvalidatedSecre
 
 fn process(
     manager: &LocalService,
+    generation: ReaderGeneration,
     bytes: &[u8],
     prompt: Prompt,
     active: Active,
@@ -159,12 +160,10 @@ fn process(
     }
     let (response, failure) = manager.dispatch(
         &exchange,
+        generation,
         |request: &SignRequest<'_>| consent(request, prompt),
         || active() != 0,
     );
-    if active() == 0 {
-        return Status::Invalid;
-    }
     let (notice, remaining) = match failure {
         None => (Feedback::None, 0),
         Some(PinFailure::Invalid) => (Feedback::Invalid, 0),
@@ -173,6 +172,13 @@ fn process(
         Some(PinFailure::Protected(n)) => (Feedback::Protected, n.get()),
         Some(PinFailure::Unavailable) => (Feedback::Unavailable, 0),
     };
+    if active() == 0 {
+        // Keep local feedback for an already spent try. Do not publish a reply.
+        if failure.is_some() {
+            output(core::ptr::null(), 0, notice, remaining);
+        }
+        return Status::Invalid;
+    }
     output(response.as_ptr(), response.len(), notice, remaining);
     Status::Complete
 }
@@ -184,6 +190,7 @@ fn process(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn refineid_scs_dispatch(
     manager: *const LocalService,
+    generation: u64,
     input: *const u8,
     length: usize,
     prompt: Option<Prompt>,
@@ -205,7 +212,14 @@ pub unsafe extern "C" fn refineid_scs_dispatch(
         // for the whole call. Neither borrowed pointer nor callback escapes.
         let manager = unsafe { &*manager };
         let bytes = unsafe { std::slice::from_raw_parts(input, length) };
-        process(manager, bytes, prompt, active, output)
+        process(
+            manager,
+            ReaderGeneration::observed(generation),
+            bytes,
+            prompt,
+            active,
+            output,
+        )
     })
     .unwrap_or(Status::Invalid)
 }
@@ -238,7 +252,14 @@ mod tests {
     fn incomplete_invalid_or_stopped_exchanges_never_prompt_or_respond() {
         let manager = LocalService::default();
         let receive = |request: &[u8], active: super::Active| {
-            process(&manager, request, deny, active, record)
+            process(
+                &manager,
+                super::ReaderGeneration::observed(0),
+                request,
+                deny,
+                active,
+                record,
+            )
         };
         assert!(matches!(
             receive(b"GET /version HTTP/1.1\r\nHost: local", running),

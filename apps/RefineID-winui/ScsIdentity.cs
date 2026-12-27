@@ -121,7 +121,12 @@ internal static class ScsIdentity
             return saved;
         }
         using var authority = Authority(key);
-        return authority.GetCertHashString(HashAlgorithmName.SHA256);
+        string fingerprint = authority.GetCertHashString(HashAlgorithmName.SHA256);
+        if (saved is not null && saved != fingerprint)
+        {
+            throw new CryptographicException();
+        }
+        return fingerprint;
     }
 
     internal static X509Certificate2 ServerCertificate(CngKey key, X509Certificate2 authority)

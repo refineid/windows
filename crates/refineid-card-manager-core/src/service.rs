@@ -61,7 +61,7 @@ fn windows_contactless(atr: &Atr) -> bool {
         && second.td().map(TdByte::protocol_indicator) == Some(1)
 }
 
-fn contact_absent(error: &ReaderPickError) -> bool {
+const fn contact_absent(error: &ReaderPickError) -> bool {
     matches!(
         error,
         ReaderPickError::NoFineidCard { .. } | ReaderPickError::NoMatchingReader { .. }

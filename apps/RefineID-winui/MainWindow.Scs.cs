@@ -9,10 +9,13 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.Devices.Enumeration;
+using Windows.Devices.SmartCards;
 
 internal sealed partial class MainWindow
 {
     private ScsHost? scs;
+    private DeviceWatcher? scsReaders;
     private bool scsUpdating;
     private bool closing;
     private bool retryEnable;
@@ -52,9 +55,6 @@ internal sealed partial class MainWindow
         }
         this.scsUpdating = true;
         this.ScsToggle.IsEnabled = false;
-        this.RetryScsButton.Visibility = Visibility.Collapsed;
-        this.ScsError.Visibility = Visibility.Collapsed;
-        this.retryEnable = action != ScsAction.Disable;
         bool configured = action == ScsAction.Disable;
         try
         {
@@ -62,8 +62,10 @@ internal sealed partial class MainWindow
             {
                 var host = this.scs;
                 this.scs = null;
+                this.StopReaderWatch();
                 await ScsHost.DisableAsync(host).ConfigureAwait(true);
                 configured = false;
+                this.ClearScsError();
                 return;
             }
             configured = await Task.Run(() => ScsIdentity.Configured).ConfigureAwait(true);
@@ -100,40 +102,46 @@ internal sealed partial class MainWindow
                     }
                 }
 
+                var generation = this.StartReaderWatch();
                 ScsHost host = await Task.Run(() =>
                         ScsHost.Start(
                             configured ? ScsIdentity.Restore : ScsIdentity.Enable,
                             this.RequestPinAsync,
-                            this.ReportPinFailure
+                            this.ReportPinFailure,
+                            generation
                         )
                     )
                     .ConfigureAwait(true);
                 if (this.closing)
                 {
+                    this.StopReaderWatch();
                     await host.DisposeAsync().ConfigureAwait(true);
                     return;
                 }
                 this.scs = host;
+                this.ClearScsError();
                 configured = true;
                 _ = this.ObserveScsAsync(host);
             }
         }
         catch (Exception error)
         {
-            if (action == ScsAction.Disable)
+            this.StopReaderWatch();
+            this.retryEnable = action != ScsAction.Disable;
+            try
             {
-                try
+                configured = ScsIdentity.Configured;
+                if (!configured && ScsIdentity.HasIdentity)
                 {
-                    configured = ScsIdentity.Configured;
+                    this.retryEnable = false;
                 }
-                catch (Exception)
-                {
-                    // Keep the switch on if we cannot confirm the service is disabled.
-                }
+            }
+            catch (Exception)
+            { /* Keep the last known setting and allow retry. */
             }
             this.ScsFailure(
                 error is SocketException ? "ScsPortBusy"
-                : action == ScsAction.Disable ? "ScsRemoveFailed"
+                : !this.retryEnable ? "ScsRemoveFailed"
                 : "ScsStartFailed"
             );
         }
@@ -152,6 +160,42 @@ internal sealed partial class MainWindow
                 this.SettingsFlyout.ShowAt(this.SettingsButton);
             }
         }
+    }
+
+    // PC/SC event counts can repeat after USB reattachment. Observe reader
+    // removal independently for the lifetime of this SCS listener.
+    private Func<long> StartReaderWatch()
+    {
+        var watcher = DeviceInformation.CreateWatcher(SmartCardReader.GetDeviceSelector());
+        long generation = 0;
+        bool ready = false;
+        watcher.EnumerationCompleted += (_, _) => Volatile.Write(ref ready, true);
+        watcher.Removed += (_, _) => Interlocked.Increment(ref generation);
+        watcher.Stopped += (_, _) => Volatile.Write(ref ready, false);
+        watcher.Start();
+        this.scsReaders = watcher;
+        return () => Volatile.Read(ref ready) ? Interlocked.Read(ref generation) : -1;
+    }
+
+    private void StopReaderWatch()
+    {
+        var watcher = this.scsReaders;
+        this.scsReaders = null;
+        if (
+            watcher?.Status
+            is DeviceWatcherStatus.Started
+                or DeviceWatcherStatus.EnumerationCompleted
+        )
+        {
+            watcher.Stop();
+        }
+    }
+
+    private void ClearScsError()
+    {
+        this.RetryScsButton.Visibility = Visibility.Collapsed;
+        this.ScsError.Visibility = Visibility.Collapsed;
+        this.retryEnable = true;
     }
 
     private void ScsFailure(string resource)
@@ -192,6 +236,7 @@ internal sealed partial class MainWindow
 
     private async Task StopScsAsync()
     {
+        this.StopReaderWatch();
         var host = this.scs;
         this.scs = null;
         if (host is not null)
@@ -354,7 +399,13 @@ internal sealed partial class MainWindow
             {
                 return null;
             }
-            return Encoding.UTF8.GetBytes(pin.Password);
+            string value = pin.Password;
+            if (value.Length == 0 || !value.All(char.IsAsciiDigit))
+            {
+                this.ReportPinFailure(request.PinSlot, ScsFeedback.Invalid, 0);
+                return null;
+            }
+            return Encoding.ASCII.GetBytes(value);
         }
         finally
         {

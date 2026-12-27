@@ -7,7 +7,7 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
-use refineid_apdu::{CardTransport, PinRetries};
+use refineid_apdu::{CardTransport, CommandApdu, CredentialCommand, PinRetries, TransportOutcome};
 use refineid_auth::{
     AuthError, Pin1, Pin2, PinOps as _, RetryFloorRefusal, UnvalidatedSecret, VerifyOutcome,
 };
@@ -17,7 +17,7 @@ use refineid_card_ops::document::{
 };
 use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm, UnvalidatedSignature};
 use refineid_digest::Digest;
-use refineid_pcsc::{CardInsertion, PcscBackend, ReaderAccessCap, ReaderBackend as _};
+use refineid_pcsc::{CardInsertion, PcscBackend, PcscError, ReaderAccessCap, ReaderBackend as _};
 use refineid_pkcs15::Pkcs15Ops as _;
 use refineid_scs::{
     BackendFailure, SignOperation, SignPurpose, SignRequest, SigningBackend, TransactionManager,
@@ -42,7 +42,7 @@ pub enum PinFailure {
 }
 
 impl PinFailure {
-    fn card(outcome: VerifyOutcome) -> Self {
+    const fn card(outcome: VerifyOutcome) -> Self {
         match outcome {
             VerifyOutcome::WrongPin { retries_left } if !retries_left.is_exhausted() => {
                 Self::Wrong(retries_left)
@@ -52,13 +52,53 @@ impl PinFailure {
         }
     }
 
-    fn verification<E>(error: AuthError<E>) -> Self {
+    const fn verification<E>(error: &AuthError<E>) -> Self {
         match error {
             AuthError::RetryFloor(RetryFloorRefusal::TriesBelowFloor { remaining, .. }) => {
-                Self::Protected(remaining)
+                Self::Protected(*remaining)
             }
             _ => Self::Unavailable,
         }
+    }
+}
+
+// Recheck at the APDU boundary, including after Core's retry counter probe.
+// Never interrupt or replay a command that the transport has already accepted.
+struct Authorized<'a, T, C> {
+    card: T,
+    active: &'a C,
+}
+
+impl<T: CardTransport<Error = PcscError>, C: Fn() -> bool> CardTransport for Authorized<'_, T, C> {
+    type Error = PcscError;
+
+    fn transmit(&mut self, command: &CommandApdu) -> Result<TransportOutcome, PcscError> {
+        if !(self.active)() {
+            return Err(PcscError::Transport("SCS request cancelled".into()));
+        }
+        self.card.transmit(command)
+    }
+
+    fn transmit_credential(
+        &mut self,
+        command: CredentialCommand,
+    ) -> Result<TransportOutcome, PcscError> {
+        if !(self.active)() {
+            return Err(PcscError::Transport("SCS request cancelled".into()));
+        }
+        self.card.transmit_credential(command)
+    }
+}
+
+/// Windows reader removals also invalidate PC/SC counters that repeat on reattachment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReaderGeneration(u64);
+
+impl ReaderGeneration {
+    /// Take a snapshot of the device removal count for this listener.
+    #[must_use]
+    pub const fn observed(count: u64) -> Self {
+        Self(count)
     }
 }
 
@@ -164,7 +204,7 @@ fn operation(request: &SignRequest<'_>) -> Option<PrehashedRequest> {
 pub struct LocalService {
     transactions: TransactionManager,
     reader: Mutex<LocalDocumentReader<PcscBackend>>,
-    pending: Mutex<Option<(PublishedSource, OwnedCert)>>,
+    pending: Mutex<Option<(ReaderGeneration, PublishedSource, OwnedCert)>>,
 }
 
 impl core::fmt::Debug for LocalService {
@@ -189,6 +229,7 @@ impl LocalService {
     pub fn dispatch(
         &self,
         exchange: &http::Exchange,
+        generation: ReaderGeneration,
         prompt: impl Fn(&SignRequest<'_>) -> Option<UnvalidatedSecret> + Send + Sync,
         active: impl Fn() -> bool + Send + Sync,
     ) -> (Vec<u8>, Option<PinFailure>) {
@@ -200,6 +241,7 @@ impl LocalService {
             .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"));
         let backend = LocalSigner {
             service: self,
+            generation,
             direct,
             selected: OnceLock::new(),
             failure: OnceLock::new(),
@@ -216,11 +258,12 @@ impl LocalService {
         (response, backend.failure.into_inner())
     }
 
-    fn resume(&self, selected: &Selection) -> bool {
-        let Some((source, identity)) = take_pending(&self.pending) else {
+    fn resume(&self, selected: &Selection, generation: ReaderGeneration) -> bool {
+        let Some((previous, source, identity)) = take_pending(&self.pending) else {
             return false;
         };
-        source.insertion() == Some(&selected.insertion)
+        previous == generation
+            && source.insertion() == Some(&selected.insertion)
             && self.reader.lock().is_ok_and(|reader| {
                 reader
                     .registry()
@@ -248,6 +291,7 @@ fn take_pending<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 
 struct LocalSigner<'s, P, C> {
     service: &'s LocalService,
+    generation: ReaderGeneration,
     direct: bool,
     selected: OnceLock<Selection>,
     failure: OnceLock<PinFailure>,
@@ -291,7 +335,7 @@ where
             return Err(unavailable());
         }
         let begin = request.operation() == SignOperation::BeginHandshake;
-        if !begin && !self.direct && !self.service.resume(selected) {
+        if !begin && !self.direct && !self.service.resume(selected, self.generation) {
             return Err(unavailable());
         }
         let operation = operation(request).ok_or_else(unavailable)?;
@@ -303,7 +347,11 @@ where
             .open_session(selected.insertion.reader(), ReaderAccessCap::PinSequence)
             .map_err(|_| unavailable())?;
         let signature = card
-            .pin_sequence(|mut tx| {
+            .pin_sequence(|card| {
+                let mut tx = Authorized {
+                    card,
+                    active: &self.active,
+                };
                 let (live, _) = read_leaf(&mut tx, &selected.identity, selected.purpose)
                     .ok_or_else(unavailable)?;
                 if &live != request.expected_leaf() || !selected.current() {
@@ -326,7 +374,7 @@ where
                         match tx.verify_pin1_with_scheme(scheme, pin) {
                             Ok(VerifyOutcome::Ok) => {}
                             Ok(other) => return Err(decline(PinFailure::card(other))),
-                            Err(error) => return Err(decline(PinFailure::verification(error))),
+                            Err(error) => return Err(decline(PinFailure::verification(&error))),
                         }
                         tx.authentication_key(profile)
                     }
@@ -339,7 +387,7 @@ where
                                     PinFailure::card(outcome)
                                 }
                                 QualifiedUnlockError::Verify(error) => {
-                                    PinFailure::verification(error)
+                                    PinFailure::verification(&error)
                                 }
                                 _ => PinFailure::Unavailable,
                             })
@@ -357,8 +405,11 @@ where
         }
         let reply = request.verify(UnvalidatedSignature::new(&signature.into_bytes()))?;
         if begin {
-            *self.service.pending.lock().map_err(|_| unavailable())? =
-                Some((selected.source.clone(), selected.identity.clone()));
+            *self.service.pending.lock().map_err(|_| unavailable())? = Some((
+                self.generation,
+                selected.source.clone(),
+                selected.identity.clone(),
+            ));
         }
         Ok(reply)
     }
@@ -366,6 +417,53 @@ where
 
 #[cfg(test)]
 mod tests {
+    use refineid_apdu::{
+        ApduClass, CardTransport, CommandApdu, CommandHeader, CredentialBody, CredentialCommand,
+        TransportOutcome, UnvalidatedCredentialBlock,
+    };
+    use refineid_pcsc::PcscError;
+
+    struct CountTransmits(usize);
+
+    impl CardTransport for CountTransmits {
+        type Error = PcscError;
+
+        fn transmit(&mut self, _: &CommandApdu) -> Result<TransportOutcome, PcscError> {
+            self.0 += 1;
+            Ok(TransportOutcome::NoCard)
+        }
+
+        fn transmit_credential(
+            &mut self,
+            _: CredentialCommand,
+        ) -> Result<TransportOutcome, PcscError> {
+            self.0 += 1;
+            Ok(TransportOutcome::NoCard)
+        }
+    }
+
+    #[test]
+    fn cancellation_after_a_counter_probe_consumes_no_credential() -> Result<(), &'static str> {
+        let mut block = UnvalidatedCredentialBlock::zeroed();
+        block.set_filled(1);
+        let command = CredentialCommand::assemble(
+            CommandHeader {
+                class: ApduClass::Plain,
+                instruction: 0,
+                p1: 0,
+                p2: 0,
+            },
+            CredentialBody::from_block(block).map_err(|_| "fixture")?,
+        );
+        let mut tx = super::Authorized {
+            card: CountTransmits(0),
+            active: &|| false,
+        };
+        assert!(tx.transmit_credential(command).is_err());
+        assert_eq!(tx.card.0, 0);
+        Ok(())
+    }
+
     use super::{PinFailure, take_pending};
     use refineid_apdu::PinRetries;
     use refineid_auth::VerifyOutcome;
