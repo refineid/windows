@@ -587,6 +587,9 @@ fn remove_fineid_entries(
     Ok(removed)
 }
 
+#[cfg(all(test, windows))]
+pub(crate) use tests::store::add as add_test_entry;
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -1116,7 +1119,7 @@ mod tests {
     }
 
     #[cfg(windows)]
-    mod store {
+    pub(super) mod store {
         use super::super::*;
         use crate::win_store::encode_wide;
         use windows_sys::Win32::Security::Cryptography::{
@@ -1136,7 +1139,7 @@ mod tests {
         /// The container of the entry it must leave.
         const OTHER_CONTAINER: &str = "{11111111-2222-3333-4444-555555555555}";
 
-        fn add(store: &CertStore, der: &[u8], container: &str) {
+        pub(crate) fn add(store: &CertStore, der: &[u8], container: &str) {
             let mut context: *mut CERT_CONTEXT = core::ptr::null_mut();
             let provider = encode_wide(PROVIDER);
             let container = encode_wide(container);

@@ -106,7 +106,7 @@ impl ReturningCard {
         let leaf = bundle.certificate();
         if reading.card_events == 0
             || leaf.declares_ca()
-            || !can_pause(&CertStore::open_personal().ok()?, leaf)
+            || link(&CertStore::open_personal().ok()?, leaf) == Link::Unconfirmed
         {
             return None;
         }
@@ -159,7 +159,7 @@ impl ReturningCard {
         }
         // A late propagation from the preceding card needs a prompt full
         // pass. Only normal inventory reconciliation may remove an entry.
-        if !can_pause(&store, &self.authentication) {
+        if link(&store, &self.authentication) != Link::AuthenticationOnly {
             return None;
         }
         let now = std::time::SystemTime::now()
@@ -169,18 +169,28 @@ impl ReturningCard {
     }
 }
 
-/// A racing writer owns its entry. Never repair it in place or extend
-/// the browser grace period for an unrelated or unlinked entry.
-fn can_pause(store: &CertStore, leaf: &CardCertificate) -> bool {
+/// A confirmed authentication link is enough to learn or skip recovery.
+/// Only an inventory without an unresolved signer can postpone cleanup.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Link {
+    Unconfirmed,
+    AuthenticationOnly,
+    CheckSigner,
+}
+
+fn link(store: &CertStore, leaf: &CardCertificate) -> Link {
+    let mut signer = false;
     let mut linked = false;
     let mut unexpected = false;
     store.for_each(|ctx| {
         let Some((provider, container)) = ctx.key_provider_info() else {
             return;
         };
-        if !container.eq_ignore_ascii_case(FINEID_AUTHENTICATION_CONTAINER)
-            || !is_fineid_entry(&provider, &container, ctx.encoded_der())
-        {
+        if !is_fineid_entry(&provider, &container, ctx.encoded_der()) {
+            return;
+        }
+        if !container.eq_ignore_ascii_case(FINEID_AUTHENTICATION_CONTAINER) {
+            signer = true;
             return;
         }
         let Ok(candidate) = CardCertificate::from_der(ctx.encoded_der()) else {
@@ -190,7 +200,13 @@ fn can_pause(store: &CertStore, leaf: &CardCertificate) -> bool {
         linked |= provider == KSP && &candidate == leaf;
         unexpected |= &candidate != leaf;
     });
-    linked && !unexpected
+    if !linked || unexpected {
+        Link::Unconfirmed
+    } else if signer {
+        Link::CheckSigner
+    } else {
+        Link::AuthenticationOnly
+    }
 }
 
 impl PropagationGap {
@@ -213,7 +229,7 @@ impl PropagationGap {
             return false;
         };
         let mut current = || propagation() == Propagation::Running && unchanged();
-        if can_pause(&destination, leaf) {
+        if link(&destination, leaf) != Link::Unconfirmed {
             return current();
         }
         let Some(link) = authentication(&self.reader.name) else {
@@ -317,7 +333,7 @@ mod tests {
         let store = CertStore::open_memory().expect("private store");
         assert!(add_authentication(&store, &leaf, &mut || true));
         assert!(add_authentication(&store, &leaf, &mut || true));
-        assert!(can_pause(&store, &leaf));
+        assert_eq!(link(&store, &leaf), Link::AuthenticationOnly);
         let mut count = 0;
         store.for_each(|ctx| {
             let (provider, container) = ctx.key_provider_info().expect("key link");
@@ -330,19 +346,33 @@ mod tests {
     }
 
     #[test]
+    fn a_late_signer_requires_cleanup_but_never_an_authentication_query() {
+        use crate::card_certificates::{FINEID_QUALIFIED_CONTAINER, add_test_entry, sample_leaf};
+        let store = CertStore::open_memory().expect("private store");
+        let leaf = sample_leaf("auth");
+        assert!(add_authentication(&store, &leaf, &mut || true));
+        add_test_entry(
+            &store,
+            &sample_leaf("departed").to_der(),
+            FINEID_QUALIFIED_CONTAINER,
+        );
+        assert_eq!(link(&store, &leaf), Link::CheckSigner);
+    }
+
+    #[test]
     fn only_a_matching_authentication_link_permits_the_browser_pause() {
         use crate::card_certificates::sample_leaf;
         let store = CertStore::open_memory().expect("private store");
         let leaf = sample_leaf("auth");
-        assert!(!can_pause(&store, &leaf));
+        assert_eq!(link(&store, &leaf), Link::Unconfirmed);
         assert!(add_authentication(&store, &leaf, &mut || true));
-        assert!(can_pause(&store, &leaf));
+        assert_eq!(link(&store, &leaf), Link::AuthenticationOnly);
         assert!(add_authentication(
             &store,
             &sample_leaf("absent"),
             &mut || true
         ));
-        assert!(!can_pause(&store, &leaf));
+        assert_eq!(link(&store, &leaf), Link::Unconfirmed);
     }
 
     #[test]

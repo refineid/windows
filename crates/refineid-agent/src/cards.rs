@@ -185,7 +185,7 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
         };
         signers.retain(|proof: &VerifiedSigner| snapshot.readers().contains(&proof.insertion));
         let Some(mut readers) = PcscReaders::discover(context, &snapshot, &mut signers) else {
-            wait_for_change_or(context, &snapshot, RETRY_PAUSE)?;
+            wait_for_change_or(context, &snapshot, retry.pause(&snapshot))?;
             continue;
         };
         let judged = pass(&mut readers);
@@ -229,7 +229,7 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
                 ..
             }) => wait_for_change_or(context, &seen, retry.pause(&seen))?,
             Some(Pass::Deferred { readers: None, .. }) | None => {
-                wait_for_change_or(context, &snapshot, RETRY_PAUSE)?;
+                wait_for_change_or(context, &snapshot, retry.pause(&snapshot))?;
             }
         }
     }
