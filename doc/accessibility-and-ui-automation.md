@@ -13,10 +13,9 @@ contrast and keyboard behavior. Keep the visible label and accessible name
 consistent in each language. An automation ID identifies a control for tests.
 A screen reader needs the name, role, value, state and changes.
 
-For phone pairing a single TextBox accepts typing and pasting. Its instructions
-say when pairing starts. Validate the entire entry before starting discovery.
-Let the user correct a mistake in place. Announce feedback without moving focus
-to the message. Keep codes, card details and personal data out of test reports.
+Phone pairing starts with one labeled TextBox and Cancel. Omit instructions
+and examples. Validate the whole entry before discovery. Announce errors
+in place and keep focus in the field. Keep codes and card data out of reports.
 
 Before adopting a custom editor, run a comparison against the native control.
 Include keyboard, magnification and screen reader users. Counterbalance order,
@@ -46,8 +45,8 @@ dotnet test tests/RefineID.Contract.Tests -c Release
 The contract suite checks markup IDs, localized resources, a visible editor,
 matching code labels and validation. The capture host uses the compiled
 app and synthetic queue. It disconnects discovery and omits the RAPP library.
-In each language it checks the edit peer, name, instructions, forward and
-reverse focus navigation, invalid input, the status peer and correction.
+It checks the field name and role, initial state, focus in both directions,
+invalid input, live region settings and correction in each language.
 No real code or phone is needed.
 
 ## Release acceptance

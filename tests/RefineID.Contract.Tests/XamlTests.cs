@@ -76,16 +76,14 @@ public sealed class XamlTests
         Assert.Null(input.Attribute("Opacity"));
         Assert.Null(input.Attribute("MaxLength"));
         Assert.Null(input.Attribute("Visibility"));
-        var status = Assert.Single(
-            elements,
-            element => element.Attribute(AutomationId)?.Value == "StatusText"
-        );
+        var status = Assert.Single(elements, element => element.Name.LocalName == "TextBlock");
+        Assert.Equal("StatusText", status.Attribute(AutomationId)?.Value);
+        Assert.Equal("Collapsed", status.Attribute("Visibility")?.Value);
         Assert.Equal("Polite", status.Attribute("AutomationProperties.LiveSetting")?.Value);
         foreach (var language in Repository.Languages)
         {
             var texts = Repository.Resources(language);
             Assert.Equal(texts["CodeBox.Header"], texts["CodeBox.AutomationProperties.Name"]);
-            Assert.NotEmpty(texts["PairingInstruction.Text"]);
             Assert.NotEmpty(texts["PairingInputError"]);
             Assert.NotEmpty(texts["PairingSearching"]);
         }

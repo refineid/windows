@@ -141,11 +141,8 @@
   <data name="DriverDownloadFailed" xml:space="preserve">
     <value>Ajurin lataus tai tallennus epäonnistui.</value>
   </data>
-  <data name="PairingInstruction.Text" xml:space="preserve">
-    <value>Kirjoita puhelimessa näkyvä koodi. Merkkiparien välit voi jättää pois. Yhdistäminen alkaa automaattisesti kuudennen merkin jälkeen.</value>
-  </data>
   <data name="PairingInputError" xml:space="preserve">
-    <value>Käytä puhelimessa näkyvää kuuden merkin koodia. Se voi sisältää kirjaimia ja numeroita.</value>
+    <value>Tarkista koodi puhelimesta.</value>
   </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Etäkortti</value>

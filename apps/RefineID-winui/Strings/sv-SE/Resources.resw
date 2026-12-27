@@ -141,11 +141,8 @@
   <data name="DriverDownloadFailed" xml:space="preserve">
     <value>Det gick inte att hämta eller spara drivrutinen.</value>
   </data>
-  <data name="PairingInstruction.Text" xml:space="preserve">
-    <value>Ange koden som visas på telefonen. Mellanslag mellan teckenparen är valfria. Parkopplingen startar automatiskt efter det sjätte tecknet.</value>
-  </data>
   <data name="PairingInputError" xml:space="preserve">
-    <value>Använd de sex bokstäver och siffror som visas på telefonen.</value>
+    <value>Kontrollera koden på telefonen.</value>
   </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Fjärrkort</value>

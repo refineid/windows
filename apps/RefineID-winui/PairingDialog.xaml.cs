@@ -5,7 +5,6 @@ namespace RefineID;
 
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 
@@ -29,7 +28,6 @@ internal sealed partial class PairingDialog : ContentDialog
 
         this.Opened += (sender, args) => this.FocusCode();
         this.Closing += this.OnClosing;
-        AutomationProperties.SetHelpText(this.CodeBox, this.Instructions.Text);
     }
 
     private async void CodeBox_TextChanged(object sender, TextChangedEventArgs args)

@@ -141,11 +141,8 @@
   <data name="DriverDownloadFailed" xml:space="preserve">
     <value>Draiverit ei saanud alla laadida või salvestada.</value>
   </data>
-  <data name="PairingInstruction.Text" xml:space="preserve">
-    <value>Sisesta telefonis kuvatav kood. Märgipaaride vahele ei pea tühikuid jätma. Sidumine algab automaatselt pärast kuuendat märki.</value>
-  </data>
   <data name="PairingInputError" xml:space="preserve">
-    <value>Kasuta telefonis kuvatavat kuuest tähest või numbrist koosnevat koodi.</value>
+    <value>Kontrolli koodi telefonist.</value>
   </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Kaugkaart</value>

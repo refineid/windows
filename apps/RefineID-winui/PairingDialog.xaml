@@ -26,7 +26,6 @@
     mc:Ignorable="d"
 >
     <StackPanel MaxWidth="360" Spacing="16">
-        <TextBlock x:Name="Instructions" x:Uid="PairingInstruction" TextWrapping="Wrap" />
         <!-- Keep the native caret, selection, text scaling and single edit peer.
              A length limit would truncate a bad paste into a valid prefix. -->
         <TextBox

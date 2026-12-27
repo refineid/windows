@@ -28,7 +28,6 @@ internal sealed partial class CaptureApp
         var finished = dialog.ShowAsync();
         await opened.Task.WaitAsync(LayoutTimeout);
         var field = (TextBox)dialog.FindName("CodeBox");
-        var instructions = (TextBlock)dialog.FindName("Instructions");
         var status = (TextBlock)dialog.FindName("StatusText");
         if (!field.IsLoaded)
         {
@@ -52,8 +51,7 @@ internal sealed partial class CaptureApp
             || peer.GetAutomationControlType() != AutomationControlType.Edit
             || peer.GetName() != label
             || !Equals(field.Header, label)
-            || string.IsNullOrWhiteSpace(instructions.Text)
-            || peer.GetHelpText() != instructions.Text
+            || status.Visibility != Visibility.Collapsed
             || field.ActualWidth <= 0
             || field.Opacity == 0
         )
