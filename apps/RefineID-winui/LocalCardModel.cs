@@ -331,6 +331,12 @@ internal sealed class MutationResult
     public ushort? StatusWord { get; init; }
 }
 
+/// <summary>Paths and the displayed phone card captured together at submission.</summary>
+internal sealed record DocumentBatch(
+    [property: JsonPropertyName("paths")] string[] Paths,
+    [property: JsonPropertyName("signing_card")] string? SigningCard
+);
+
 /// <summary>Reflection-free serialization metadata for the Local Card boundary.</summary>
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = false)]
 [JsonSerializable(typeof(NativeEnvelope<ReaderList>))]
@@ -340,7 +346,7 @@ internal sealed class MutationResult
 [JsonSerializable(typeof(NativeEnvelope<MutationResult>))]
 [JsonSerializable(typeof(NativeEnvelope<ContainerVerifyReport>))]
 [JsonSerializable(typeof(NativeEnvelope<DocumentSignReport>))]
-[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(DocumentBatch))]
 internal sealed partial class LocalCardJsonContext : JsonSerializerContext;
 
 /// Mirror of the settings-ffi JSON for the local-card lane probe.

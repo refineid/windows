@@ -8,7 +8,7 @@
 //! builds, checks and finishes the documents; this module carries its
 //! two calls over the paired phone's session: `read_certificate` with
 //! kind `signature`, then `sign_document` for one document or
-//! `batch_sign_documents` for several (RAPP v26.12.26 section 9.3). The
+//! `batch_sign_documents` for several (RAPP v26.12.27 section 9.3). The
 //! session is this computer's own requester over the stream transport,
 //! dialled from the DNS-SD session record the phone advertises.
 //!
@@ -21,6 +21,7 @@ use std::time::Duration;
 use refineid_doc_sign::remote::{PhoneDocumentOutcome, PhoneRefusal, PhoneSignOptions};
 use refineid_doc_sign::service::SignErrorKind;
 use refineid_pcsc::{PcscBackend, ReaderBackend as _};
+use refineid_rapp::CertificateFingerprint;
 use refineid_rapp_core::engine::{
     AdmissionError, OperationOutcome, Requester, RequesterConfig, Session, SessionError,
 };
@@ -45,7 +46,46 @@ pub enum SigningSource {
     /// all: the reader path reports what is missing.
     Reader,
     /// The card on the paired phone.
-    Phone(PairId),
+    Phone(PhoneTarget),
+}
+
+/// A command-line request starts without a displayed card. The graphical
+/// picker carries its exact pairing and authentication leaf to the new session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PhoneTarget {
+    pair_id: PairId,
+    displayed: Option<CertificateFingerprint>,
+}
+
+impl PhoneTarget {
+    pub(crate) const fn paired(pair_id: PairId) -> Self {
+        Self {
+            pair_id,
+            displayed: None,
+        }
+    }
+
+    fn bind(self, value: &str) -> Option<Self> {
+        let (pair, leaf) = value.split_once(':')?;
+        if pair != hex::encode(self.pair_id.as_bytes()) {
+            return None;
+        }
+        let fingerprint = CertificateFingerprint::reconstruct(&hex::decode(leaf).ok()?).ok()?;
+        Some(Self {
+            displayed: Some(fingerprint),
+            ..self
+        })
+    }
+}
+
+/// Recheck that the displayed phone is still the signing source. Local
+/// admission will check the leaf again after receiving fresh card status.
+#[must_use]
+pub fn displayed_source(binding: &str) -> Option<SigningSource> {
+    let SigningSource::Phone(phone) = current_source() else {
+        return None;
+    };
+    phone.bind(binding).map(SigningSource::Phone)
 }
 
 /// Whether `record` is a pairing that signs documents: it serves and is
@@ -64,7 +104,7 @@ pub fn signs_documents(record: &PairingRecord) -> bool {
 #[must_use]
 pub const fn choose_source(card_in_reader: bool, signing_phone: Option<PairId>) -> SigningSource {
     match (card_in_reader, signing_phone) {
-        (false, Some(pair_id)) => SigningSource::Phone(pair_id),
+        (false, Some(pair_id)) => SigningSource::Phone(PhoneTarget::paired(pair_id)),
         (true, _) | (false, None) => SigningSource::Reader,
     }
 }
@@ -134,6 +174,8 @@ pub struct PairedPhoneLink {
     requester: Requester<ProtectedPairingStore>,
     /// The pairing the session serves.
     pair_id: PairId,
+    /// The leaf on which the holder selected a document, if shown.
+    displayed: Option<CertificateFingerprint>,
     /// The session, once opened.
     session: Option<Session<TcpFrameTransport>>,
 }
@@ -157,6 +199,7 @@ impl PairedPhoneLink {
         Ok(Self {
             requester: Requester::new(RequesterConfig::this_computer(), store),
             pair_id,
+            displayed: None,
             session: None,
         })
     }
@@ -198,15 +241,16 @@ impl PhoneLink for PairedPhoneLink {
         let Some(session) = self.session.as_mut() else {
             return Err(PhoneLinkError::Session(SessionError::EngineFault));
         };
-        match self
-            .requester
-            .execute(
-                session,
-                operation,
-                refineid_rapp::DEFAULT_OPERATION_LIFETIME_MS,
-            )
-            .map_err(PhoneLinkError::Admission)?
-        {
+        let lifetime = refineid_rapp::DEFAULT_OPERATION_LIFETIME_MS;
+        let outcome = match operation {
+            CardOperation::ReadCertificate {
+                kind: refineid_rapp_core::operations::CertificateKind::Signature,
+            } => self
+                .requester
+                .read_document_certificate(session, self.displayed, lifetime),
+            _ => self.requester.execute(session, operation, lifetime),
+        };
+        match outcome.map_err(PhoneLinkError::Admission)? {
             OperationOutcome::Completed(result) => Ok(result),
             ended => Err(PhoneLinkError::Ended(Box::new(ended))),
         }
@@ -324,14 +368,15 @@ const fn refusal_text(refusal: PhoneRefusal) -> &'static str {
     reason = "core's sign error carries its cause; a failed signing is rare and short-lived"
 )]
 pub fn sign(
-    pair_id: PairId,
+    target: PhoneTarget,
     documents: Vec<PhoneSignOptions>,
 ) -> Result<Vec<PhoneDocumentOutcome>, PhoneSignFailure> {
     crate::http::install();
-    let link = PairedPhoneLink::open(pair_id).map_err(|error| PhoneSignFailure {
+    let mut link = PairedPhoneLink::open(target.pair_id).map_err(|error| PhoneSignFailure {
         kind: SignErrorKind::Phone(refusal_of(&error)),
         cause: Some(error),
     })?;
+    link.displayed = target.displayed;
     sign_over(link, documents)
 }
 
@@ -805,9 +850,29 @@ mod tests {
     }
 
     #[test]
+    fn displaying_a_phone_binds_the_pairing_and_exact_leaf() {
+        let phone = PhoneTarget::paired(PAIR);
+        let fingerprint = CertificateFingerprint::of_certificate(b"displayed");
+        let leaf = hex::encode(fingerprint.as_bytes());
+        let pair = hex::encode(PAIR.as_bytes());
+        assert_eq!(
+            phone
+                .bind(&format!("{pair}:{leaf}"))
+                .and_then(|target| target.displayed),
+            Some(fingerprint)
+        );
+        assert!(phone.bind(&format!("other:{leaf}")).is_none());
+        assert!(phone.bind(&format!("{pair}:00")).is_none());
+        assert!(phone.bind("").is_none());
+    }
+
+    #[test]
     fn a_card_in_a_reader_outranks_the_phone() {
         assert_eq!(choose_source(true, Some(PAIR)), SigningSource::Reader);
-        assert_eq!(choose_source(false, Some(PAIR)), SigningSource::Phone(PAIR));
+        assert_eq!(
+            choose_source(false, Some(PAIR)),
+            SigningSource::Phone(PhoneTarget::paired(PAIR))
+        );
         assert_eq!(choose_source(false, None), SigningSource::Reader);
         assert_eq!(choose_source(true, None), SigningSource::Reader);
     }

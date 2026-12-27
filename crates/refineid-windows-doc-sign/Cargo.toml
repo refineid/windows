@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+hex.workspace = true
 refineid-dev-errors.workspace = true
 refineid-doc-sign.workspace = true
 refineid-pace.workspace = true

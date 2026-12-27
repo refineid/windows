@@ -1,6 +1,6 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
-//! The requester engine: the workstation side of RAPP v26.11.2.
+//! The requester engine: the workstation side of RAPP v26.12.27.
 //!
 //! The engine drives pairing, sessions, and operations through the
 //! canonical protocol boundaries of `refineid_rapp`: a typed code is tried
@@ -96,7 +96,7 @@ pub fn transport_label(profile: &str) -> &'static str {
 
 /// The peer label a failed session's log line carries for `pair_id`.
 ///
-/// The pair record's display name (RAPP v26.11.2 section 4.3 items 3
+/// The pair record's display name (RAPP v26.12.27 section 4.3 items 3
 /// and 4, refreshed every session), or [`UNKNOWN_PAIRING`] when the
 /// record cannot be read.
 pub fn stored_peer_label<Store: PairingStore>(store: &Store, pair_id: PairId) -> String {
@@ -127,11 +127,11 @@ use refineid_rapp::{
 };
 
 /// How long an endpoint that sent a close waits for the peer's echo of it
-/// with a session open (RAPP v26.11.2 section 7.1 item 7).
+/// with a session open (RAPP v26.12.27 section 7.1 item 7).
 const CLOSE_ECHO_WAIT: Duration = Duration::from_millis(refineid_rapp::QUIT_WITHDRAWAL_BOUND_MS);
 
 /// What this computer says about itself in `pairing.hello` and
-/// `session.hello` (RAPP v26.11.2 section 4.3 item 3). Labels, not
+/// `session.hello` (RAPP v26.12.27 section 4.3 item 3). Labels, not
 /// identities.
 #[derive(Clone, Debug)]
 pub struct RequesterConfig {
@@ -227,7 +227,7 @@ impl core::fmt::Display for PairingError {
 
 impl core::error::Error for PairingError {}
 
-/// Why a typed code paired with no Custodian (RAPP v26.11.2 section 4.2,
+/// Why a typed code paired with no Custodian (RAPP v26.12.27 section 4.2,
 /// "Trying Each Custodian in Pairing Mode").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairingSearchError {
@@ -238,6 +238,8 @@ pub enum PairingSearchError {
     Stopped,
     /// No Custodian in pairing mode was tried before the search ended.
     NoneInPairingMode,
+    /// Discovery ended with an incompatible offer and no code attempt.
+    VersionMismatch,
     /// Every Custodian tried refused the code (item 6); the report names
     /// none of them.
     NotAccepted,
@@ -252,6 +254,7 @@ impl core::fmt::Display for PairingSearchError {
             Self::InvalidCode => f.write_str("not a pairing code"),
             Self::Stopped => f.write_str("pairing stopped"),
             Self::NoneInPairingMode => f.write_str("no phone in pairing mode was found"),
+            Self::VersionMismatch => f.write_str("Update RefineID on both devices."),
             Self::NotAccepted => f.write_str("the code was not accepted"),
             Self::Ceremony(error) => write!(f, "{error}"),
         }
@@ -263,7 +266,7 @@ impl core::error::Error for PairingSearchError {}
 /// Where a requester finds the Custodians a typed code is tried with.
 ///
 /// A source names the endpoints it finds in pairing mode and opens a
-/// pairing connection to one (RAPP v26.11.2 section 4.2, "Trying Each
+/// pairing connection to one (RAPP v26.12.27 section 4.2, "Trying Each
 /// Custodian in Pairing Mode").
 pub trait PairingCandidateSource {
     /// How the source names an endpoint it found.
@@ -302,6 +305,8 @@ pub trait PairingCandidateSource {
 /// Bootstrap Read Flow item 3).
 #[derive(Debug)]
 pub enum PairingConnection<Transport> {
+    /// An incompatible peer. Close this connection and keep discovering.
+    VersionMismatch,
     /// The Custodian can admit an attempt: the open connection and the
     /// offer it served.
     Offer(Transport, PairingOffer),
@@ -350,19 +355,19 @@ impl<Transport: FrameTransport> PairingCandidateSource for OpenedConnection<Tran
 pub fn read_bootstrap_answer<Transport: FrameTransport>(
     mut transport: Transport,
 ) -> Result<PairingConnection<Transport>, PairingError> {
-    crate::offer::read_bootstrap(&mut transport)
-        .map(|answer| match answer {
-            BootstrapAnswer::Offer(offer) => PairingConnection::Offer(transport, offer),
-            BootstrapAnswer::Busy(busy) => PairingConnection::Busy(busy),
-        })
-        .map_err(|error| match error {
-            crate::offer::BootstrapError::Transport(error) => PairingError::Transport(error),
-            crate::offer::BootstrapError::UnregisteredTransport => {
-                PairingError::UnregisteredTransport
-            }
-            crate::offer::BootstrapError::Offer(error) => PairingError::Offer(error),
-        })
-        .inspect_err(|error| refineid_dev_errors::report!(Rapp, "pairing offer not read", error))
+    use crate::offer::BootstrapError;
+
+    match crate::offer::read_bootstrap(&mut transport) {
+        Ok(BootstrapAnswer::Offer(offer)) => Ok(PairingConnection::Offer(transport, offer)),
+        Ok(BootstrapAnswer::Busy(busy)) => Ok(PairingConnection::Busy(busy)),
+        Err(BootstrapError::Offer(OfferError::UnsupportedVersion)) => {
+            Ok(PairingConnection::VersionMismatch)
+        }
+        Err(BootstrapError::Transport(error)) => Err(PairingError::Transport(error)),
+        Err(BootstrapError::UnregisteredTransport) => Err(PairingError::UnregisteredTransport),
+        Err(BootstrapError::Offer(error)) => Err(PairingError::Offer(error)),
+    }
+    .inspect_err(|error| refineid_dev_errors::report!(Rapp, "pairing offer not read", error))
 }
 
 /// Why a Custodian did not prove it holds the code.
@@ -436,7 +441,9 @@ impl core::fmt::Display for SessionError {
             Self::StorageUnconfirmed => f.write_str("the phone did not confirm the pairing"),
             Self::HandshakeFailed => f.write_str("handshake failed"),
             Self::Transport(e) => write!(f, "transport error: {e:?}"),
-            Self::Violation(violation) => write!(f, "protocol violation: {violation:?}"),
+            Self::Violation(_) | Self::ClosedByPeer(CloseReason::ProtocolViolation) => f.write_str(
+                "The devices could not communicate. Check for RefineID updates on both devices.",
+            ),
             Self::ClosedByPeer(reason) => write!(f, "session closed by peer: {reason:?}"),
             Self::Ended(end) => write!(f, "session ended: {end:?}"),
             Self::Withdrawn => f.write_str("this computer withdrew from remote use"),
@@ -477,7 +484,7 @@ impl core::fmt::Display for AdmissionError {
 
 impl core::error::Error for AdmissionError {}
 
-/// How an operation ended (RAPP v26.11.2 section 8).
+/// How an operation ended (RAPP v26.12.27 section 8).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OperationOutcome {
     /// `operation.result` `completed`, with its typed response.
@@ -497,7 +504,7 @@ pub enum OperationOutcome {
 }
 
 impl SessionEnd {
-    /// How a requester treats this end (RAPP v26.11.2 section 4.5 item 6);
+    /// How a requester treats this end (RAPP v26.12.27 section 4.5 item 6);
     /// `None` for its own close.
     #[must_use]
     pub const fn treatment(self) -> Option<RequesterSessionEnd> {
@@ -542,7 +549,7 @@ pub struct Session<Transport: FrameTransport> {
     pair_id: PairId,
     session_id: SessionId,
     granted_profiles: Vec<ProfileName>,
-    /// The peer's display label as `session.ready` sent it (RAPP v26.11.2
+    /// The peer's display label as `session.ready` sent it (RAPP v26.12.27
     /// section 4.3 items 3 and 4); failure logs carry it.
     peer: DisplayName,
     /// The transport label failure logs carry for this session.
@@ -557,6 +564,30 @@ pub struct Session<Transport: FrameTransport> {
     open: Option<OpenSession>,
 }
 
+#[derive(Clone, Copy)]
+enum CardAdmission {
+    Ordinary,
+    Document(Option<refineid_rapp::CertificateFingerprint>),
+}
+
+impl CardAdmission {
+    fn begin(
+        self,
+        card: &mut refineid_rapp::RequesterCard,
+        request: &OperationRequest,
+    ) -> Option<refineid_rapp::CardBinding> {
+        match self {
+            Self::Ordinary => card.begin(request),
+            Self::Document(expected) => {
+                if expected.is_some() && card.document_card() != expected {
+                    return None;
+                }
+                card.begin_document_read(request)
+            }
+        }
+    }
+}
+
 impl<Transport: FrameTransport> Session<Transport> {
     /// What the custodian last said about its card on this session
     /// (`card.status`, section 8.4): `None` until it has said anything.
@@ -565,15 +596,15 @@ impl<Transport: FrameTransport> Session<Transport> {
         self.card.status()
     }
 
-    /// The current phone signing offer, independent of any retained browser
-    /// identity. The session must also have the document-signing grant.
+    /// The live card for which the user may choose a document. This never
+    /// requests a tap or makes a certificate available to a browser.
     #[must_use]
-    pub fn signing_card(&self) -> Option<refineid_rapp::CertificateFingerprint> {
+    pub fn document_card(&self) -> Option<refineid_rapp::CertificateFingerprint> {
         if self
             .granted_profiles
             .contains(&ProfileName::DocumentSigning)
         {
-            self.card.signing_card()
+            self.card.document_card()
         } else {
             None
         }
@@ -632,7 +663,7 @@ impl<Transport: FrameTransport> Session<Transport> {
         }
     }
 
-    /// How this requester treats the end of the session (RAPP v26.11.2
+    /// How this requester treats the end of the session (RAPP v26.12.27
     /// section 4.5 item 6), once it has ended for a reason other than its
     /// own close.
     #[must_use]
@@ -703,7 +734,7 @@ enum Event {
     Ended,
 }
 
-/// A requester's withdrawal (RAPP v26.11.2 section 4.5 item 8), shared
+/// A requester's withdrawal (RAPP v26.12.27 section 4.5 item 8), shared
 /// between the engines that follow it and whatever withdraws.
 ///
 /// The user turning remote use off, a local card doing so, or the user
@@ -844,7 +875,7 @@ impl<Store: PairingStore> Requester<Store> {
     }
 
     /// Pairs with the Custodian showing `code`, trying in turn each
-    /// Custodian `source` finds in pairing mode (RAPP v26.11.2 sections 3,
+    /// Custodian `source` finds in pairing mode (RAPP v26.12.27 sections 3,
     /// 4.2 and 6), and returns the pairing with the endpoint it was made
     /// on.
     ///
@@ -903,6 +934,7 @@ impl<Store: PairingStore> Requester<Store> {
     ) -> Result<(PairId, Source::Endpoint), PairingSearchError> {
         let code = PairingCode::parse(code).map_err(|_| PairingSearchError::InvalidCode)?;
         let mut candidates = PairingCandidates::<Source::Endpoint>::new();
+        let mut untried = PairingSearchError::NoneInPairingMode;
         // Whether discovery still finds endpoints; once a round says the
         // search is over, a busy wait is sat out without browsing.
         let mut discovering = true;
@@ -924,9 +956,7 @@ impl<Store: PairingStore> Requester<Store> {
                     continue;
                 }
                 Ok(NextEndpoint::Exhausted) | Err(_) => {
-                    let found = source
-                        .discover()
-                        .ok_or(PairingSearchError::NoneInPairingMode)?;
+                    let found = source.discover().ok_or(untried)?;
                     for endpoint in found {
                         candidates.found(endpoint);
                     }
@@ -934,6 +964,10 @@ impl<Store: PairingStore> Requester<Store> {
                 }
             };
             let next = match source.open(&endpoint) {
+                Some(PairingConnection::VersionMismatch) => {
+                    untried = PairingSearchError::VersionMismatch;
+                    candidates.closed()
+                }
                 Some(PairingConnection::Busy(busy)) => {
                     candidates.busy(busy.retry_after_ms(), continuous_ms())
                 }
@@ -1279,7 +1313,7 @@ impl<Store: PairingStore> Requester<Store> {
 
     /// Opens a session to a paired custodian over a connected transport,
     /// already past its `"session"` routing preamble: the `Noise_KK`
-    /// handshake, then the Custodian's `session.ready` (RAPP v26.11.2
+    /// handshake, then the Custodian's `session.ready` (RAPP v26.12.27
     /// sections 6.3 and 7.1 item 5).
     ///
     /// A Custodian that closes in place of `session.ready` ends the attempt;
@@ -1449,7 +1483,7 @@ impl<Store: PairingStore> Requester<Store> {
         SessionError::Violation(violation)
     }
 
-    /// The user forgets a pairing (RAPP v26.11.8 section 4.6): its record
+    /// The user forgets a pairing (RAPP v26.12.27 section 4.6): its record
     /// and keys are removed immediately.
     ///
     /// # Errors
@@ -1464,7 +1498,7 @@ impl<Store: PairingStore> Requester<Store> {
         Ok(())
     }
 
-    /// The user forgets the pairing of an open session (RAPP v26.11.8
+    /// The user forgets the pairing of an open session (RAPP v26.12.27
     /// section 4.6): sends a best-effort `pairing_revoked` close on the
     /// open session, closes it locally, and destroys the local record.
     ///
@@ -1494,7 +1528,7 @@ impl<Store: PairingStore> Requester<Store> {
     /// Keeps an idle session alive for one receive: answers the peer's
     /// ping, sends ours after 5 seconds of silence, notes `card.status`, and
     /// ends the session after 30 seconds of silence or on the peer's close
-    /// (RAPP v26.11.2 sections 8.3 and 8.4), or with the `service_withdrawn`
+    /// (RAPP v26.12.27 sections 8.3 and 8.4), or with the `service_withdrawn`
     /// close once the engine withdrew (section 4.5 item 8).
     ///
     /// # Errors
@@ -1510,7 +1544,7 @@ impl<Store: PairingStore> Requester<Store> {
     }
 
     /// Closes a healthy session deliberately with `reason`, and waits at most
-    /// 1 second for the phone's echo of the close (RAPP v26.11.2 section 7.1
+    /// 1 second for the phone's echo of the close (RAPP v26.12.27 section 7.1
     /// item 7). A close that crossed this one is acted on as one received.
     pub fn disconnect<Transport: FrameTransport>(
         &mut self,
@@ -1558,7 +1592,7 @@ impl<Store: PairingStore> Requester<Store> {
     /// Runs one typed operation to its outcome, reporting each
     /// `operation.progress` event of it to `observe`: queued behind another
     /// session's operation, the PIN prompt on the phone's screen, the
-    /// wait for the card and its end (RAPP v26.11.2 section 8.2). The
+    /// wait for the card and its end (RAPP v26.12.27 section 8.2). The
     /// operation lives inside the session: it ends with its result, or with
     /// the session (section 8.1).
     ///
@@ -1571,7 +1605,46 @@ impl<Store: PairingStore> Requester<Store> {
         expires_after_ms: u64,
         observe: &mut dyn FnMut(ProgressEvent),
     ) -> Result<OperationOutcome, AdmissionError> {
-        let outcome = self.run_operation(session, operation, expires_after_ms, observe);
+        self.execute_admitted(
+            session,
+            operation,
+            expires_after_ms,
+            observe,
+            CardAdmission::Ordinary,
+        )
+    }
+
+    /// Check the qualified leaf after the holder has selected a document.
+    /// This is the only path that can summon an on-demand card (section 8.4).
+    ///
+    /// # Errors
+    /// Returns [`AdmissionError`] on admission failure or profile mismatch.
+    pub fn read_document_certificate<Transport: FrameTransport>(
+        &mut self,
+        session: &mut Session<Transport>,
+        displayed: Option<refineid_rapp::CertificateFingerprint>,
+        expires_after_ms: u64,
+    ) -> Result<OperationOutcome, AdmissionError> {
+        self.execute_admitted(
+            session,
+            &CardOperation::ReadCertificate {
+                kind: refineid_rapp::CertificateKind::Signature,
+            },
+            expires_after_ms,
+            &mut |_| {},
+            CardAdmission::Document(displayed),
+        )
+    }
+
+    fn execute_admitted<Transport: FrameTransport>(
+        &mut self,
+        session: &mut Session<Transport>,
+        operation: &CardOperation,
+        expires_after_ms: u64,
+        observe: &mut dyn FnMut(ProgressEvent),
+        admit: CardAdmission,
+    ) -> Result<OperationOutcome, AdmissionError> {
+        let outcome = self.run_operation(session, operation, expires_after_ms, observe, admit);
         match &outcome {
             Ok(OperationOutcome::Completed(_)) => {}
             Ok(ended) => {
@@ -1601,6 +1674,7 @@ impl<Store: PairingStore> Requester<Store> {
         operation: &CardOperation,
         expires_after_ms: u64,
         observe: &mut dyn FnMut(ProgressEvent),
+        admit: CardAdmission,
     ) -> Result<OperationOutcome, AdmissionError> {
         self.close_if_withdrawn(session);
         if session.end.is_some() {
@@ -1622,7 +1696,7 @@ impl<Store: PairingStore> Requester<Store> {
             operation.clone(),
         )
         .map_err(AdmissionError::Operation)?;
-        let Some(binding) = session.card.begin(&request) else {
+        let Some(binding) = admit.begin(&mut session.card, &request) else {
             return Ok(OperationOutcome::Rejected(ResultError::CardError));
         };
         let message = session
@@ -1997,7 +2071,7 @@ fn dispatch<Transport: FrameTransport>(
 }
 
 /// Waits until `deadline` for the phone's echo of the close this endpoint
-/// sent in place of `session.ready` or `session.hello` (RAPP v26.11.8
+/// sent in place of `session.ready` or `session.hello` (RAPP v26.12.27
 /// section 7.1 item 7), ignoring every other message. Returns any close
 /// reason that crossed this endpoint's close.
 fn await_handshake_echo<Transport: FrameTransport>(

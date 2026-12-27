@@ -159,6 +159,9 @@
   <data name="PairingCancelled" xml:space="preserve">
     <value>Parkopplingen avbröts.</value>
   </data>
+  <data name="PairingVersionMismatch" xml:space="preserve">
+    <value>Uppdatera RefineID på båda enheterna.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
     <value>Parkopplingen misslyckades.</value>
   </data>

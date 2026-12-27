@@ -489,19 +489,19 @@ internal sealed partial class MainPage : Page
             return;
         }
 
-        bool available;
+        string? binding;
         try
         {
-            available = NativeRappService.PollPairing(identity.Handle).SigningAvailable;
+            binding = NativeRappService.PollPairing(identity.Handle).SigningCard;
         }
         catch (Exception error) when (error is NativeRappException or JsonException)
         {
-            available = false;
+            binding = null;
         }
 
-        if (identity.SigningAvailable != available)
+        if (!string.Equals(identity.SigningCard, binding, StringComparison.Ordinal))
         {
-            this.remoteIdentity = identity with { SigningAvailable = available };
+            this.remoteIdentity = identity with { SigningCard = binding };
             this.RefreshUi();
         }
     }
@@ -1500,6 +1500,12 @@ internal sealed partial class MainPage : Page
         bool useLocalCard = signingCard is not null;
         string? boundReader = signingCard?.Reader;
         string? boundSerial = signingCard?.Serial;
+        string? boundPhone = useLocalCard ? null : this.remoteIdentity?.SigningCard;
+        if (!useLocalCard && string.IsNullOrEmpty(boundPhone))
+        {
+            return;
+        }
+
         ulong capturedRevision = this.batchRevision;
         DocumentFormat format = this.AllQueuedArePdfs()
             ? this.selectedFormat
@@ -1597,7 +1603,8 @@ internal sealed partial class MainPage : Page
                             enteredPinBytes,
                             string.Empty,
                             boundReader,
-                            boundSerial
+                            boundSerial,
+                            boundPhone
                         )
                     )
                     .ConfigureAwait(true);
@@ -1625,7 +1632,8 @@ internal sealed partial class MainPage : Page
                                     enteredPinBytes,
                                     string.Empty,
                                     boundReader,
-                                    boundSerial
+                                    boundSerial,
+                                    boundPhone
                                 )
                             )
                             .ConfigureAwait(true);
@@ -2026,7 +2034,7 @@ internal sealed partial class MainPage : Page
             return false;
         }
 
-        return this.remoteIdentity is { SigningAvailable: true };
+        return !string.IsNullOrEmpty(this.remoteIdentity?.SigningCard);
     }
 
     private void SetIdentityDisplay(string text, Brush? foreground, bool interactive)
@@ -2260,6 +2268,6 @@ internal sealed partial class MainPage : Page
     private sealed record RemoteIdentity(
         ulong Handle,
         string DisplayName,
-        bool SigningAvailable = false
+        string? SigningCard = null
     );
 }

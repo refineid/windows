@@ -38,8 +38,8 @@ internal sealed class BeginPairingResult
 /// <summary>The current pairing state, plus the peer once it connects.</summary>
 internal sealed class PairingState
 {
-    [JsonPropertyName("signing_available")]
-    public bool SigningAvailable { get; init; }
+    [JsonPropertyName("signing_card")]
+    public string? SigningCard { get; init; }
 
     [JsonPropertyName("state")]
     public string State { get; init; } = string.Empty;
