@@ -44,6 +44,18 @@ internal sealed record VerifiedDocument(
     ImmutableArray<TimeEvidence> DocumentTimestamps
 ) : FileReport, IJsonOnDeserialized
 {
+    // The digest alone is insufficient if the signature binding it failed.
+    internal bool SignedContentUnchanged =>
+        Signatures.Any(row => row.Countersigns is null)
+        && Signatures.All(row =>
+            row.Countersigns is not null
+            || row.Assessment
+                is JudgedSignature { Content: SignedContent.Intact, SignatureValid: true }
+        );
+
+    internal IEnumerable<TimeEvidence> DocumentTimeProblems =>
+        DocumentTimestamps.Where(stamp => stamp is not AnchoredTime);
+
     // Presentation only. Core supplies the verdict. Never collapse a warning,
     // a counter-signature, or a time assertion without a trusted anchor.
     internal JudgedSignature? RoutineSigner =>
@@ -53,7 +65,7 @@ internal sealed record VerifiedDocument(
         && signer.Preservation is not RenewalDue
         && signer.Timestamps.All(stamp => stamp is AnchoredTime)
         && signer.Archives.All(stamp => stamp is AnchoredTime)
-        && DocumentTimestamps.All(stamp => stamp is AnchoredTime)
+        && !DocumentTimeProblems.Any()
             ? signer
             : null;
 

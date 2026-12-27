@@ -427,7 +427,7 @@
     <value>The document has changed since it was signed.</value>
   </data>
   <data name="VerifyChainSummary" xml:space="preserve">
-    <value>The signed content is intact. The signer’s certificate could not be verified.</value>
+    <value>The signer’s certificate could not be verified.</value>
   </data>
   <data name="VerifyChainLimit" xml:space="preserve">
     <value>The certificate chain search reached its limit.</value>
@@ -436,7 +436,7 @@
     <value>EU trusted lists are unavailable.</value>
   </data>
   <data name="VerifyBadSignature" xml:space="preserve">
-    <value>The cryptographic signature check failed.</value>
+    <value>The signature does not match the signer’s certificate.</value>
   </data>
   <data name="VerifyRevokedSummary" xml:space="preserve">
     <value>The signer’s certificate was revoked.</value>
@@ -492,29 +492,14 @@
   <data name="VerifyIntegrity" xml:space="preserve">
     <value>Signed content</value>
   </data>
-  <data name="VerifyIntact" xml:space="preserve">
-    <value>Unchanged</value>
+  <data name="VerifyUnchanged" xml:space="preserve">
+    <value>The signed content has not changed.</value>
   </data>
   <data name="VerifyChanged" xml:space="preserve">
     <value>Changed</value>
   </data>
   <data name="VerifyLaterChange" xml:space="preserve">
     <value>Changed in a later revision</value>
-  </data>
-  <data name="VerifyCrypto" xml:space="preserve">
-    <value>Signature value</value>
-  </data>
-  <data name="VerifyMatches" xml:space="preserve">
-    <value>Matches the signer’s key</value>
-  </data>
-  <data name="VerifyMismatch" xml:space="preserve">
-    <value>Does not match</value>
-  </data>
-  <data name="VerifyChain" xml:space="preserve">
-    <value>Certificate chain</value>
-  </data>
-  <data name="VerifyTrusted" xml:space="preserve">
-    <value>Verified</value>
   </data>
   <data name="VerifyUntrusted" xml:space="preserve">
     <value>Unverified</value>
@@ -537,20 +522,11 @@
   <data name="VerifyTime" xml:space="preserve">
     <value>Signature timestamp</value>
   </data>
-  <data name="VerifyNoTime" xml:space="preserve">
-    <value>No timestamp</value>
-  </data>
   <data name="VerifyArchive" xml:space="preserve">
     <value>Archive timestamp</value>
   </data>
   <data name="VerifyDocumentTime" xml:space="preserve">
     <value>Document timestamp</value>
-  </data>
-  <data name="VerifyAnchored" xml:space="preserve">
-    <value>{0} · Verified</value>
-  </data>
-  <data name="VerifyValidation" xml:space="preserve">
-    <value>Validation time</value>
   </data>
   <data name="VerifyLevel" xml:space="preserve">
     <value>Evidence level</value>
@@ -578,9 +554,6 @@
   </data>
   <data name="VerifyTrustedLists" xml:space="preserve">
     <value>EU trusted lists</value>
-  </data>
-  <data name="VerifyFetched" xml:space="preserve">
-    <value>Fetched {0}</value>
   </data>
   <data name="VerifyExpired" xml:space="preserve">
     <value>Expired · Fetched {0}</value>

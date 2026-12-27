@@ -52,10 +52,14 @@ internal sealed class VerificationSummary
                     _ => primary.Length == 1 ? "VerifyUnconfirmed" : "VerifyNotAllConfirmed",
                 }
             );
-            this.Explanation =
+            string notice =
                 document.Verdict == VerificationVerdict.Valid
                     ? string.Join(" ", Notices(document))
                     : SummaryText(document.Lists, primary);
+            this.ShowCheck = document.Verdict == VerificationVerdict.Valid && notice.Length == 0;
+            this.Explanation = document.SignedContentUnchanged
+                ? (Strings.Get("VerifyUnchanged") + " " + notice).TrimEnd()
+                : notice;
             // The verdict already covers routine checks. Show the facts that vary by signer.
             if (document.RoutineSigner is { } signer)
             {
@@ -98,7 +102,7 @@ internal sealed class VerificationSummary
     public bool IsMessage => !this.HasDetails;
     public bool HasExplanation => this.Explanation.Length != 0;
     public bool ShowError { get; }
-    public bool ShowCheck => this.Result == VerificationVerdict.Valid && !this.HasExplanation;
+    public bool ShowCheck { get; }
     public string AccessibleName => $"{this.Name}, {this.Verdict} {this.Explanation}".TrimEnd();
 
     private static string VerdictText(VerificationVerdict verdict) =>
@@ -182,7 +186,8 @@ internal sealed class VerificationSummary
             CertificatePath.Anchored when signer.Revocation is UnavailableStatus => Strings.Get(
                 "VerifyStatusUnknown"
             ),
-            _ => Strings.Get("VerifyChainSummary"),
+            CertificatePath.Unverified => Strings.Get("VerifyChainSummary"),
+            _ => string.Empty,
         };
     }
 
@@ -237,33 +242,40 @@ internal sealed class VerificationSummary
             );
             yield break;
         }
-        if (signer.Issuer is { } issuer)
+        if (signer.Content != SignedContent.Intact)
         {
-            yield return new(Strings.Get("VerifyIssuer"), DisplayName(issuer));
+            yield return new(
+                Strings.Get("VerifyIntegrity"),
+                Strings.Get(
+                    signer.Content == SignedContent.LaterChange
+                        ? "VerifyLaterChange"
+                        : "VerifyChanged"
+                )
+            );
         }
-        yield return new(
-            Strings.Get("VerifyIntegrity"),
-            signer.Content switch
+        if (!signer.SignatureValid)
+        {
+            yield return new(Strings.Get("VerifySigner"), Strings.Get("VerifyBadSignature"));
+        }
+        if (signer.Chain != CertificatePath.Anchored)
+        {
+            yield return new(
+                Strings.Get("VerifySignerCertificate"),
+                Strings.Get(
+                    signer.Chain == CertificatePath.SearchExhausted
+                        ? "VerifyChainLimit"
+                        : "VerifyUntrusted"
+                )
+            );
+            if (signer.Issuer is { } issuer)
             {
-                SignedContent.Intact => Strings.Get("VerifyIntact"),
-                SignedContent.LaterChange => Strings.Get("VerifyLaterChange"),
-                _ => Strings.Get("VerifyChanged"),
+                yield return new(Strings.Get("VerifyIssuer"), DisplayName(issuer));
             }
-        );
-        yield return new(
-            Strings.Get("VerifyCrypto"),
-            signer.SignatureValid ? Strings.Get("VerifyMatches") : Strings.Get("VerifyMismatch")
-        );
-        yield return new(
-            Strings.Get("VerifyChain"),
-            signer.Chain switch
-            {
-                CertificatePath.Anchored => Strings.Get("VerifyTrusted"),
-                CertificatePath.SearchExhausted => Strings.Get("VerifyChainLimit"),
-                _ => Strings.Get("VerifyUntrusted"),
-            }
-        );
-        if (signer.Revocation is not GoodStatus)
+        }
+        if (
+            signer.Revocation is Revoked or RevokedAfterProof
+            || (signer.Chain == CertificatePath.Anchored && signer.Revocation is UnavailableStatus)
+        )
         {
             yield return new(
                 Strings.Get("VerifySignerCertificate"),
@@ -275,29 +287,30 @@ internal sealed class VerificationSummary
                 }
             );
         }
-        if (signer.ValidatedAt != signer.Proven)
-        {
-            yield return new(Strings.Get("VerifyValidation"), Time(signer.ValidatedAt));
-        }
     }
 
     private static IEnumerable<VerificationFact> TimeFacts(JudgedSignature signer)
     {
-        if (signer.Proven is { } proven && !signer.HasMatchingTimestamp)
+        // Show one proven instant. Only a signature timestamp can carry
+        // that label. A document or archive timestamp proves an upper bound.
+        if (signer.Proven is { } proof)
         {
-            yield return new(Strings.Get("VerifyProven"), Time(proven));
+            yield return new(
+                Strings.Get(signer.HasMatchingTimestamp ? "VerifyTime" : "VerifyProven"),
+                Time(proof)
+            );
         }
-        if (signer.Timestamps.IsEmpty && signer.Proven is null)
+        foreach (TimeEvidence stamp in signer.Timestamps.Where(stamp => stamp is not AnchoredTime))
         {
-            yield return new(Strings.Get("VerifyTime"), Strings.Get("VerifyNoTime"));
+            yield return new(Strings.Get("VerifyTime"), StampProblem(stamp));
         }
-        foreach (TimeEvidence stamp in signer.Timestamps)
+        foreach (TimeEvidence stamp in signer.Archives.Where(stamp => stamp is not AnchoredTime))
         {
-            yield return new(Strings.Get("VerifyTime"), Stamp(stamp));
+            yield return new(Strings.Get("VerifyArchive"), StampProblem(stamp));
         }
-        foreach (TimeEvidence stamp in signer.Archives)
+        if (signer.Preservation is UnverifiedContent)
         {
-            yield return new(Strings.Get("VerifyArchive"), Stamp(stamp));
+            yield break;
         }
         yield return new(
             Strings.Get("VerifyLevel"),
@@ -321,28 +334,27 @@ internal sealed class VerificationSummary
 
     private static IEnumerable<VerificationFact> DocumentFacts(VerifiedDocument document)
     {
-        foreach (TimeEvidence stamp in document.DocumentTimestamps)
+        foreach (TimeEvidence stamp in document.DocumentTimeProblems)
         {
-            yield return new(Strings.Get("VerifyDocumentTime"), Stamp(stamp));
+            yield return new(Strings.Get("VerifyDocumentTime"), StampProblem(stamp));
         }
-        yield return new(
-            Strings.Get("VerifyTrustedLists"),
-            document.Lists switch
-            {
-                CurrentLists current => Strings.Format("VerifyFetched", Time(current.Fetched)),
-                StaleLists stale => Strings.Format("VerifyExpired", Time(stale.Fetched)),
-                _ => Strings.Get("VerifyUnavailable"),
-            }
-        );
+        if (document.Lists is not CurrentLists)
+        {
+            yield return new(
+                Strings.Get("VerifyTrustedLists"),
+                document.Lists is StaleLists stale
+                    ? Strings.Format("VerifyExpired", Time(stale.Fetched))
+                    : Strings.Get("VerifyUnavailable")
+            );
+        }
     }
 
     private static string Time(DateTimeOffset value) =>
         value.ToLocalTime().ToString("G", CultureInfo.CurrentCulture);
 
-    private static string Stamp(TimeEvidence stamp) =>
+    private static string StampProblem(TimeEvidence stamp) =>
         stamp switch
         {
-            AnchoredTime anchored => Strings.Format("VerifyAnchored", Time(anchored.Time)),
             ClaimedTime claimed => Strings.Format("VerifyUnproven", Time(claimed.Time)),
             InvalidTime => Strings.Get("SignatureInvalid"),
             _ => Strings.Get("VerifyUnsupported"),

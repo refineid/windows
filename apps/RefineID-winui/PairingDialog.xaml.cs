@@ -30,6 +30,34 @@ internal sealed partial class PairingDialog : ContentDialog
         this.Closing += this.OnClosing;
     }
 
+    private void CodeBox_BeforeTextChanging(TextBox sender, TextBoxBeforeTextChangingEventArgs args)
+    {
+        if (!this.attempt.IsEditing)
+        {
+            // The dialog clears the disabled field when a request starts.
+            args.Cancel = args.NewText.Length != 0;
+            return;
+        }
+        if (PairingEntry.Parse(args.NewText) is null)
+        {
+            args.Cancel = true;
+            this.ShowStatus(Strings.Get("PairingInputError"));
+        }
+    }
+
+    private void CodeBox_TextChanging(TextBox sender, TextBoxTextChangingEventArgs args)
+    {
+        // Only admitted ASCII reaches this point. Case conversion cannot move
+        // a symbol or turn a rejected Unicode character into an accepted one.
+        if (this.attempt.IsEditing && sender.Text.Any(char.IsAsciiLetterLower))
+        {
+            int start = sender.SelectionStart;
+            int length = sender.SelectionLength;
+            sender.Text = sender.Text.ToUpperInvariant();
+            sender.Select(start, length);
+        }
+    }
+
     private async void CodeBox_TextChanged(object sender, TextChangedEventArgs args)
     {
         if (!this.attempt.IsEditing)
@@ -37,7 +65,6 @@ internal sealed partial class PairingDialog : ContentDialog
             return;
         }
 
-        // Normalize only the value we send. Keep selection, undo and paste native.
         if (PairingEntry.Parse(this.CodeBox.Text) is not { } entry)
         {
             this.ShowStatus(Strings.Get("PairingInputError"));

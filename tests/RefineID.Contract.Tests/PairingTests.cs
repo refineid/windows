@@ -59,6 +59,7 @@ public sealed class PairingTests
     [InlineData("7K!X4M9")]
     [InlineData("7KX4MI9")]
     [InlineData("7KX4M９")]
+    [InlineData("7KX4M9€")]
     [InlineData("7KX4M9-0")]
     public void A_bad_paste_cannot_silently_become_another_code(string text) =>
         Assert.Null(PairingEntry.Parse(text));

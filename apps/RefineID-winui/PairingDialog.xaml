@@ -34,7 +34,9 @@
             AutomationProperties.AutomationId="CodeBox"
             IsSpellCheckEnabled="False"
             IsTextPredictionEnabled="False"
+            BeforeTextChanging="CodeBox_BeforeTextChanging"
             TextChanged="CodeBox_TextChanged"
+            TextChanging="CodeBox_TextChanging"
         />
         <TextBlock
             x:Name="StatusText"

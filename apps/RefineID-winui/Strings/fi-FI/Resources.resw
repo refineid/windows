@@ -427,7 +427,7 @@
     <value>Asiakirjaa on muutettu allekirjoittamisen jälkeen.</value>
   </data>
   <data name="VerifyChainSummary" xml:space="preserve">
-    <value>Allekirjoitettu sisältö on ennallaan. Allekirjoittajan varmennetta ei voitu vahvistaa.</value>
+    <value>Allekirjoittajan varmennetta ei voitu vahvistaa.</value>
   </data>
   <data name="VerifyChainLimit" xml:space="preserve">
     <value>Varmenneketjun haun enimmäisraja saavutettiin.</value>
@@ -436,7 +436,7 @@
     <value>EU:n luottamusluetteloita ei ole saatavilla.</value>
   </data>
   <data name="VerifyBadSignature" xml:space="preserve">
-    <value>Allekirjoituksen kryptografinen tarkastus epäonnistui.</value>
+    <value>Allekirjoitus ei vastaa allekirjoittajan varmennetta.</value>
   </data>
   <data name="VerifyRevokedSummary" xml:space="preserve">
     <value>Allekirjoittajan varmenne on peruutettu.</value>
@@ -492,29 +492,14 @@
   <data name="VerifyIntegrity" xml:space="preserve">
     <value>Allekirjoitettu sisältö</value>
   </data>
-  <data name="VerifyIntact" xml:space="preserve">
-    <value>Ennallaan</value>
+  <data name="VerifyUnchanged" xml:space="preserve">
+    <value>Allekirjoitettu sisältö ei ole muuttunut.</value>
   </data>
   <data name="VerifyChanged" xml:space="preserve">
     <value>Muutettu</value>
   </data>
   <data name="VerifyLaterChange" xml:space="preserve">
     <value>Muutettu myöhemmässä versiossa</value>
-  </data>
-  <data name="VerifyCrypto" xml:space="preserve">
-    <value>Allekirjoitusarvo</value>
-  </data>
-  <data name="VerifyMatches" xml:space="preserve">
-    <value>Vastaa allekirjoittajan avainta</value>
-  </data>
-  <data name="VerifyMismatch" xml:space="preserve">
-    <value>Ei täsmää</value>
-  </data>
-  <data name="VerifyChain" xml:space="preserve">
-    <value>Varmenneketju</value>
-  </data>
-  <data name="VerifyTrusted" xml:space="preserve">
-    <value>Vahvistettu</value>
   </data>
   <data name="VerifyUntrusted" xml:space="preserve">
     <value>Ei vahvistettu</value>
@@ -537,20 +522,11 @@
   <data name="VerifyTime" xml:space="preserve">
     <value>Allekirjoituksen aikaleima</value>
   </data>
-  <data name="VerifyNoTime" xml:space="preserve">
-    <value>Ei aikaleimaa</value>
-  </data>
   <data name="VerifyArchive" xml:space="preserve">
     <value>Arkistoaikaleima</value>
   </data>
   <data name="VerifyDocumentTime" xml:space="preserve">
     <value>Asiakirjan aikaleima</value>
-  </data>
-  <data name="VerifyAnchored" xml:space="preserve">
-    <value>{0} · Vahvistettu</value>
-  </data>
-  <data name="VerifyValidation" xml:space="preserve">
-    <value>Tarkastusajankohta</value>
   </data>
   <data name="VerifyLevel" xml:space="preserve">
     <value>Allekirjoituksen taso</value>
@@ -578,9 +554,6 @@
   </data>
   <data name="VerifyTrustedLists" xml:space="preserve">
     <value>EU:n luottamusluettelot</value>
-  </data>
-  <data name="VerifyFetched" xml:space="preserve">
-    <value>Haettu {0}</value>
   </data>
   <data name="VerifyExpired" xml:space="preserve">
     <value>Vanhentuneet · Haettu {0}</value>

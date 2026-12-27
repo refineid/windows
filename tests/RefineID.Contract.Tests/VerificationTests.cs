@@ -70,6 +70,47 @@ public sealed class VerificationTests
     }
 
     [Fact]
+    public void Integrity_does_not_imply_trust_and_requires_all_primary_signatures()
+    {
+        var document = Assert.IsType<VerifiedDocument>(Read(Reply));
+        Assert.True(document.SignedContentUnchanged);
+        Assert.Equal(VerificationVerdict.Indeterminate, document.Verdict);
+        var row = Assert.Single(document.Signatures);
+        var good = Assert.IsType<JudgedSignature>(row.Assessment);
+        foreach (
+            var problem in new SignatureAssessment[]
+            {
+                good with
+                {
+                    Content = SignedContent.Changed,
+                },
+                good with
+                {
+                    Content = SignedContent.LaterChange,
+                },
+                good with
+                {
+                    SignatureValid = false,
+                },
+                new UnsupportedSignature(),
+            }
+        )
+        {
+            var mixed = document with { Signatures = [row, row with { Assessment = problem }] };
+            Assert.False(mixed.SignedContentUnchanged);
+        }
+        var times = document with
+        {
+            DocumentTimestamps =
+            [
+                new AnchoredTime(good.ValidatedAt.AddSeconds(1)),
+                new InvalidTime(),
+            ],
+        };
+        Assert.IsType<InvalidTime>(Assert.Single(times.DocumentTimeProblems));
+    }
+
+    [Fact]
     public void Only_the_exact_anchored_time_can_stand_for_the_proof()
     {
         var document = Assert.IsType<VerifiedDocument>(Read(Reply));

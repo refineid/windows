@@ -5,7 +5,8 @@
 //!
 //! The verdict comes from `refineid_doc_sign::verification` and the
 //! document's own bytes, under the anchors of the EU trusted lists
-//! ([`crate::trusted_lists`]). Only the revocation row may go further:
+//! ([`crate::trusted_lists`]). Core may request one list refresh for a
+//! missing chain before the final report receives live revocation data:
 //! a signer on a verified chain the document says nothing about is
 //! looked up over OCSP or CRL at `now`, through `WinHTTP`, and a
 //! network that does not answer leaves the row as it was. The verdict
@@ -124,8 +125,16 @@ impl VerifiedDocument {
 /// [`DocumentVerifyError`] when the file cannot be read or carries
 /// nothing to judge. A negative verdict is not an error.
 pub fn verify_file(path: &Path, now: DateTime) -> Result<VerifiedDocument, DocumentVerifyError> {
-    let run = user_anchors(now, Refresh::WhenDue);
-    let report = verify_file_under(path, &run.anchors, now)?;
+    // Keep both passes bound to the same file, even if a download takes
+    // long enough for the path to be replaced. Query live status only once.
+    let file = read_document(path)?;
+    let mut run = user_anchors(now, Refresh::WhenDue);
+    let mut report = judge(path, &file, &run.anchors, now)?;
+    if let Some(refresh) = run.refresh_for(&report) {
+        run = user_anchors(now, refresh);
+        report = judge(path, &file, &run.anchors, now)?;
+    }
+    let report = with_live_status(report, &run.anchors, now);
     Ok(VerifiedDocument {
         report,
         lists: run.source,
@@ -148,31 +157,49 @@ pub fn verify_file_under(
     anchors: &TrustAnchors,
     now: DateTime,
 ) -> Result<DocumentReport, DocumentVerifyError> {
-    let outcome = verify_file_unreported(path, anchors, now);
-    if let Err(error) = &outcome {
-        refineid_dev_errors::report!(DocumentSigning, "document not verified", error);
-    }
-    outcome
+    let file = read_document(path)?;
+    let report = judge(path, &file, anchors, now)?;
+    Ok(with_live_status(report, anchors, now))
 }
 
-/// [`verify_file_under`], unreported.
-fn verify_file_unreported(
+fn read_document(path: &Path) -> Result<DocumentFile, DocumentVerifyError> {
+    let bytes = std::fs::read(path).map_err(|source| {
+        let error = DocumentVerifyError::Read {
+            path: path.to_path_buf(),
+            source,
+        };
+        refineid_dev_errors::report!(DocumentSigning, "document not read", error);
+        error
+    })?;
+    DocumentFile::from_file(bytes).map_err(|failure| rejected(path, failure))
+}
+
+fn judge(
     path: &Path,
+    file: &DocumentFile,
     anchors: &TrustAnchors,
     now: DateTime,
 ) -> Result<DocumentReport, DocumentVerifyError> {
-    let failure = |failure| DocumentVerifyError::Failure {
+    refineid_doc_sign::verification::verify(file, anchors, now)
+        .map_err(|failure| rejected(path, failure))
+}
+
+fn rejected(path: &Path, failure: DocumentFailure) -> DocumentVerifyError {
+    let error = DocumentVerifyError::Failure {
         path: path.to_path_buf(),
         failure,
     };
-    let bytes = std::fs::read(path).map_err(|source| DocumentVerifyError::Read {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let file = DocumentFile::from_file(bytes).map_err(failure)?;
-    let report = refineid_doc_sign::verification::verify(&file, anchors, now).map_err(failure)?;
+    refineid_dev_errors::report!(DocumentSigning, "document not verified", error);
+    error
+}
+
+fn with_live_status(
+    report: DocumentReport,
+    anchors: &TrustAnchors,
+    now: DateTime,
+) -> DocumentReport {
     crate::http::install();
-    Ok(report.with_live_revocation(|signature| live_revocation(signature, anchors, now)))
+    report.with_live_revocation(|signature| live_revocation(signature, anchors, now))
 }
 
 /// Between a key and its value.

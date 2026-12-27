@@ -70,7 +70,16 @@ internal sealed partial class CaptureApp
         }
         await WindowCapture.WaitForTransitionAsync();
         await WindowCapture.SaveAsync(window, language + ".png");
-        await EditAsync(field, "?");
+        await EditAsync(field, "ab");
+        if (field.Text != "AB")
+        {
+            throw new InvalidDataException("Pairing case");
+        }
+        field.Text = "ab€cd";
+        if (field.Text != "AB")
+        {
+            throw new InvalidDataException("Pairing invalid paste");
+        }
         var message = FrameworkElementAutomationPeer.CreatePeerForElement(status);
         if (
             status.Visibility != Visibility.Visible
@@ -81,7 +90,7 @@ internal sealed partial class CaptureApp
             throw new InvalidDataException("Pairing status");
         }
         await EditAsync(field, "ab cd");
-        if (field.Text != "ab cd" || status.Visibility != Visibility.Collapsed)
+        if (field.Text != "AB CD" || status.Visibility != Visibility.Collapsed)
         {
             throw new InvalidDataException("Pairing correction");
         }

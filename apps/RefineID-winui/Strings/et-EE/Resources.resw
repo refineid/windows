@@ -427,7 +427,7 @@
     <value>Dokumenti on pärast allkirjastamist muudetud.</value>
   </data>
   <data name="VerifyChainSummary" xml:space="preserve">
-    <value>Allkirjastatud sisu ei ole muutunud. Allkirjastaja sertifikaati ei saanud kontrollida.</value>
+    <value>Allkirjastaja sertifikaati ei saanud kontrollida.</value>
   </data>
   <data name="VerifyChainLimit" xml:space="preserve">
     <value>Sertifikaadiahela otsing jõudis piiranguni.</value>
@@ -436,7 +436,7 @@
     <value>ELi usaldusnimekirjad ei ole saadaval.</value>
   </data>
   <data name="VerifyBadSignature" xml:space="preserve">
-    <value>Allkirja krüptograafiline kontroll ebaõnnestus.</value>
+    <value>Allkiri ei vasta allkirjastaja sertifikaadile.</value>
   </data>
   <data name="VerifyRevokedSummary" xml:space="preserve">
     <value>Allkirjastaja sertifikaat on tühistatud.</value>
@@ -492,29 +492,14 @@
   <data name="VerifyIntegrity" xml:space="preserve">
     <value>Allkirjastatud sisu</value>
   </data>
-  <data name="VerifyIntact" xml:space="preserve">
-    <value>Muutmata</value>
+  <data name="VerifyUnchanged" xml:space="preserve">
+    <value>Allkirjastatud sisu ei ole muutunud.</value>
   </data>
   <data name="VerifyChanged" xml:space="preserve">
     <value>Muudetud</value>
   </data>
   <data name="VerifyLaterChange" xml:space="preserve">
     <value>Muudetud hilisemas versioonis</value>
-  </data>
-  <data name="VerifyCrypto" xml:space="preserve">
-    <value>Allkirja väärtus</value>
-  </data>
-  <data name="VerifyMatches" xml:space="preserve">
-    <value>Vastab allkirjastaja võtmele</value>
-  </data>
-  <data name="VerifyMismatch" xml:space="preserve">
-    <value>Ei vasta</value>
-  </data>
-  <data name="VerifyChain" xml:space="preserve">
-    <value>Sertifikaadiahel</value>
-  </data>
-  <data name="VerifyTrusted" xml:space="preserve">
-    <value>Kontrollitud</value>
   </data>
   <data name="VerifyUntrusted" xml:space="preserve">
     <value>Kinnitamata</value>
@@ -537,20 +522,11 @@
   <data name="VerifyTime" xml:space="preserve">
     <value>Allkirja ajatempel</value>
   </data>
-  <data name="VerifyNoTime" xml:space="preserve">
-    <value>Ajatempel puudub</value>
-  </data>
   <data name="VerifyArchive" xml:space="preserve">
     <value>Arhiiviajatempel</value>
   </data>
   <data name="VerifyDocumentTime" xml:space="preserve">
     <value>Dokumendi ajatempel</value>
-  </data>
-  <data name="VerifyAnchored" xml:space="preserve">
-    <value>{0} · Kontrollitud</value>
-  </data>
-  <data name="VerifyValidation" xml:space="preserve">
-    <value>Kontrolli aeg</value>
   </data>
   <data name="VerifyLevel" xml:space="preserve">
     <value>Allkirja tase</value>
@@ -578,9 +554,6 @@
   </data>
   <data name="VerifyTrustedLists" xml:space="preserve">
     <value>ELi usaldusnimekirjad</value>
-  </data>
-  <data name="VerifyFetched" xml:space="preserve">
-    <value>Alla laaditud {0}</value>
   </data>
   <data name="VerifyExpired" xml:space="preserve">
     <value>Aegunud · Alla laaditud {0}</value>

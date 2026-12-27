@@ -427,7 +427,7 @@
     <value>Dokumentet har ändrats efter undertecknandet.</value>
   </data>
   <data name="VerifyChainSummary" xml:space="preserve">
-    <value>Det undertecknade innehållet är oförändrat. Undertecknarens certifikat kunde inte verifieras.</value>
+    <value>Undertecknarens certifikat kunde inte verifieras.</value>
   </data>
   <data name="VerifyChainLimit" xml:space="preserve">
     <value>Sökningen efter en certifikatkedja nådde sin gräns.</value>
@@ -436,7 +436,7 @@
     <value>EU:s betrodda förteckningar är inte tillgängliga.</value>
   </data>
   <data name="VerifyBadSignature" xml:space="preserve">
-    <value>Den kryptografiska kontrollen av underskriften misslyckades.</value>
+    <value>Underskriften stämmer inte överens med undertecknarens certifikat.</value>
   </data>
   <data name="VerifyRevokedSummary" xml:space="preserve">
     <value>Undertecknarens certifikat har spärrats.</value>
@@ -492,29 +492,14 @@
   <data name="VerifyIntegrity" xml:space="preserve">
     <value>Undertecknat innehåll</value>
   </data>
-  <data name="VerifyIntact" xml:space="preserve">
-    <value>Oförändrat</value>
+  <data name="VerifyUnchanged" xml:space="preserve">
+    <value>Det undertecknade innehållet har inte ändrats.</value>
   </data>
   <data name="VerifyChanged" xml:space="preserve">
     <value>Ändrat</value>
   </data>
   <data name="VerifyLaterChange" xml:space="preserve">
     <value>Ändrat i en senare version</value>
-  </data>
-  <data name="VerifyCrypto" xml:space="preserve">
-    <value>Underskriftsvärde</value>
-  </data>
-  <data name="VerifyMatches" xml:space="preserve">
-    <value>Motsvarar undertecknarens nyckel</value>
-  </data>
-  <data name="VerifyMismatch" xml:space="preserve">
-    <value>Stämmer inte</value>
-  </data>
-  <data name="VerifyChain" xml:space="preserve">
-    <value>Certifikatkedja</value>
-  </data>
-  <data name="VerifyTrusted" xml:space="preserve">
-    <value>Verifierad</value>
   </data>
   <data name="VerifyUntrusted" xml:space="preserve">
     <value>Inte verifierad</value>
@@ -537,20 +522,11 @@
   <data name="VerifyTime" xml:space="preserve">
     <value>Underskriftens tidsstämpel</value>
   </data>
-  <data name="VerifyNoTime" xml:space="preserve">
-    <value>Ingen tidsstämpel</value>
-  </data>
   <data name="VerifyArchive" xml:space="preserve">
     <value>Arkivtidsstämpel</value>
   </data>
   <data name="VerifyDocumentTime" xml:space="preserve">
     <value>Dokumentets tidsstämpel</value>
-  </data>
-  <data name="VerifyAnchored" xml:space="preserve">
-    <value>{0} · Verifierad</value>
-  </data>
-  <data name="VerifyValidation" xml:space="preserve">
-    <value>Valideringstid</value>
   </data>
   <data name="VerifyLevel" xml:space="preserve">
     <value>Bevisnivå</value>
@@ -578,9 +554,6 @@
   </data>
   <data name="VerifyTrustedLists" xml:space="preserve">
     <value>EU:s betrodda förteckningar</value>
-  </data>
-  <data name="VerifyFetched" xml:space="preserve">
-    <value>Hämtade {0}</value>
   </data>
   <data name="VerifyExpired" xml:space="preserve">
     <value>Utgångna · Hämtade {0}</value>

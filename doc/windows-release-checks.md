@@ -17,8 +17,8 @@ Keep cardholder data and credentials out of the evidence.
    [modified PDF](verification/RefineID-modified.pdf). Expect
    **The signature is invalid**.
    One signed digit changed the quantity from 12 to 17.
-   The report flags changed content. The signature value itself still
-   matches the signer’s key. Leave the trust stores untouched.
+   The result flags changed content. It must not reassure the reader
+   that the signed content is unchanged. Leave the trust stores untouched.
 3. Go back, add the original and verify the batch. Both results should be
    visible in the compact window. Expand each file. The two content
    checks differ even though both certificate paths are unverified.
@@ -55,6 +55,9 @@ The empty view checks the text and Choose button as a single centered
 invitation. The queue checks the localized items and invokes the second
 remove button through its automation peer after capture. The remaining
 names must match in order. The pairing check uses only synthetic input.
+Check that lowercase input appears in capitals. An invalid edit, including
+a paste with a euro sign after six valid symbols, must leave the previous
+value untouched and never start discovery.
 Repeat at minimum width and larger sizes with the keyboard. In a long
 batch the page owns vertical scrolling. The row actions must remain
 reachable and the file names distinguishable.
@@ -82,8 +85,18 @@ warnings, multiple signatures and counter-signatures. Omit a successful
 revocation check. Distinguish a revoked certificate, revocation after
 signing and an unavailable check in plain language.
 
-Check that an anchored signature timestamp at the exact proof instant
-appears once. Distinct times seconds apart must remain distinguishable.
+Show that signed content is unchanged only when every primary signature
+and its content check passed. A signer may still be untrusted. Show the
+proven time once. If a signature timestamp establishes that instant, label
+it as such. Otherwise show the latest possible time of signing. Do not list
+successful document and archive timestamps. Keep timestamp problems visible.
+
+For a missing signer chain, start from a populated, current cache outside
+the retry interval. Check for one list refresh and verification of the same
+snapshot before the live revocation lookup. Repeat within the interval and
+confirm there is no second refresh. Altered content, a failed signature or
+missing revocation information alone must not trigger the extra download.
+
 The name uses the certificate surname and full given name as written.
 Try a manual resize, a maximized window and a snapped window.
 
