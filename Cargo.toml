@@ -55,6 +55,7 @@ refineid-pkcs15 = { path = "core/crates/pkcs15" }
 refineid-rapp = { path = "core/crates/rapp" }
 refineid-rapp-requester = { path = "core/crates/rapp-requester" }
 refineid-remote = { path = "core/crates/remote" }
+refineid-scs = { path = "core/crates/scs" }
 refineid-sign = { path = "core/crates/sign" }
 
 getrandom = "0.4"

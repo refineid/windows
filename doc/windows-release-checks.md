@@ -140,7 +140,7 @@ the signature verdict. Never use a test root to obtain a positive result.
 | Verification | Check signed PDF, ASiC-E and BDOC files against valid, changed and inconclusive cases. Exercise a cold cache, cached lists, expired lists and an offline run. An inconclusive result must never appear valid. |
 | Local cards and NFC | Test direct PC/SC from the app before installing the MSI. With the MSI installed, prove the personal CAN handoff to the minidriver, PACE, browser authentication, signing and card removal. Never persist an organizational CAN. Test an empty reader, Windows Hello alone and an unactivated card. |
 | Remote Reader (RAPP) | Pair a real phone, approve and decline requests, authenticate and sign, then disconnect, reconnect and unpair. Exercise LAN and Bluetooth separately. When the same document is present locally and on the phone, confirm that changing the source invalidates an outstanding operation. |
-| Signature Creation Service (SCS) | The [Core protocol](../core/crates/scs/src/lib.rs) needs a Windows host. Bind TLS to loopback, manage the local certificate and key through install and removal, and connect consent and signing to Core's document registry. Test version discovery, signing, origin mismatch, denial, replay and card removal. |
+| Signature Creation Service (SCS) | Run the [local reader checks](#scs) on both architectures. Check removal of the user key and trust entry, including package removal, before Store release. |
 | Browser integration | Test Edge, Chrome and Firefox after insert, swap and reader reconnection. Record the Firefox OS certificate bridge and PKCS#11 paths separately. Include first use on a preloaded page and retry on the same connection. |
 | Driver setup | Follow the [distribution checks](store-and-driver-distribution.md). Test missing, unrelated and unreadable registrations. Verify correct native architecture, offline/cancel behavior, upgrade with Firefox open, automatic watcher recovery and clean uninstall. |
 
@@ -148,15 +148,38 @@ Keep PINs, PUK and CAN on the device holding the card. Route operations
 through Core's document model. An installed module and a physical reader
 are setup information only. They do not prove a document can authenticate.
 
-## SCS settings when a Windows host is available
+## SCS
 
-Use a native Settings card and ToggleSwitch. Start with SCS off. The
-setting and the operational state are different. Report running only
-once the loopback listener and the signing backend are ready. If startup
-fails, expose the error and a retry. Turning SCS off must close the
-listener and cancel outstanding consent requests. Verify the stopped,
-running, busy and failure states, including after relaunch. Keep the
-version in About. Do not present an enabled switch without a host.
+The WinUI process hosts [Core SCS](../core/crates/scs/src/lib.rs) on
+`https://127.0.0.1:53952`. The current user's non-exportable CNG server
+key holds the public certificate pair. Core discards the issuing key.
+Closing the app stops the listener. Restart restores the setting only
+with the saved key and trusted issuer. If trust was revoked or the leaf
+expired, switch off and enable again to provision a new identity.
+Uninstall cleanup remains a release check. Turn SCS off before removing
+a development build.
+
+With SCS off, run `dotnet run --project tests/ScsLoopback -- <desktop>`
+on Windows with the native build directory. This exercises the real
+DLL with a disposable key and client-only trust. It needs no card.
+Run `cargo test --manifest-path core/Cargo.toml -p refineid-scs --locked`
+for protocol checks including transaction replay.
+
+For [live acceptance](windows-development.md) use a matched build.
+
+1. Confirm off on a clean profile. Cancel enable. Check that the port
+   stays closed. With the port busy expect a localized failure and retry.
+2. Enable, approve the dedicated localhost issuer for this account,
+   check `GET /version`, then close and reopen the app. Check discovery
+   again without another trust prompt.
+3. Use a single activated local FINEID card. Request an origin-bound
+   authentication challenge and then a known test document with
+   `nonRepudiation`. Verify PIN1 and PIN2 respectively, each response
+   against its own leaf and the exact message. Keep PINs in RefineID.
+4. Refuse a request. Remove and reinsert the card during another prompt.
+   Neither may return a signature. Closing the app must cancel consent.
+   Disabling must release the port and remove the exact issuer and key.
+   Restart and confirm off.
 
 ## Notifications
 

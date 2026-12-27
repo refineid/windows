@@ -576,4 +576,64 @@
   <data name="VerifyUnavailable" xml:space="preserve">
     <value>Inte tillgänglig</value>
   </data>
+  <data name="SettingsButton.AutomationProperties.Name" xml:space="preserve">
+    <value>Inställningar</value>
+  </data>
+  <data name="SettingsButton.ToolTipService.ToolTip" xml:space="preserve">
+    <value>Inställningar</value>
+  </data>
+  <data name="SettingsTitle.Text" xml:space="preserve">
+    <value>Inställningar</value>
+  </data>
+  <data name="AboutRefineID.Header" xml:space="preserve">
+    <value>Om RefineID</value>
+  </data>
+  <data name="ScsToggle.Header" xml:space="preserve">
+    <value>Signeringstjänst (SCS)</value>
+  </data>
+  <data name="ScsToggle.OffContent" xml:space="preserve">
+    <value>Av</value>
+  </data>
+  <data name="ScsRunning" xml:space="preserve">
+    <value>Körs</value>
+  </data>
+  <data name="ScsStopped" xml:space="preserve">
+    <value>Stoppad</value>
+  </data>
+  <data name="RetryScsButton.Content" xml:space="preserve">
+    <value>Försök igen</value>
+  </data>
+  <data name="ScsService" xml:space="preserve">
+    <value>Aktivera SCS?</value>
+  </data>
+  <data name="ScsTrust" xml:space="preserve">
+    <value>Webbplatser kan begära underskrifter när RefineID är öppet. Windows ber dig att lita på ett lokalt certifikat för det här kontot.</value>
+  </data>
+  <data name="ScsEnable" xml:space="preserve">
+    <value>Aktivera</value>
+  </data>
+  <data name="ScsPortBusy" xml:space="preserve">
+    <value>En annan tjänst använder SCS-porten.</value>
+  </data>
+  <data name="ScsRemoveFailed" xml:space="preserve">
+    <value>SCS stoppades. Det lokala certifikatet eller nyckeln kunde inte tas bort.</value>
+  </data>
+  <data name="ScsStartFailed" xml:space="preserve">
+    <value>SCS kunde inte starta. Kontrollera det lokala certifikatet.</value>
+  </data>
+  <data name="ScsDigest" xml:space="preserve">
+    <value>SHA-2-kontrollsumma</value>
+  </data>
+  <data name="ScsHandshake" xml:space="preserve">
+    <value>Godkänn en signeringssession</value>
+  </data>
+  <data name="ScsSignature" xml:space="preserve">
+    <value>Begäran om underskrift</value>
+  </data>
+  <data name="ScsAuthenticate" xml:space="preserve">
+    <value>Identifiera dig</value>
+  </data>
+  <data name="ScsSign" xml:space="preserve">
+    <value>Skriv under</value>
+  </data>
 </root>

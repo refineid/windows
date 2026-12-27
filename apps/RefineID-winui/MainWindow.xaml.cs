@@ -100,6 +100,7 @@ internal sealed partial class MainWindow : Window
 
         this.RootFrame.Navigated += this.OnNavigated;
         this.RootFrame.Navigate(typeof(MainPage));
+        this.InitializeScs();
 #if DEBUG
         Microsoft.UI.Xaml.Input.KeyboardAccelerator showErrors = new()
         {

@@ -576,4 +576,64 @@
   <data name="VerifyUnavailable" xml:space="preserve">
     <value>Pole saadaval</value>
   </data>
+  <data name="SettingsButton.AutomationProperties.Name" xml:space="preserve">
+    <value>Seaded</value>
+  </data>
+  <data name="SettingsButton.ToolTipService.ToolTip" xml:space="preserve">
+    <value>Seaded</value>
+  </data>
+  <data name="SettingsTitle.Text" xml:space="preserve">
+    <value>Seaded</value>
+  </data>
+  <data name="AboutRefineID.Header" xml:space="preserve">
+    <value>Teave RefineID kohta</value>
+  </data>
+  <data name="ScsToggle.Header" xml:space="preserve">
+    <value>Allkirjastamisteenus (SCS)</value>
+  </data>
+  <data name="ScsToggle.OffContent" xml:space="preserve">
+    <value>Väljas</value>
+  </data>
+  <data name="ScsRunning" xml:space="preserve">
+    <value>Töötab</value>
+  </data>
+  <data name="ScsStopped" xml:space="preserve">
+    <value>Peatatud</value>
+  </data>
+  <data name="RetryScsButton.Content" xml:space="preserve">
+    <value>Proovi uuesti</value>
+  </data>
+  <data name="ScsService" xml:space="preserve">
+    <value>Kas lubada SCS?</value>
+  </data>
+  <data name="ScsTrust" xml:space="preserve">
+    <value>Veebisaidid saavad küsida allkirju, kui RefineID on avatud. Windows küsib luba usaldada selle kasutaja kohalikku sertifikaati.</value>
+  </data>
+  <data name="ScsEnable" xml:space="preserve">
+    <value>Luba</value>
+  </data>
+  <data name="ScsPortBusy" xml:space="preserve">
+    <value>Teine teenus kasutab SCS-i porti.</value>
+  </data>
+  <data name="ScsRemoveFailed" xml:space="preserve">
+    <value>SCS peatati. Kohaliku sertifikaadi või võtme eemaldamine nurjus.</value>
+  </data>
+  <data name="ScsStartFailed" xml:space="preserve">
+    <value>SCS-i käivitamine nurjus. Kontrolli kohalikku sertifikaati.</value>
+  </data>
+  <data name="ScsDigest" xml:space="preserve">
+    <value>SHA-2 räsi</value>
+  </data>
+  <data name="ScsHandshake" xml:space="preserve">
+    <value>Kinnita allkirjastamise seanss</value>
+  </data>
+  <data name="ScsSignature" xml:space="preserve">
+    <value>Allkirjastamistaotlus</value>
+  </data>
+  <data name="ScsAuthenticate" xml:space="preserve">
+    <value>Tuvasta end</value>
+  </data>
+  <data name="ScsSign" xml:space="preserve">
+    <value>Allkirjasta</value>
+  </data>
 </root>

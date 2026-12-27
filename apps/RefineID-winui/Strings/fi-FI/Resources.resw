@@ -576,4 +576,64 @@
   <data name="VerifyUnavailable" xml:space="preserve">
     <value>Ei saatavilla</value>
   </data>
+  <data name="SettingsButton.AutomationProperties.Name" xml:space="preserve">
+    <value>Asetukset</value>
+  </data>
+  <data name="SettingsButton.ToolTipService.ToolTip" xml:space="preserve">
+    <value>Asetukset</value>
+  </data>
+  <data name="SettingsTitle.Text" xml:space="preserve">
+    <value>Asetukset</value>
+  </data>
+  <data name="AboutRefineID.Header" xml:space="preserve">
+    <value>Tietoja RefineID:stä</value>
+  </data>
+  <data name="ScsToggle.Header" xml:space="preserve">
+    <value>Allekirjoituspalvelu (SCS)</value>
+  </data>
+  <data name="ScsToggle.OffContent" xml:space="preserve">
+    <value>Ei käytössä</value>
+  </data>
+  <data name="ScsRunning" xml:space="preserve">
+    <value>Käynnissä</value>
+  </data>
+  <data name="ScsStopped" xml:space="preserve">
+    <value>Pysäytetty</value>
+  </data>
+  <data name="RetryScsButton.Content" xml:space="preserve">
+    <value>Yritä uudelleen</value>
+  </data>
+  <data name="ScsService" xml:space="preserve">
+    <value>Otetaanko SCS käyttöön?</value>
+  </data>
+  <data name="ScsTrust" xml:space="preserve">
+    <value>Verkkosivut voivat pyytää allekirjoituksia, kun RefineID on auki. Windows pyytää lupaa luottaa paikalliseen varmenteeseen tällä käyttäjätilillä.</value>
+  </data>
+  <data name="ScsEnable" xml:space="preserve">
+    <value>Ota käyttöön</value>
+  </data>
+  <data name="ScsPortBusy" xml:space="preserve">
+    <value>Toinen palvelu käyttää SCS-porttia.</value>
+  </data>
+  <data name="ScsRemoveFailed" xml:space="preserve">
+    <value>SCS pysähtyi. Paikallisen varmenteen tai avaimen poisto epäonnistui.</value>
+  </data>
+  <data name="ScsStartFailed" xml:space="preserve">
+    <value>SCS ei käynnistynyt. Tarkista paikallinen varmenne.</value>
+  </data>
+  <data name="ScsDigest" xml:space="preserve">
+    <value>SHA-2-tiiviste</value>
+  </data>
+  <data name="ScsHandshake" xml:space="preserve">
+    <value>Hyväksy allekirjoitusistunto</value>
+  </data>
+  <data name="ScsSignature" xml:space="preserve">
+    <value>Allekirjoituspyyntö</value>
+  </data>
+  <data name="ScsAuthenticate" xml:space="preserve">
+    <value>Tunnistaudu</value>
+  </data>
+  <data name="ScsSign" xml:space="preserve">
+    <value>Allekirjoita</value>
+  </data>
 </root>

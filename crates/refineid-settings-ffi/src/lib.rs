@@ -14,6 +14,7 @@
 )]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod scs;
 mod verification;
 
 use core::ffi::c_char;
