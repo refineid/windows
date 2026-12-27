@@ -1,0 +1,158 @@
+# Windows 11 development and live tests
+
+Use a native Windows desktop session for the target CPU. Work in a local
+NTFS checkout. Keep private keys, browsers, the build tree and test
+credentials off VM shared folders.
+
+## Prepare a machine
+
+1. Follow [Toolchain](toolchain.md#windows) for Git, a recursive clone,
+   Visual Studio, Rust, .NET, Python, the SDK and the repository hooks.
+   Install PowerShell 7 with `winget install --id Microsoft.PowerShell --exact`.
+   Reopen the terminal and run `pwsh`. Use a standard desktop session.
+   The machine-wide installers may need local elevation.
+2. Run `git submodule update --init --checkout core` in each new
+   [worktree](process/agent-worktrees.md). Check `git submodule status core`.
+   A leading `+` means the checkout differs from the pinned Core commit.
+   Update the pin deliberately when changing protocols.
+3. Confirm `rustc -vV`, `rustup target list --installed`, `dotnet --list-sdks`,
+   `dotnet tool restore` and `git config --get core.hooksPath`. The hooks
+   live in `git/hook`. Native MSVC tools must match the host even when
+   cross-compiling. Test ARM64 on ARM64 and x64 on x64.
+
+## GitHub and signed commits
+
+Use a separate key per VM. In an elevated PowerShell, enable the Windows
+OpenSSH agent once if it is disabled. Other processes running as this
+user can ask the agent to sign.
+
+```powershell
+Set-Service -Name ssh-agent -StartupType Automatic
+Start-Service ssh-agent
+```
+
+Back in the normal desktop session, generate a passphrase-protected
+project key only if the machine has none. Use the Windows OpenSSH tools
+consistently, including from Git for Windows.
+
+```powershell
+$ssh = "$env:WINDIR\System32\OpenSSH"
+$key = "$HOME\.ssh\id_ecdsa_refineid"
+New-Item -ItemType Directory -Force "$HOME\.ssh" | Out-Null
+& "$ssh\ssh-keygen.exe" -t ecdsa -b 384 -C "refineid-$env:COMPUTERNAME" -f $key
+& "$ssh\ssh-add.exe" $key
+& "$ssh\ssh-add.exe" -l
+Get-Content -LiteralPath "$key.pub"
+```
+
+[Add the public key to the project GitHub account twice](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account),
+once for authentication and once for signing. Keep the private key local.
+Use a repository-specific configuration to leave work accounts alone.
+
+```powershell
+git config --local core.sshCommand 'C:/Windows/System32/OpenSSH/ssh.exe -o IdentitiesOnly=yes -i ~/.ssh/id_ecdsa_refineid'
+git config --local gpg.format ssh
+git config --local gpg.ssh.program "$ssh\ssh-keygen.exe"
+git config --local user.signingkey "$key.pub"
+git config --local commit.gpgsign true
+git remote set-url origin git@github.com:refineid/windows.git
+& "$ssh\ssh.exe" -T -o IdentitiesOnly=yes -i $key git@github.com
+git ls-remote origin HEAD
+```
+
+On first connection check [GitHub's host fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
+Check which account GitHub greets. Check `git var GIT_AUTHOR_IDENT`
+against the repository's `git/hook/pre-commit` policy before committing.
+A contributor using a different identity should use their own fork.
+Use `git commit -S`. After pushing, verify the signature with
+`gh api "repos/refineid/windows/commits/$(git rev-parse HEAD)" --jq .commit.verification.verified`.
+
+GitHub CLI uses separate API credentials. Run `gh auth login --hostname github.com --web --git-protocol ssh --skip-ssh-key`
+and check `gh api user --jq .login` before opening a PR. Switch accounts
+with `gh auth switch` if necessary. Request `gh auth refresh -h github.com -s workflow`
+when editing workflows requires it. After reboot, repeat the agent list,
+remote lookup and CLI account check.
+
+For an optional remote test VM, verify its SSH host fingerprint on its
+console first. The default Windows OpenSSH server reads administrators'
+public keys from `%ProgramData%\ssh\administrators_authorized_keys`.
+That file is shared by administrators. Follow
+[Microsoft's key and ACL instructions](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement).
+Use the signed-in desktop for user certificate, pairing and browser tests.
+An SSH session has a different session ID.
+
+## Deploy one matching build
+
+From the target VM's worktree, use a fresh destination. The desktop and
+the unsigned test MSI share a UTC version. This is a local development
+build. It does not publish to the Store.
+
+```powershell
+$bundle = Join-Path $env:TEMP ("RefineID-" + [guid]::NewGuid())
+./scripts/build-dev.ps1 -Destination $bundle
+$msi = Get-ChildItem -LiteralPath $bundle -Filter '*.msi' -File
+$desktop = Join-Path $bundle 'Desktop'
+$install = Start-Process msiexec.exe -Verb RunAs -Wait -PassThru -ArgumentList (
+    '/i "{0}" /qn /norestart' -f $msi.FullName)
+if ($install.ExitCode -ne 0) { throw "MSI returned $($install.ExitCode)" }
+$app = ./scripts/install-dev-app.ps1 -Source $desktop
+Start-Process -FilePath $app
+```
+
+The installer can leave an open browser using its previous DLL. Let
+the user finish their work. Before testing the new build, wait for
+watcher handoff and fully exit and reopen any affected browser.
+No reboot or forced browser shutdown is part of this procedure.
+
+With the desktop and browser open, run the matching check **before**
+asking anyone to authenticate. Use the second command for Firefox with
+the RefineID PKCS#11 module.
+
+```powershell
+./scripts/install-dev-app.ps1 -Source $desktop -VerifyOnly
+./scripts/install-dev-app.ps1 -Source $desktop -VerifyOnly -RequireFirefoxModule
+```
+
+A failure stops acceptance. The check compares all installed desktop
+files to the source, checks for one running managed app and one watcher,
+and compares all three driver files to the native MSI by SHA-256. It
+checks Windows' [mapped file names](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)
+for the watcher and RefineID modules loaded by Firefox, Edge and Chrome
+in this session. A version read from disk alone can describe the replacement
+while a process is still running the old file. A browser may load the
+minidriver only during use. Repeat the check after the attempt.
+
+For driver-only work run `./scripts/check-dev-drivers.ps1 -Package $msi.FullName`.
+For screenshots or UI-only work, `-AppOnly` deploys a standalone desktop
+without proving driver readiness. Keep the trusted inputs until testing
+finishes. The check establishes agreement with that build, not whether
+GitHub has a newer commit. Fetch and check the intended revision first.
+
+## Readers, browsers and phones
+
+- **USB**. Connect the physical reader directly to the Windows guest in
+  Parallels or Fusion. For a driver test in Fusion choose the physical
+  device instead of the shared smart-card reader. Check
+  `Get-PnpDevice -Class SmartCardReader -PresentOnly` and
+  `Get-Service SCardSvr,CertPropSvc`. Windows Hello alone does not prove a
+  physical card is present. If a reader reports empty after a USB write
+  timeout, inspect the Windows System log. Power-cycling the reader and
+  assigning it back to the guest restored it in the ARM64 lab.
+- **Browser path**. [Firefox setup](../README.md#native-arm64-firefox)
+  covers the native module. Recheck registration after Firefox Refresh.
+  On x64 we tested Firefox's Windows certificate bridge without a separate
+  module. Record which path you tested. Edge and Chrome use Windows.
+- **RAPP**. Keep the phone app available on the same network. Reuse
+  the saved pairing. A certificate chooser can appear before the phone
+  receives a request. Check the browser DLL, watcher and phone protocol
+  before trying to pair again. For NFC, follow the phone's prompt.
+  Never record a pairing code, PIN, PUK, CAN, certificate or holder data.
+- **Acceptance**. Start with a ready card and a fresh private session
+  at [DVV](https://dvv.fineid.fi/en/authentication). Record the browser,
+  CPU, versions, local or phone reader, whether a prompt appeared and the
+  actual result. A prompt alone is insufficient. Stop on a PIN warning.
+  Test a card swap, a click before publication and a full USB reattach
+  separately. A failed page can keep failing on the same connection.
+  Compare a fresh session or the [loopback test](../tests/BrowserTls/README.md)
+  before changing trust or clearing a profile. No permanent test root
+  is needed for the DVV checks we ran.

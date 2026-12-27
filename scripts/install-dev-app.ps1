@@ -3,7 +3,12 @@
 #requires -Version 7.3
 # Install one trusted, unpackaged WinUI build for this developer.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Source)
+param(
+    [Parameter(Mandatory)][string]$Source,
+    [switch]$VerifyOnly,
+    [switch]$RequireFirefoxModule,
+    [switch]$AppOnly
+)
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Run this on Windows.' }
@@ -26,6 +31,18 @@ foreach ($file in $required) {
 $deps = Get-Content -LiteralPath (Join-Path $sourcePath 'RefineID.deps.json') -Raw | ConvertFrom-Json
 $cpu = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
 if ($deps.runtimeTarget.name -notlike "*/win-$cpu") { throw "Expected a native Windows $cpu build." }
+
+if ($AppOnly) {
+    if ($VerifyOnly -or $RequireFirefoxModule) { throw 'App-only deployment cannot verify a live test.' }
+    Write-Warning 'App only. Drivers and running processes are unverified. Do not use for hardware acceptance.'
+} else {
+    $version = [version](Get-Item -LiteralPath (Join-Path $sourcePath 'RefineID.dll')).VersionInfo.FileVersion
+    $package = Join-Path (Split-Path $sourcePath) "RefineID.CardDriver-$version-$cpu.msi"
+    if (!(Test-Path -LiteralPath $package -PathType Leaf)) {
+        throw "Missing $version MSI next to the desktop folder. Run scripts/build-dev.ps1 for live testing."
+    }
+    & "$PSScriptRoot/check-dev-drivers.ps1" -Package $package -RequireFirefoxModule:$RequireFirefoxModule
+}
 
 function Assert-PlainDirectory([string]$Path) {
     $dir = Get-Item -LiteralPath $Path -Force
@@ -72,6 +89,23 @@ foreach ($path in @((Split-Path $root), $root)) {
 }
 $lock = [IO.File]::Open((Join-Path $root 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
+    $exe = Join-Path $current 'RefineID.exe'
+    $inventory = @(Get-Inventory $sourcePath)
+    if ($VerifyOnly) {
+        Assert-ManagedBuild $current
+        if (Compare-Object $inventory @(Get-Inventory $current) -CaseSensitive) {
+            throw 'The installed desktop differs from the intended build.'
+        }
+        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $running = @(Get-Process RefineID -ErrorAction SilentlyContinue | Where-Object SessionId -EQ $session)
+        if ($running.Count -ne 1 -or $running[0].Path -ne $exe -or
+            ![RefineID.LoadedImage]::Matches($running[0].Id, $running[0].MainModule.BaseAddress, $exe)) {
+            throw 'Expected only the managed development app running in this session.'
+        }
+        Write-Host "Verified running desktop $version against all $($inventory.Count) source files."
+        return
+    }
+
     if ((Test-Path -LiteralPath $previous) -and -not (Test-Path -LiteralPath $current)) {
         Assert-ManagedBuild $previous
         Move-Item -LiteralPath $previous -Destination $current
@@ -82,12 +116,10 @@ try {
         Assert-ManagedBuild $next
         Remove-Item -LiteralPath $next -Recurse -Force
     }
-    $inventory = @(Get-Inventory $sourcePath)
     if (Test-Path -LiteralPath (Join-Path $sourcePath $manifest)) { throw 'Use the original build as input.' }
     Copy-Item -LiteralPath $sourcePath -Destination $next -Recurse -Force
     $inventory | Set-Content -LiteralPath (Join-Path $next $manifest)
     Assert-ManagedBuild $next
-    $exe = Join-Path $current 'RefineID.exe'
     $closeTimeout = [TimeSpan]::FromSeconds(10)
     foreach ($app in Get-Process -Name RefineID -ErrorAction SilentlyContinue) {
         if ($app.Path -eq $exe -and -not ($app.CloseMainWindow() -and $app.WaitForExit([int]$closeTimeout.TotalMilliseconds))) {
@@ -105,6 +137,7 @@ try {
         throw
     }
     Remove-PreviousBuild
+    Assert-ManagedBuild $current
     $exe
 } finally {
     $lock.Dispose()

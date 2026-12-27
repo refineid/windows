@@ -182,6 +182,9 @@ before a public end-user release.
 
 ## Build
 
+Start with [Windows 11 development and live tests](doc/windows-development.md)
+for VM setup, GitHub access, signed commits and checking what is running.
+
 Requirements:
 
 - Windows 11;
@@ -298,11 +301,16 @@ and run `RefineID.exe` with Windows App Runtime 2 installed. The desktop
 app uses the same Release configuration, build time and native bridges as
 the Store candidate. It runs unpackaged and does not install drivers.
 
-For repeated desktop testing, pass a trusted, unpacked build folder to
-PowerShell 7.3 or later. Run the returned executable after each update.
+For card or phone tests, [build the matching desktop and driver
+package](doc/windows-development.md#deploy-one-matching-build). The
+development installer checks the driver files and running processes by
+default. Use `-VerifyOnly` before testing.
+
+For standalone UI work with no hardware acceptance, use PowerShell 7.3
+or later and a trusted, unpacked build folder.
 
 ```powershell
-$app = ./scripts/install-dev-app.ps1 -Source .\desktop-build
+$app = ./scripts/install-dev-app.ps1 -Source .\desktop-build -AppOnly
 & $app
 ```
 
