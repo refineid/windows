@@ -10,7 +10,7 @@ on:
     paths:
       - .github/workflows/store.yml
       - scripts/*store*
-      - tools/StoreScreenshots/**
+      - tests/StoreScreenshots/**
       - scripts/app-package.ps1
 
 permissions:
@@ -101,9 +101,17 @@ jobs:
           compression-level: 0
           overwrite: true
 
+      - name: Compile the screenshot host against the desktop app
+        run: |
+          dotnet build tests/StoreScreenshots -c Release -r win-${{ matrix.arch }} `
+            "-p:PackageRoot=$env:RUNNER_TEMP\desktop" -o "$env:RUNNER_TEMP\capture-host"
+
   package-check:
     name: Kit package checks ${{ matrix.arch }}
     needs: store
+    # Check every uploaded candidate even if desktop tooling later failed.
+    # A missing candidate will fail its own download step.
+    if: ${{ !cancelled() && needs.store.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
