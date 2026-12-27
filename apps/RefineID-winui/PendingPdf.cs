@@ -93,6 +93,7 @@ internal sealed class PendingPdf : IDisposable
         folder.HandOff();
     }
 
+    internal bool Development { get; init; }
     internal string Source { get; }
     internal string SuggestedPath { get; }
 

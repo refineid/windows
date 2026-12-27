@@ -130,6 +130,31 @@ internal static partial class LocalCardService
         return new VerifiedFile(Path.GetFileName(path), report);
     }
 
+    /// <summary>Hand off only a complete, verified PDF to the picker.</summary>
+    internal static PendingPdf? SignPdf(
+        string path,
+        byte[]? pinBytes,
+        string? reader,
+        string? expectedSerial,
+        PhoneSelection? phone
+    )
+    {
+        using PdfStagingFolder folder = new();
+        DocumentSignReport report = SignDocuments(
+            new SigningBatch([path], phone, folder),
+            pinBytes,
+            string.Empty,
+            reader,
+            expectedSerial
+        );
+        return report.Verified
+            ? new PendingPdf(folder, path, report.OutputPath, report.OutputLength)
+            {
+                Development = !string.IsNullOrEmpty(report.DevelopmentBuild),
+            }
+            : null;
+    }
+
     /// <summary>
     /// Signs one document (PDF or ASiC-E) or packages multiple documents into one
     /// ASiC-E container, optionally binding the transaction to a specific reader

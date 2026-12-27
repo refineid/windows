@@ -1490,37 +1490,26 @@ internal sealed partial class MainPage : Page
             }
             else
             {
-                List<(PendingPdf Pdf, bool Development)> pending = [];
+                List<PendingPdf> pending = [];
                 try
                 {
                     foreach (string pdf in targets)
                     {
                         try
                         {
-                            using PdfStagingFolder folder = new();
-                            DocumentSignReport report = await Task.Run(() =>
-                                    LocalCardService.SignDocuments(
-                                        new SigningBatch([pdf], phone, folder),
+                            PendingPdf? completed = await Task.Run(() =>
+                                    LocalCardService.SignPdf(
+                                        pdf,
                                         enteredPinBytes,
-                                        string.Empty,
                                         boundReader,
-                                        boundSerial
+                                        boundSerial,
+                                        phone
                                     )
                                 )
                                 .ConfigureAwait(true);
-                            if (report.Verified)
+                            if (completed is not null)
                             {
-                                pending.Add(
-                                    (
-                                        new PendingPdf(
-                                            folder,
-                                            pdf,
-                                            report.OutputPath,
-                                            report.OutputLength
-                                        ),
-                                        !string.IsNullOrEmpty(report.DevelopmentBuild)
-                                    )
-                                );
+                                pending.Add(completed);
                             }
                             else
                             {
@@ -1566,7 +1555,7 @@ internal sealed partial class MainPage : Page
                         CryptographicOperations.ZeroMemory(enteredPinBytes);
                         enteredPinBytes = null;
                     }
-                    foreach ((PendingPdf completed, bool development) in pending)
+                    foreach (PendingPdf completed in pending)
                     {
                         try
                         {
@@ -1577,7 +1566,7 @@ internal sealed partial class MainPage : Page
                             {
                                 signedPaths.Add(completed.Source);
                                 signedOutputs.Add(saved);
-                                anyDevelopmentBuild |= development;
+                                anyDevelopmentBuild |= completed.Development;
                             }
                         }
                         catch (Exception error)
@@ -1597,7 +1586,7 @@ internal sealed partial class MainPage : Page
                 {
                     foreach (var item in pending)
                     {
-                        item.Pdf.Dispose();
+                        item.Dispose();
                     }
                 }
             }
