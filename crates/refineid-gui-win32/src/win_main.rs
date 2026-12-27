@@ -66,7 +66,7 @@ use refineid_doc_sign::service::SignReport;
 use refineid_pkcs15::ChipSerial;
 use refineid_windows_doc_sign::phone::{SigningSource, current_source};
 use refineid_windows_doc_sign::sign::{
-    DocumentSignError, DocumentSignRequest, ReaderSignError, sign,
+    DocumentOutput, DocumentSignError, DocumentSignRequest, ReaderSignError, sign,
 };
 use refineid_windows_doc_sign::verify::{render, verify_file};
 
@@ -1986,9 +1986,8 @@ fn run_signing_batch(
     };
     let request = DocumentSignRequest {
         input: first,
-        pdf_staging: None,
         additional_inputs: additional,
-        format,
+        output: DocumentOutput::BesideSource(format),
         reason: None,
         stamp_language: language,
         reader_filter: if is_reader { active_reader } else { None },

@@ -44,7 +44,7 @@ use refineid_windows_credential_store::{
 };
 use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, displayed_source};
 use refineid_windows_doc_sign::sign::{
-    DocumentSignError, DocumentSignRequest, PdfStagingFolder, sign,
+    DocumentOutput, DocumentSignError, DocumentSignRequest, PdfStagingFolder, sign,
 };
 use refineid_windows_doc_sign::verify::verify_file;
 use refineid_windows_driver_probe::{self, LocalCardSupport};
@@ -502,9 +502,8 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
         unsafe {
             sign_documents_inner(
                 vec![input],
-                None,
                 SigningSource::Reader,
-                format,
+                DocumentOutput::BesideSource(format),
                 language,
                 pin,
                 pin_length,
@@ -533,18 +532,15 @@ struct PhoneSelection {
     authentication: [u8; refineid_rapp::CERTIFICATE_FINGERPRINT_SIZE],
 }
 
-fn staging_folder(
-    format: Format,
-    folder: Option<String>,
-) -> Result<Option<PdfStagingFolder>, ApiFailure> {
+fn batch_output(format: Format, folder: Option<String>) -> Result<DocumentOutput, ApiFailure> {
     let invalid = || ApiFailure::new("invalid_paths", "Invalid PDF staging folder.");
     match (format, folder) {
         (Format::Pades, Some(path)) if path.len() <= MAX_PATH_BYTES => {
             PdfStagingFolder::new(PathBuf::from(path))
-                .map(Some)
+                .map(DocumentOutput::StagedPdf)
                 .ok_or_else(invalid)
         }
-        (Format::AsicECades, None) => Ok(None),
+        (Format::AsicECades, None) => Ok(DocumentOutput::BesideSource(format)),
         _ => Err(invalid()),
     }
 }
@@ -595,7 +591,7 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
         } = serde_json::from_str::<SigningBatch>(&raw_paths)
             .map_err(|_| ApiFailure::new("invalid_paths", "Invalid document selection."))?;
         let format = parse_format(format)?;
-        let pdf_staging = staging_folder(format, pdf_folder)?;
+        let output = batch_output(format, pdf_folder)?;
         if path_strings.is_empty() {
             return Err(ApiFailure::new(
                 "empty_input",
@@ -657,9 +653,8 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
         unsafe {
             sign_documents_inner(
                 paths,
-                pdf_staging,
                 source,
-                format,
+                output,
                 language,
                 pin,
                 pin_length,
@@ -682,9 +677,8 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
 )]
 unsafe fn sign_documents_inner(
     mut paths: Vec<PathBuf>,
-    pdf_staging: Option<PdfStagingFolder>,
     source: SigningSource,
-    format: Format,
+    output: DocumentOutput,
     language: u16,
     pin: *const u8,
     pin_length: usize,
@@ -698,7 +692,7 @@ unsafe fn sign_documents_inner(
             "Choose at least one file first.",
         ));
     }
-    if format == Format::Pades && (paths.len() > 1 || !is_pdf(&paths[0])) {
+    if output.format() == Format::Pades && (paths.len() > 1 || !is_pdf(&paths[0])) {
         return Err(ApiFailure::new(
             "not_pdf",
             "A PDF signature needs a .pdf file; other files go into a container.",
@@ -732,9 +726,8 @@ unsafe fn sign_documents_inner(
     let input = paths.remove(0);
     let request = DocumentSignRequest {
         input,
-        pdf_staging,
+        output,
         additional_inputs: paths,
-        format,
         reason,
         stamp_language: StampLanguage::for_windows_language(language),
         reader_filter,
@@ -1548,11 +1541,11 @@ mod tests {
     #[test]
     fn only_a_pdf_can_request_staging_and_it_cannot_silently_save_beside_the_input() {
         let folder = || Some(std::env::temp_dir().to_string_lossy().into_owned());
-        assert!(super::staging_folder(Format::Pades, folder()).is_ok());
-        assert!(super::staging_folder(Format::Pades, None).is_err());
-        assert!(super::staging_folder(Format::Pades, Some("relative".into())).is_err());
-        assert!(super::staging_folder(Format::AsicECades, folder()).is_err());
-        assert!(super::staging_folder(Format::AsicECades, None).is_ok());
+        assert!(super::batch_output(Format::Pades, folder()).is_ok());
+        assert!(super::batch_output(Format::Pades, None).is_err());
+        assert!(super::batch_output(Format::Pades, Some("relative".into())).is_err());
+        assert!(super::batch_output(Format::AsicECades, folder()).is_err());
+        assert!(super::batch_output(Format::AsicECades, None).is_ok());
     }
 
     #[test]

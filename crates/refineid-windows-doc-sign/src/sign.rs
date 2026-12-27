@@ -104,7 +104,32 @@ impl PdfStagingFolder {
     }
 
     fn location(&self, input: &std::path::Path) -> PathBuf {
-        self.0.join(input.file_name().unwrap_or_default())
+        // Even an unreadable input with no basename must stay under this folder.
+        self.0.join(
+            input
+                .file_name()
+                .unwrap_or_else(|| std::ffi::OsStr::new("document.pdf")),
+        )
+    }
+}
+
+/// Only PDFs have an intermediate, user-selectable destination.
+#[derive(Debug)]
+pub enum DocumentOutput {
+    /// Write Core's timestamped name next to the first input.
+    BesideSource(Format),
+    /// Return a completed PDF to the desktop save dialog.
+    StagedPdf(PdfStagingFolder),
+}
+
+impl DocumentOutput {
+    /// The format to sign, determined by the output choice.
+    #[must_use]
+    pub const fn format(&self) -> Format {
+        match self {
+            Self::BesideSource(format) => *format,
+            Self::StagedPdf(_) => Format::Pades,
+        }
     }
 }
 
@@ -114,13 +139,11 @@ impl PdfStagingFolder {
 pub struct DocumentSignRequest {
     /// The primary file to sign.
     pub input: PathBuf,
-    /// A pending PDF that awaits the platform's Save As dialog.
-    pub pdf_staging: Option<PdfStagingFolder>,
     /// Additional files packaged into the same `ASiC-E` container (`PAdES`
     /// signs one PDF per request).
     pub additional_inputs: Vec<PathBuf>,
     /// The signed PDF with its seal, or an `ASiC-E` container.
-    pub format: Format,
+    pub output: DocumentOutput,
     /// The reason recorded in a PDF signature, when the user gave one.
     pub reason: Option<String>,
     /// The language of the seal on a PDF: the user's interface language.
@@ -273,14 +296,15 @@ fn sign_unreported(
 
     let (now, anchors) = prepare(source);
     let mut all_inputs = Vec::with_capacity(1 + request.additional_inputs.len());
-    all_inputs.push(request.pdf_staging.as_ref().map_or_else(
-        || request.input.clone(),
-        |folder| folder.location(&request.input),
-    ));
+    let format = request.output.format();
+    all_inputs.push(match request.output {
+        DocumentOutput::BesideSource(_) => request.input.clone(),
+        DocumentOutput::StagedPdf(folder) => folder.location(&request.input),
+    });
     all_inputs.extend(request.additional_inputs.iter().cloned());
-    let output = SignOutput::SignedName(PendingSignedName::new(all_inputs, request.format, now));
+    let output = SignOutput::SignedName(PendingSignedName::new(all_inputs, format, now));
     let mut document = document_request(
-        request.format,
+        format,
         request.reason,
         request.stamp_language,
         signing_time_at(now),
@@ -480,9 +504,8 @@ mod tests {
         {
             let request = DocumentSignRequest {
                 input: PathBuf::from("sample.pdf"),
-                pdf_staging: None,
                 additional_inputs: Vec::new(),
-                format: Format::Pades,
+                output: DocumentOutput::BesideSource(Format::Pades),
                 reason: None,
                 stamp_language: StampLanguage::for_windows_language(FINNISH_FINLAND),
                 reader_filter,

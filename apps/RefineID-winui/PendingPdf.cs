@@ -12,11 +12,33 @@ internal sealed class PdfStagingFolder : IDisposable
 
     internal string Location => this.folder.FullName;
 
+    private bool handedOff;
+
+    internal void HandOff() => this.handedOff = true;
+
     public void Dispose()
+    {
+        if (!this.handedOff)
+        {
+            this.CleanUp();
+        }
+    }
+
+    internal void CleanUp()
     {
         try
         {
-            this.folder.Delete(recursive: true);
+            // Before the picker opens, an interrupted native write can leave a partial PDF.
+            // After handoff only the open handle owns its file. Never delete a user's save
+            // even if the shell reached the staging folder through an alias.
+            if (!this.handedOff)
+            {
+                foreach (FileInfo file in this.folder.EnumerateFiles("*.pdf"))
+                {
+                    file.Delete();
+                }
+            }
+            this.folder.Delete();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -32,6 +54,7 @@ internal sealed class PdfStagingFolder : IDisposable
 internal sealed class PendingPdf : IDisposable
 {
     private readonly FileStream document;
+    private readonly PdfStagingFolder folder;
 
     internal PendingPdf(PdfStagingFolder folder, string source, string stagedPath, long size)
     {
@@ -57,7 +80,7 @@ internal sealed class PendingPdf : IDisposable
             {
                 Access = FileAccess.Read,
                 Mode = FileMode.Open,
-                Share = FileShare.None,
+                Share = FileShare.Read,
                 Options = FileOptions.Asynchronous | FileOptions.DeleteOnClose,
             }
         );
@@ -66,6 +89,8 @@ internal sealed class PendingPdf : IDisposable
             this.document.Dispose();
             throw new InvalidDataException();
         }
+        this.folder = folder;
+        folder.HandOff();
     }
 
     internal string Source { get; }
@@ -104,7 +129,11 @@ internal sealed class PendingPdf : IDisposable
         return null;
     }
 
-    public void Dispose() => this.document.Dispose();
+    public void Dispose()
+    {
+        this.document.Dispose();
+        this.folder.CleanUp();
+    }
 
     private static bool IsPdf(string path) =>
         string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase);
@@ -152,7 +181,14 @@ internal sealed class PendingPdf : IDisposable
         }
         catch
         {
-            File.Delete(temporary);
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                // Preserve the original save error.
+            }
             throw;
         }
     }

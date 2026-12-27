@@ -139,14 +139,11 @@ internal static partial class LocalCardService
     /// <exception cref="NativeRappException">The card or the service refused.</exception>
     /// <exception cref="JsonException">The service reply was malformed.</exception>
     internal static DocumentSignReport SignDocuments(
-        string[] paths,
-        DocumentFormat format,
+        SigningBatch batch,
         byte[]? pinBytes,
         string reason,
         string? reader,
-        string? expectedSerial,
-        PhoneSelection? phone,
-        string? pdfFolder = null
+        string? expectedSerial
     )
     {
         byte[] pathsBytes = [];
@@ -157,7 +154,7 @@ internal static partial class LocalCardService
         try
         {
             pathsBytes = JsonSerializer.SerializeToUtf8Bytes(
-                new SigningBatch(paths, phone, pdfFolder),
+                batch,
                 RappJsonContext.Default.SigningBatch
             );
             pinCopy = pinBytes is { Length: > 0 } ? [.. pinBytes] : [];
@@ -171,7 +168,7 @@ internal static partial class LocalCardService
                     SignDocumentsNative(
                         pathsBytes,
                         (nuint)pathsBytes.Length,
-                        (byte)format,
+                        (byte)(batch.Stage is null ? DocumentFormat.AsicE : DocumentFormat.Pades),
                         GetUserDefaultUILanguage(),
                         pinCopy,
                         (nuint)pinCopy.Length,

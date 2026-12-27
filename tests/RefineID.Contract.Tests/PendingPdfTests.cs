@@ -113,6 +113,43 @@ public sealed class PendingPdfTests : IDisposable
         Assert.Equal("original", File.ReadAllText(this.original));
     }
 
+    [Fact]
+    public void Disposing_a_pending_signature_cannot_delete_a_save_in_the_same_directory()
+    {
+        string saved = Path.Combine(this.stage.Location, "selected.pdf");
+        using (var pending = this.Open())
+        {
+            // The picker can reach the same directory through a different alias.
+            File.WriteAllText(saved, "chosen");
+        }
+        Assert.Equal("chosen", File.ReadAllText(saved));
+        Assert.False(File.Exists(this.signed));
+        File.Delete(saved);
+        Directory.Delete(this.stage.Location);
+    }
+
+    [Fact]
+    public void Concurrent_read_only_scan_does_not_prevent_handoff()
+    {
+        using (
+            var scan = File.Open(
+                this.signed,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read | FileShare.Delete
+            )
+        )
+        {
+            using var pending = this.Open();
+            Assert.Equal(this.original, pending.Source);
+        }
+        Assert.False(File.Exists(this.signed));
+        if (Directory.Exists(this.stage.Location))
+        {
+            Directory.Delete(this.stage.Location);
+        }
+    }
+
     public void Dispose()
     {
         this.stage.Dispose();

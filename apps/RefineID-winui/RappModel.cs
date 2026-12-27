@@ -91,8 +91,12 @@ internal sealed record PhoneSelection(
 internal sealed record SigningBatch(
     [property: JsonPropertyName("paths")] string[] Paths,
     [property: JsonPropertyName("target")] PhoneSelection? Target,
-    [property: JsonPropertyName("pdf_folder")] string? PdfFolder
-);
+    [property: JsonIgnore] PdfStagingFolder? Stage
+)
+{
+    [JsonPropertyName("pdf_folder")]
+    public string? PdfFolder => this.Stage?.Location;
+}
 
 /// <summary>One remote card reading: the holder identity.</summary>
 internal sealed class CardReading

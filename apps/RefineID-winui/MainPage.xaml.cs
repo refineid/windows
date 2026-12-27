@@ -1469,13 +1469,11 @@ internal sealed partial class MainPage : Page
             {
                 DocumentSignReport report = await Task.Run(() =>
                         LocalCardService.SignDocuments(
-                            targets,
-                            DocumentFormat.AsicE,
+                            new SigningBatch(targets, phone, Stage: null),
                             enteredPinBytes,
                             string.Empty,
                             boundReader,
-                            boundSerial,
-                            phone
+                            boundSerial
                         )
                     )
                     .ConfigureAwait(true);
@@ -1492,7 +1490,6 @@ internal sealed partial class MainPage : Page
             }
             else
             {
-                using PdfStagingFolder folder = new();
                 List<(PendingPdf Pdf, bool Development)> pending = [];
                 try
                 {
@@ -1500,16 +1497,14 @@ internal sealed partial class MainPage : Page
                     {
                         try
                         {
+                            using PdfStagingFolder folder = new();
                             DocumentSignReport report = await Task.Run(() =>
                                     LocalCardService.SignDocuments(
-                                        [pdf],
-                                        DocumentFormat.Pades,
+                                        new SigningBatch([pdf], phone, folder),
                                         enteredPinBytes,
                                         string.Empty,
                                         boundReader,
-                                        boundSerial,
-                                        phone,
-                                        folder.Location
+                                        boundSerial
                                     )
                                 )
                                 .ConfigureAwait(true);
@@ -1550,6 +1545,19 @@ internal sealed partial class MainPage : Page
                             failures.Add($"{Path.GetFileName(pdf)}: {error.Message}");
                             break;
                         }
+                        catch (Exception error)
+                        {
+                            // Stop signing, but still offer every completed PDF.
+#if DEBUG
+                            DevErrorLog.Report("PDF staging failed", error.GetType().Name);
+#else
+                            _ = error;
+#endif
+                            failures.Add(
+                                $"{Path.GetFileName(pdf)}: {Strings.Get("UnexpectedOperationError")}"
+                            );
+                            break;
+                        }
                     }
 
                     // No card session or PIN is needed while choosing a destination.
@@ -1560,14 +1568,28 @@ internal sealed partial class MainPage : Page
                     }
                     foreach ((PendingPdf completed, bool development) in pending)
                     {
-                        string? saved = await completed
-                            .SaveAsAsync(this.ChoosePdfAsync, this.ExplainPdfSaveAsync)
-                            .ConfigureAwait(true);
-                        if (saved is not null)
+                        try
                         {
-                            signedPaths.Add(completed.Source);
-                            signedOutputs.Add(saved);
-                            anyDevelopmentBuild |= development;
+                            string? saved = await completed
+                                .SaveAsAsync(this.ChoosePdfAsync, this.ExplainPdfSaveAsync)
+                                .ConfigureAwait(true);
+                            if (saved is not null)
+                            {
+                                signedPaths.Add(completed.Source);
+                                signedOutputs.Add(saved);
+                                anyDevelopmentBuild |= development;
+                            }
+                        }
+                        catch (Exception error)
+                        {
+#if DEBUG
+                            DevErrorLog.Report("PDF picker failed", error.GetType().Name);
+#else
+                            _ = error;
+#endif
+                            failures.Add(
+                                $"{Path.GetFileName(completed.Source)}: {Strings.Get("UnexpectedOperationError")}"
+                            );
                         }
                     }
                 }
