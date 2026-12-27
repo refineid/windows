@@ -53,8 +53,9 @@ national electronic identity cards.
   (keep byte-identical across the 5 active repos). Only the front agent
   writes to the issue tracker (judgment call, not a reflex; search open
   issues first; discuss ambiguous findings with the owner or file clear
-  out-of-scope defects directly). Independent review uses a distinct
-  training organization via [.agents/skills/deep-code-review/SKILL.md](.agents/skills/deep-code-review/SKILL.md).
+  out-of-scope defects directly).
+  Choose either review path described there and follow
+  [Core's review procedure](https://github.com/refineid/core/blob/main/.agents/skills/deep-code-review/SKILL.md).
 - **Local WinUI tests:** deploy trusted unpackaged builds with
   `scripts/install-dev-app.ps1 -Source <build-folder>` and launch the returned
   executable. Reuse this location across worktrees. Keep documents outside
