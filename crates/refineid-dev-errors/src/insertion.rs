@@ -16,11 +16,11 @@ pub enum Stage {
     Readiness = 3,
     /// Core admits this insertion for authentication.
     Ready = 4,
-    /// Reader-scoped provider query starts.
+    /// Silent recovery opens the reader's authentication key.
     Provider = 5,
-    /// Both key links match the observed card.
+    /// Historical event for the former two-key lookup.
     Pair = 6,
-    /// Individual container fallback begins.
+    /// Historical event for the former container fallback.
     Fallback = 7,
     /// Personal store enumeration starts.
     PersonalRead = 8,
@@ -30,11 +30,11 @@ pub enum Stage {
     Discovery = 10,
     /// Core returned its publication registry.
     Discovered = 11,
-    /// An eligible insertion has missing entries.
+    /// An eligible insertion lacks its authentication link.
     Recovery = 12,
     /// Windows accepted a new authentication context.
     AuthAdded = 13,
-    /// Windows accepted a new signing context.
+    /// Historical event for signing repair.
     SigningAdded = 14,
     /// Intermediate store reconciliation starts.
     Issuers = 15,

@@ -88,6 +88,17 @@ local pipe alone, then checks the inventory (44) before publication.
 Distinguish timeout (42), rejected message (43) and lost insertion (46).
 A first encounter or a different document can require full discovery.
 
+Include the first scheduled reconciliation after the browser pause in the
+trace. With only authentication linked, expect one Core discovery
+(10 to 11), no KSP query (5) and no qualified read (40). An existing
+signing entry needs its own proof, even when both entry counts match.
+Check for one read on first reconciliation and reuse while the reader,
+insertion count and authentication leaf match. A missing signing entry
+alone never triggers a read.
+Keep the Windows propagation service and watcher process IDs separate.
+During an isolated recovery test a named authentication query (5) may
+itself trigger a Windows request for complete container metadata.
+
 Count physical qualified reads (40 to 41) separately from reuse (45)
 per process and insertion. The ten-second reuse window starts at the
 successful physical read. A replacement handle still requires a live
@@ -116,3 +127,19 @@ present throughout. With just one contact card, verify listener creation
 (44) before publication. Check both removal and reinsertion with the USB
 reader attached. A second physical card must prevent the single-card
 shortcut. Report Windows store timing separately from Firefox PKCS#11.
+
+## ARM64 contact measurement before the equal-count swap fix
+
+With an activated organizational test card and USB kept attached, an
+independent PC/SC observer saw the linked authentication entry after
+667 ms. The previous installation measured 669 ms on reader attachment.
+These are individual observations with different starting conditions.
+The observer polls every 10 ms.
+
+On the timed reinsertion Windows began qualified discovery at 724 ms,
+finished at 974 ms and reused it once. Both links were visible at
+3,086 ms. The watcher made no qualified read and no provider query in
+the follow-up pass. An earlier trace on this reader showed a separate
+248 ms qualified read in that pass. The isolated named-key test still
+triggered one qualified read within the provider. No browser or PIN
+was involved in these timings.
