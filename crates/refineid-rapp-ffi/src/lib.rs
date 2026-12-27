@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
@@ -51,7 +51,9 @@ use refineid_rapp_core::message::{
     ProgressEvent, ResultError,
 };
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult, CertificateKind};
-use refineid_rapp_core::store::{PairingRecord, PairingStore, fingerprint_offer_stands};
+use refineid_rapp_core::store::{
+    PairingRecord, PairingState, PairingStore, fingerprint_offer_stands,
+};
 use refineid_rapp_core::stream::{DialCause, PairingServices, StreamError, dial_session};
 use refineid_rapp_core::transport::TcpFrameTransport;
 use refineid_windows_credential_store::{ProtectedPairingStore, delete_pairing_set};
@@ -106,10 +108,6 @@ const CARD_TO_PHONE_STATUS: &str = "Present the card to the phone.";
 
 /// Shown while the phone's card cannot be confirmed by its certificate.
 const CARD_UNCONFIRMED_STATUS: &str = "The phone's card could not be read.";
-
-/// Follows the phone's name once the phone announced it forgot this
-/// computer (RAPP v26.11.2 section 4.7).
-const REVOKED_STATUS_TAIL: &str = " forgot this computer. Pair again.";
 
 /// Shown for a typed code that is not six characters of the code alphabet.
 const INVALID_CODE_STATUS: &str = "Type the six characters the phone shows.";
@@ -183,10 +181,8 @@ struct PairingStateDto {
     peer: Option<PeerDto>,
     pair_id_hex: Option<String>,
     message: Option<String>,
-    /// What the offering session last heard about the phone's card; absent
-    /// until a session reports it.
-    card_present: Option<bool>,
-    signing_available: bool,
+    /// Only a live report for this handle's own card permits its display.
+    displayed_card: DisplayedCard,
 }
 
 #[derive(Serialize)]
@@ -239,6 +235,7 @@ enum Phase {
         pair_id: PairId,
     },
     Denied,
+    Revoked,
     VersionMismatch,
     Cancelled,
     Failed(String),
@@ -251,16 +248,36 @@ struct Paired {
     pair_id: PairId,
 }
 
-/// The displayed identity may outlive the session. Signing has no such grace.
-#[derive(Default)]
-struct SigningOffer {
-    displayed: Option<CertificateFingerprint>,
-    live: Option<CertificateFingerprint>,
+/// Browser grace never keeps a disconnected identity on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DisplayedCard {
+    #[default]
+    Unavailable,
+    Present,
+    Signing,
 }
 
-impl SigningOffer {
-    fn available(&self) -> bool {
-        self.live.is_some_and(|card| self.displayed == Some(card))
+impl DisplayedCard {
+    fn from_session(
+        displayed: Option<CertificateFingerprint>,
+        status: Option<CardStatusMessage>,
+        signing: Option<CertificateFingerprint>,
+    ) -> Self {
+        let Some(CardStatusMessage {
+            card: CardPresence::Present(current, _),
+            ..
+        }) = status
+        else {
+            return Self::Unavailable;
+        };
+        if displayed != Some(current) {
+            Self::Unavailable
+        } else if signing == Some(current) {
+            Self::Signing
+        } else {
+            Self::Present
+        }
     }
 }
 
@@ -270,13 +287,10 @@ struct Shared {
     decision_tx: Option<Sender<Option<Vec<ProfileName>>>>,
     end_requested: bool,
     paired: Option<Paired>,
-    /// The phone's card as the offering session last reported it.
-    card: Option<CardStatusMessage>,
-    signing: SigningOffer,
+    displayed: Option<CertificateFingerprint>,
+    card: DisplayedCard,
     /// A line for the user about the phone, or nothing.
     status: Option<String>,
-    /// Whether the offering watch thread runs for this handle.
-    watching: bool,
 }
 
 /// One pairing handle: its shared state and the background pairing thread.
@@ -317,9 +331,17 @@ pub unsafe extern "C" fn refineid_rapp_string_free(json: *mut c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_rapp_forget_pairings() -> *mut c_char {
     reply_json(|| {
-        forget_browser_certificates();
-        forget_every_pairing()?;
-        Ok(AckDto { ok: true })
+        let forgotten = forget_every_pairing();
+        // Off the UI thread, give the open session its bounded chance to
+        // send pairing_revoked before the user can quit or pair again.
+        if let Some(watch) = release_watch(None) {
+            let _ = watch
+                .finished
+                .recv_timeout(std::time::Duration::from_millis(
+                    refineid_rapp::QUIT_WITHDRAWAL_BOUND_MS,
+                ));
+        }
+        forgotten.map(|()| AckDto { ok: true })
     })
 }
 
@@ -480,10 +502,25 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
                 return Err(error);
             }
         };
+        let (finished, receiver) = channel();
         let started = registry_entry_apply(handle, |shared| {
-            shared.signing.displayed = Some(certificate.fingerprint);
-            shared.watching = !shared.end_requested;
-            shared.watching
+            shared.displayed = Some(certificate.fingerprint);
+            shared.card = DisplayedCard::from_session(
+                shared.displayed,
+                session.card_status(),
+                session.document_card(),
+            );
+            if shared.end_requested {
+                return false;
+            }
+            claim_watch(
+                &mut active_watch(),
+                Watch {
+                    handle,
+                    finished: receiver,
+                },
+                forget_browser_certificates,
+            )
         });
         if started != Some(true) {
             paired
@@ -491,7 +528,10 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
                 .disconnect(&mut session, CloseReason::UserDisconnect);
             return Err(no_remote_card());
         }
-        std::thread::spawn(move || offering_watch(handle, paired, session, certificate));
+        std::thread::spawn(move || {
+            offering_watch(handle, paired, session, certificate);
+            drop(finished);
+        });
         Ok(card)
     })
 }
@@ -528,17 +568,13 @@ pub extern "C" fn refineid_rapp_end_pairing(handle: u64) -> *mut c_char {
         // Release a thread waiting for a decision. A thread blocked on the
         // network finishes on its receive deadline, sees the handle gone,
         // and drops the requester it owns; it is not joined here.
-        let watching = entry.shared.lock().is_ok_and(|mut shared| {
+        if let Ok(mut shared) = entry.shared.lock() {
             shared.end_requested = true;
             if let Some(decision_tx) = shared.decision_tx.take() {
                 let _ = decision_tx.send(None);
             }
-            shared.watching
-        });
-        if watching {
-            // The offering session ends with its handle; so does the offer.
-            forget_browser_certificates();
         }
+        drop(release_watch(Some(handle)));
         drop(entry.thread.take());
         Ok(AckDto { ok: true })
     })
@@ -554,10 +590,9 @@ fn begin_pairing(code: PairingCode) -> Result<BeginPairingDto, ApiFailure> {
         decision_tx: None,
         end_requested: false,
         paired: None,
-        card: None,
-        signing: SigningOffer::default(),
+        displayed: None,
+        card: DisplayedCard::Unavailable,
         status: None,
-        watching: false,
     })?;
     // The thread reaches the shared state through the registry by handle id,
     // owning the pieces it moves and locking only briefly each time.
@@ -585,10 +620,9 @@ fn open_pairing() -> Result<BeginPairingDto, ApiFailure> {
         decision_tx: None,
         end_requested: false,
         paired: Some(Paired { requester, pair_id }),
-        card: None,
-        signing: SigningOffer::default(),
+        displayed: None,
+        card: DisplayedCard::Unavailable,
         status: None,
-        watching: false,
     })?;
     Ok(BeginPairingDto { handle: handle_id })
 }
@@ -650,8 +684,7 @@ fn pairing_thread(handle_id: u64, mut requester: StreamRequester, code: &Pairing
 fn finish_pairing(handle_id: u64, mut requester: StreamRequester, pair_id: PairId) {
     // This device holds one phone. A pairing made afresh replaces whatever
     // was stored before, together with the certificate the old phone left
-    // for browsers; the first read places the new one. The old pairing is
-    // forgotten, so its phone is told (section 4.6).
+    // for browsers. Only an open session can notify the old phone (§4.6).
     let stale: Vec<PairId> = requester
         .store()
         .pair_ids()
@@ -659,7 +692,7 @@ fn finish_pairing(handle_id: u64, mut requester: StreamRequester, pair_id: PairI
         .filter(|stored| *stored != pair_id)
         .collect();
     if !stale.is_empty() {
-        forget_browser_certificates();
+        clear_older_offer(handle_id);
         for stored in stale {
             let _ = requester.forget_pairing(stored);
         }
@@ -714,6 +747,9 @@ struct IdentityRead {
 fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead, ApiFailure> {
     let mut outcome = Err(StreamError::Unreachable);
     for _ in 0..MAX_SESSION_BROWSE_ROUNDS {
+        if ended(handle_id) {
+            return Err(no_remote_card());
+        }
         let Some(keys) = serving_keys(&paired.requester, paired.pair_id) else {
             return Err(no_remote_card());
         };
@@ -733,22 +769,23 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         Err(SessionError::ClosedByPeer(CloseReason::PairingRevoked)) => {
             // The engine revoked the pairing in the store (section 4.6
             // item 4); what it offered goes with it.
-            forget_browser_certificates();
-            return Err(ApiFailure::new(
-                "revoked",
-                revoked_status(&paired.requester, paired.pair_id),
-            ));
+            clear_older_offer(handle_id);
+            return Err(revoked_failure());
         }
         Err(error) => return Err(ApiFailure::new("session_failed", format!("{error}"))),
     };
 
-    let CardOperationResult::Identity(identity) = run_operation(
+    let result = run_operation(
         handle_id,
         paired,
         &mut session,
         &CardOperation::ReadIdentity,
-    )?
-    else {
+    );
+    if session.treatment() == Some(refineid_rapp::RequesterSessionEnd::Revoked) {
+        clear_older_offer(handle_id);
+        return Err(revoked_failure());
+    }
+    let CardOperationResult::Identity(identity) = result? else {
         return Err(unexpected_result("read_identity"));
     };
     let Some(certificate) =
@@ -783,27 +820,34 @@ fn offering_watch(
     mut session: Session<TcpFrameTransport>,
     certificate: IdentifiedCertificate,
 ) {
-    let _mark = WatchMark(handle_id);
     let mut offer = Offer::from_identity(session.card_status(), certificate);
     let pair_id = paired.pair_id;
     loop {
         hold_offering_session(handle_id, &mut paired.requester, &mut session, &mut offer);
         registry_entry_apply(handle_id, |shared| {
-            shared.card = None;
-            shared.signing.live = None;
+            shared.card = DisplayedCard::Unavailable;
         });
         clear_watch_status(handle_id);
-        if ended(handle_id) {
+        if !watching(handle_id) {
+            // Forget can remove the record and release the handle between store checks.
+            if session.end().is_none() {
+                let _ = close_if_forgotten(&mut paired.requester, &mut session);
+            }
             paired
                 .requester
                 .disconnect(&mut session, CloseReason::UserDisconnect);
             break;
         }
         if session.treatment() == Some(refineid_rapp::RequesterSessionEnd::Revoked) {
-            end_revoked(handle_id, &paired.requester, pair_id, &mut offer);
+            end_revoked(handle_id, &mut offer);
             return;
         }
-        sync_offer(&paired.requester, pair_id, &mut offer);
+        with_offer(handle_id, || {
+            sync_offer(&paired.requester, pair_id, &mut offer);
+        });
+        if serving_keys(&paired.requester, pair_id).is_none() {
+            break;
+        }
         if session.treatment() != Some(refineid_rapp::RequesterSessionEnd::Loss) {
             wait_watching(
                 handle_id,
@@ -816,7 +860,7 @@ fn offering_watch(
         session = next;
         offer.checked = None;
     }
-    withdraw_offer(&mut offer);
+    with_offer(handle_id, || withdraw_offer(&mut offer));
 }
 
 fn reconnect(
@@ -826,30 +870,30 @@ fn reconnect(
 ) -> Option<Session<TcpFrameTransport>> {
     let pair_id = paired.pair_id;
     let requester = &mut paired.requester;
-    while !ended(handle_id) {
+    while watching(handle_id) {
         if let Err(error) = requester.store_mut().refresh() {
             refineid_dev_errors::report!(RappBridge, "pairing store not loaded", error);
-            withdraw_offer(offer);
+            with_offer(handle_id, || withdraw_offer(offer));
             wait_watching(handle_id, WATCH_RETRY_MS);
             continue;
         }
-        sync_offer(requester, pair_id, offer);
+        with_offer(handle_id, || sync_offer(requester, pair_id, offer));
         let Some(keys) = serving_keys(requester, pair_id) else {
-            set_watch_status(handle_id, no_pairing_status(requester.store()));
+            set_phase(handle_id, Phase::Cancelled);
             break;
         };
         match dial_session(keys, &[], browse_window(), DialCause::Holding) {
             Ok(transport) => match requester.connect(pair_id, transport) {
                 Ok(session) => return Some(session),
                 Err(SessionError::ClosedByPeer(CloseReason::PairingRevoked)) => {
-                    end_revoked(handle_id, requester, pair_id, offer);
+                    end_revoked(handle_id, offer);
                     break;
                 }
-                Err(_) => sync_offer(requester, pair_id, offer),
+                Err(_) => with_offer(handle_id, || sync_offer(requester, pair_id, offer)),
             },
             Err(StreamError::Withdrawn) => {
                 requester.store_mut().drop_card_sighting(pair_id);
-                sync_offer(requester, pair_id, offer);
+                with_offer(handle_id, || sync_offer(requester, pair_id, offer));
             }
             Err(_) => {}
         }
@@ -858,38 +902,21 @@ fn reconnect(
     None
 }
 
-/// The phone forgot this computer (section 4.6 item 4): the offer goes and
-/// the user is told, by the phone's name, the one line that names it
-/// (section 4.7).
-fn end_revoked(handle_id: u64, requester: &StreamRequester, pair_id: PairId, offer: &mut Offer) {
-    withdraw_offer(offer);
-    let status = revoked_status(requester, pair_id);
-    set_watch_status(handle_id, &status);
-    set_phase(handle_id, Phase::Failed(status));
+/// Only an authenticated peer revocation produces a revocation notice.
+fn end_revoked(handle_id: u64, offer: &mut Offer) {
+    set_phase(handle_id, Phase::Revoked);
+    with_offer(handle_id, || withdraw_offer(offer));
 }
 
-/// The line that tells the user the phone forgot this computer, by the
-/// name the phone last sent for itself (RAPP v26.11.2 sections 4.3 item 4
-/// and 4.7).
-/// A pairing no longer stored has no phone left to name; the user is told
-/// that no phone is paired.
-fn revoked_status(requester: &StreamRequester, pair_id: PairId) -> String {
-    requester.store().get(pair_id).map_or_else(
-        |_| NO_PAIRING_STATUS.to_owned(),
-        |record| {
-            format!(
-                "{}{REVOKED_STATUS_TAIL}",
-                record.peer_display_name().as_str()
-            )
-        },
-    )
+fn revoked_failure() -> ApiFailure {
+    ApiFailure::new("revoked", "The phone removed this pairing.")
 }
 
 /// Pauses the watch for `milliseconds`, ending early once its handle ends,
 /// so the offer is withdrawn within a tick of it.
 fn wait_watching(handle_id: u64, milliseconds: u64) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
-    while !ended(handle_id) {
+    while watching(handle_id) {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return;
@@ -997,7 +1024,7 @@ fn hold_offering_session(
 ) {
     let pair_id = session.pair_id();
     let mut store_checked = std::time::Instant::now();
-    while !ended(handle_id) {
+    while watching(handle_id) && session.end().is_none() {
         let card = session.card_status();
         match card {
             Some(CardStatusMessage {
@@ -1006,12 +1033,12 @@ fn hold_offering_session(
             }) if offer.checked != Some(fingerprint) => {
                 // This read can process another card report before it returns.
                 registry_entry_apply(handle_id, |shared| {
-                    shared.signing.live = None;
+                    shared.card = DisplayedCard::Unavailable;
                 });
                 offer.checked = Some(fingerprint);
                 // The session recorded the card it hears, so another card's
                 // offer goes before this one's certificate is read.
-                sync_offer(requester, pair_id, offer);
+                with_offer(handle_id, || sync_offer(requester, pair_id, offer));
                 if learns_confirmed_certificate(requester, session, fingerprint, offer) {
                     clear_watch_status(handle_id);
                 } else {
@@ -1032,16 +1059,25 @@ fn hold_offering_session(
             })
             | None => {}
         }
+        if session.end().is_some() || !watching(handle_id) {
+            break;
+        }
         registry_entry_apply(handle_id, |shared| {
-            shared.card = session.card_status();
-            shared.signing.live = session.document_card();
+            shared.card = DisplayedCard::from_session(
+                shared.displayed,
+                session.card_status(),
+                session.document_card(),
+            );
         });
         if store_checked.elapsed() >= std::time::Duration::from_millis(STORE_CHECK_INTERVAL_MS) {
             store_checked = std::time::Instant::now();
-            close_if_forgotten(requester, session);
+            if let Some(phase) = close_if_forgotten(requester, session) {
+                set_phase(handle_id, phase);
+                return;
+            }
         }
-        sync_offer(requester, pair_id, offer);
-        if requester.keep_alive(session).is_err() {
+        with_offer(handle_id, || sync_offer(requester, pair_id, offer));
+        if !watching(handle_id) || requester.keep_alive(session).is_err() {
             break;
         }
     }
@@ -1089,18 +1125,30 @@ fn learns_confirmed_certificate(
 /// user gets a best-effort `pairing_revoked` close now (RAPP v26.11.8
 /// section 4.6); one already revoked by the phone is closed normally. A
 /// store that cannot be read changes nothing.
-fn close_if_forgotten(requester: &mut StreamRequester, session: &mut Session<TcpFrameTransport>) {
-    if requester.store_mut().refresh().is_err() {
-        return;
-    }
-    let record = requester.store().get(session.pair_id()).ok();
-    if record.is_some_and(PairingRecord::serves) {
-        return;
-    }
-    if record.is_none() {
-        let _ = requester.forget_pairing_in_session(session);
-    } else {
-        requester.disconnect(session, CloseReason::UserDisconnect);
+fn close_if_forgotten(
+    requester: &mut StreamRequester,
+    session: &mut Session<TcpFrameTransport>,
+) -> Option<Phase> {
+    requester.store_mut().refresh().ok()?;
+    match requester
+        .store()
+        .get(session.pair_id())
+        .ok()
+        .map(PairingRecord::state)
+    {
+        Some(PairingState::Serving) => None,
+        None => {
+            let _ = requester.forget_pairing_in_session(session);
+            Some(Phase::Cancelled)
+        }
+        Some(state) => {
+            requester.disconnect(session, CloseReason::UserDisconnect);
+            Some(if state == (PairingState::Revoked { by_peer: true }) {
+                Phase::Revoked
+            } else {
+                Phase::Cancelled
+            })
+        }
     }
 }
 
@@ -1169,13 +1217,70 @@ fn has_authentication_key_usage(certificate: &OwnedCert) -> bool {
         .is_some_and(|usage| usage.digital_signature && !usage.non_repudiation)
 }
 
-/// Clear the handle's watch flag on every exit.
-struct WatchMark(u64);
+/// Only the current watch may change the shared browser offer. An old
+/// thread can finish network I/O after the app has already opened a new card.
+struct Watch {
+    handle: u64,
+    finished: Receiver<()>,
+}
 
-impl Drop for WatchMark {
-    fn drop(&mut self) {
-        registry_entry_apply(self.0, |shared| shared.watching = false);
+static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+
+fn active_watch() -> MutexGuard<'static, Option<Watch>> {
+    WATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Handles increase at allocation. A late read cannot displace a newer one.
+fn claim_watch(current: &mut Option<Watch>, next: Watch, clear: impl FnOnce()) -> bool {
+    if current
+        .as_ref()
+        .is_some_and(|watch| watch.handle >= next.handle)
+    {
+        return false;
     }
+    if current.replace(next).is_some() {
+        clear();
+    }
+    true
+}
+
+fn clear_older_offer(handle: u64) {
+    let mut watch = active_watch();
+    if watch.as_ref().is_none_or(|current| current.handle < handle) {
+        *watch = None;
+        forget_browser_certificates();
+    }
+    drop(watch);
+}
+
+fn owns_offer(watch: Option<&Watch>, handle: u64) -> bool {
+    watch.is_some_and(|current| current.handle == handle)
+}
+
+fn watching(handle: u64) -> bool {
+    owns_offer(active_watch().as_ref(), handle)
+}
+
+/// Forget releases any watch. Ending a handle releases only its own.
+fn release_watch(handle: Option<u64>) -> Option<Watch> {
+    let mut watch = active_watch();
+    if handle.is_some_and(|id| !owns_offer(watch.as_ref(), id)) {
+        return None;
+    }
+    let previous = watch.take();
+    forget_browser_certificates();
+    drop(watch);
+    previous
+}
+
+fn with_offer(handle: u64, change: impl FnOnce()) {
+    let watch = active_watch();
+    if owns_offer(watch.as_ref(), handle) {
+        change();
+    }
+    drop(watch);
 }
 
 /// Whether `status` is a line the offering watch wrote, as opposed to one an
@@ -1269,6 +1374,10 @@ fn run_operation(
         outcome.map_err(|error| ApiFailure::new("operation_not_admitted", format!("{error}")))?;
     match outcome {
         OperationOutcome::Completed(result) => Ok(result),
+        OperationOutcome::Rejected(ResultError::CardError) => Err(ApiFailure::new(
+            "card_unavailable",
+            "The phone could not read the card.",
+        )),
         OperationOutcome::Rejected(ResultError::UserCancelled) => Err(ApiFailure::new(
             "denied",
             "The holder denied the request on the phone.",
@@ -1303,10 +1412,9 @@ fn unexpected_result(action: &str) -> ApiFailure {
 /// has been read, what the offering session says about the phone.
 fn handle_state(shared: &Shared) -> PairingStateDto {
     let mut dto = state_dto(&shared.phase);
-    dto.signing_available = !shared.end_requested && shared.signing.available();
-    dto.card_present = shared
-        .card
-        .map(|status| matches!(status.card, CardPresence::Present(..)));
+    if !shared.end_requested && matches!(shared.phase, Phase::Paired { .. }) {
+        dto.displayed_card = shared.card;
+    }
     if dto.message.is_none() {
         dto.message.clone_from(&shared.status);
     }
@@ -1314,70 +1422,41 @@ fn handle_state(shared: &Shared) -> PairingStateDto {
 }
 
 fn state_dto(phase: &Phase) -> PairingStateDto {
-    match phase {
-        Phase::Offer => PairingStateDto {
-            state: "offer",
-            peer: None,
-            pair_id_hex: None,
-            message: None,
-            card_present: None,
-            signing_available: false,
-        },
-        Phase::AwaitingConfirmation { peer, profiles } => PairingStateDto {
-            state: "awaiting_confirmation",
-            peer: Some(PeerDto {
+    let mut introduction = None;
+    let mut pair_id_hex = None;
+    let mut failure = None;
+    let state = match phase {
+        Phase::Offer => "offer",
+        Phase::AwaitingConfirmation { peer, profiles } => {
+            introduction = Some(PeerDto {
                 display_name: peer.display_name.as_str().to_owned(),
                 platform: peer.platform.clone(),
                 profiles: profiles
                     .iter()
                     .map(|profile| profile.as_str().to_owned())
                     .collect(),
-            }),
-            pair_id_hex: None,
-            message: None,
-            card_present: None,
-            signing_available: false,
-        },
-        Phase::Paired { pair_id } => PairingStateDto {
-            state: "paired",
-            peer: None,
-            pair_id_hex: Some(hex::encode(pair_id.as_bytes())),
-            message: None,
-            card_present: None,
-            signing_available: false,
-        },
-        Phase::Denied => PairingStateDto {
-            state: "denied",
-            peer: None,
-            pair_id_hex: None,
-            message: None,
-            card_present: None,
-            signing_available: false,
-        },
-        Phase::VersionMismatch => PairingStateDto {
-            state: "version_mismatch",
-            peer: None,
-            pair_id_hex: None,
-            message: None,
-            card_present: None,
-            signing_available: false,
-        },
-        Phase::Cancelled => PairingStateDto {
-            state: "cancelled",
-            peer: None,
-            pair_id_hex: None,
-            message: None,
-            card_present: None,
-            signing_available: false,
-        },
-        Phase::Failed(message) => PairingStateDto {
-            state: "failed",
-            peer: None,
-            pair_id_hex: None,
-            message: Some(message.clone()),
-            card_present: None,
-            signing_available: false,
-        },
+            });
+            "awaiting_confirmation"
+        }
+        Phase::Paired { pair_id } => {
+            pair_id_hex = Some(hex::encode(pair_id.as_bytes()));
+            "paired"
+        }
+        Phase::Denied => "denied",
+        Phase::Revoked => "revoked",
+        Phase::VersionMismatch => "version_mismatch",
+        Phase::Cancelled => "cancelled",
+        Phase::Failed(message) => {
+            failure = Some(message.clone());
+            "failed"
+        }
+    };
+    PairingStateDto {
+        state,
+        peer: introduction,
+        pair_id_hex,
+        message: failure,
+        displayed_card: DisplayedCard::Unavailable,
     }
 }
 
@@ -1591,11 +1670,11 @@ fn serialize_envelope<T: Serialize>(envelope: &ApiEnvelope<'_, T>) -> String {
 mod tests {
     use super::{
         CARD_TO_PHONE_STATUS, CARD_TO_READER_STATUS, CARD_UNCONFIRMED_STATUS,
-        CODE_NOT_ACCEPTED_STATUS, CONSENT_SHOWN_STATUS, EARLIER_PAIRING_STATUS,
+        CODE_NOT_ACCEPTED_STATUS, CONSENT_SHOWN_STATUS, DisplayedCard, EARLIER_PAIRING_STATUS,
         IdentifiedCertificate, IdentityDto, NO_PAIRING_STATUS, NONE_IN_PAIRING_MODE_STATUS, Offer,
-        PAIRING_INCOMPLETE_STATUS, Phase, REVOKED_STATUS_TAIL, SigningOffer,
-        authentication_certificate, card_request_status, granted_profiles, is_watch_status,
-        no_remote_card, search_failure_phase, should_report_failure, state_dto,
+        PAIRING_INCOMPLETE_STATUS, Phase, authentication_certificate, card_request_status,
+        granted_profiles, is_watch_status, no_remote_card, search_failure_phase,
+        should_report_failure, state_dto,
     };
     use refineid_cms::x509::OwnedCert;
     use refineid_rapp::ProfileName;
@@ -1616,7 +1695,69 @@ mod tests {
         assert!(is_watch_status(NO_PAIRING_STATUS));
         assert!(is_watch_status(EARLIER_PAIRING_STATUS));
         assert!(!is_watch_status(CONSENT_SHOWN_STATUS));
-        assert!(!is_watch_status(&format!("Phone{REVOKED_STATUS_TAIL}")));
+    }
+
+    #[test]
+    fn only_the_current_handle_owns_the_browser_offer() {
+        let candidate = |handle| {
+            let (_, finished) = std::sync::mpsc::channel();
+            super::Watch { handle, finished }
+        };
+        let earlier = 1;
+        let later = earlier + 1;
+        let mut current = None;
+        let mut withdrawals = 0;
+        assert!(super::claim_watch(&mut current, candidate(earlier), || {
+            withdrawals += 1;
+        }));
+        assert_eq!(withdrawals, 0);
+        assert!(super::claim_watch(&mut current, candidate(later), || {
+            withdrawals += 1;
+        }));
+        assert_eq!(withdrawals, 1);
+        assert!(!super::claim_watch(
+            &mut current,
+            candidate(earlier),
+            || {
+                withdrawals += 1;
+            }
+        ));
+        assert_eq!(withdrawals, 1);
+        assert!(!super::owns_offer(current.as_ref(), earlier));
+        assert!(super::owns_offer(current.as_ref(), later));
+    }
+
+    #[test]
+    fn closing_or_revoked_handles_never_return_a_cached_signing_offer() {
+        let mut shared = super::Shared {
+            phase: Phase::Paired { pair_id: PAIR },
+            decision_tx: None,
+            end_requested: false,
+            paired: None,
+            displayed: None,
+            card: DisplayedCard::Signing,
+            status: None,
+        };
+        assert_eq!(
+            super::handle_state(&shared).displayed_card,
+            DisplayedCard::Signing
+        );
+        shared.end_requested = true;
+        assert_eq!(
+            super::handle_state(&shared).displayed_card,
+            DisplayedCard::Unavailable
+        );
+        shared.end_requested = false;
+        shared.phase = Phase::Revoked;
+        let revoked = super::handle_state(&shared);
+        assert_eq!(revoked.state, "revoked");
+        assert!(revoked.pair_id_hex.is_none());
+        assert_eq!(revoked.displayed_card, DisplayedCard::Unavailable);
+        shared.phase = Phase::Cancelled;
+        assert_eq!(
+            super::handle_state(&shared).displayed_card,
+            DisplayedCard::Unavailable
+        );
     }
 
     #[test]
@@ -1781,20 +1922,27 @@ mod tests {
     }
 
     #[test]
-    fn only_a_live_offer_for_the_displayed_card_enables_signing() {
-        let mut offer = SigningOffer::default();
-        assert!(!offer.available());
-        let displayed = CertificateFingerprint::of_certificate(AUTHENTICATION_CERTIFICATE_DER);
-        offer.displayed = Some(displayed);
-        assert!(!offer.available());
-        offer.live = Some(displayed);
-        assert!(offer.available());
-        offer.live = Some(CertificateFingerprint::of_certificate(
-            DUAL_USAGE_CERTIFICATE_DER,
-        ));
-        assert!(!offer.available());
-        offer.live = None;
-        assert!(!offer.available());
+    fn display_requires_the_live_card_and_signing_requires_its_offer() {
+        let id = CertificateFingerprint::of_certificate(AUTHENTICATION_CERTIFICATE_DER);
+        let other = CertificateFingerprint::of_certificate(DUAL_USAGE_CERTIFICATE_DER);
+        let present = CardStatusMessage {
+            card: CardPresence::Present(id, refineid_rapp::RappSigningAvailability::Available),
+            reader: CardReader::Attached,
+        };
+        let absent = CardStatusMessage {
+            card: CardPresence::Absent,
+            reader: CardReader::Attached,
+        };
+        let state = |report, signing| DisplayedCard::from_session(Some(id), report, signing);
+        assert_eq!(state(None, Some(id)), DisplayedCard::Unavailable);
+        assert_eq!(state(Some(absent), Some(id)), DisplayedCard::Unavailable);
+        assert_eq!(state(Some(present), None), DisplayedCard::Present);
+        assert_eq!(state(Some(present), Some(other)), DisplayedCard::Present);
+        assert_eq!(state(Some(present), Some(id)), DisplayedCard::Signing);
+        assert_eq!(
+            DisplayedCard::from_session(Some(other), Some(present), Some(id)),
+            DisplayedCard::Unavailable
+        );
     }
 
     #[test]

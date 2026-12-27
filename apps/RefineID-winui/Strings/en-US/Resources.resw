@@ -171,6 +171,15 @@
   <data name="PairingDenied" xml:space="preserve">
     <value>The phone denied the pairing.</value>
   </data>
+  <data name="PairingRevoked" xml:space="preserve">
+    <value>Pairing removed on the phone.</value>
+  </data>
+  <data name="PhoneCardUnavailable" xml:space="preserve">
+    <value>The phone could not read the card.</value>
+  </data>
+  <data name="PhoneConnectionFailed" xml:space="preserve">
+    <value>Could not connect to the phone.</value>
+  </data>
   <data name="PairingCancelled" xml:space="preserve">
     <value>The pairing was cancelled.</value>
   </data>

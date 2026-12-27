@@ -75,6 +75,31 @@ public sealed class PairingTests
         Assert.ThrowsAny<JsonException>(() => Read(state));
 
     [Fact]
+    public void Only_a_live_paired_card_can_offer_signing()
+    {
+        Assert.Equal(DisplayedCard.Unavailable, Read("""{"state":"paired"}""").Card);
+        Assert.Equal(
+            DisplayedCard.Present,
+            Read("""{"state":"paired","displayed_card":"present"}""").Card
+        );
+        Assert.Equal(
+            DisplayedCard.Signing,
+            Read("""{"state":"paired","displayed_card":"signing"}""").Card
+        );
+        var revoked = Read("""{"state":"revoked","displayed_card":"unavailable"}""");
+        Assert.Equal(PairingPhase.Revoked, revoked.State);
+        Assert.Equal(DisplayedCard.Unavailable, revoked.Card);
+        Assert.Throws<JsonException>(() =>
+            Read("""{"state":"revoked","displayed_card":"signing"}""")
+        );
+        Assert.Throws<JsonException>(() =>
+            Read("""{"state":"cancelled","displayed_card":"present"}""")
+        );
+        Assert.Throws<JsonException>(() => Read("""{"state":"paired","displayed_card":2}"""));
+        Assert.Throws<JsonException>(() => Read("""{"state":"paired","displayed_card":"other"}"""));
+    }
+
+    [Fact]
     public void An_incompatible_offer_has_no_peer_to_confirm()
     {
         const string reply = """{"state":"version_mismatch"}""";

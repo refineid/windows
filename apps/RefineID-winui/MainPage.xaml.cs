@@ -73,6 +73,7 @@ internal sealed partial class MainPage : Page
     private RemoteIdentity? remoteIdentity;
     private string? contactlessReaderWithoutCan;
     private bool hasPairing;
+    private ulong? readingGeneration;
     private string? selectedReader;
     private bool started;
     private bool isLoaded;
@@ -239,23 +240,6 @@ internal sealed partial class MainPage : Page
         }
     }
 
-    [SuppressMessage(
-        "Design",
-        "CA1031:Do not catch general exception types",
-        Justification = "An exception leaving an async void click handler terminates the process; errors are surfaced in the status bar."
-    )]
-    private async void RemoteAccess_Click(object sender, RoutedEventArgs args)
-    {
-        try
-        {
-            await this.PairAndReadAsync().ConfigureAwait(true);
-        }
-        catch (Exception error)
-        {
-            this.ReportUnexpectedFailure("remote access click failed", error);
-        }
-    }
-
     private void OpenCardPage(LocalCardSnapshot? snapshot, PinCodeTask? initialTask)
     {
         CardPageNavigation payload = new()
@@ -339,7 +323,33 @@ internal sealed partial class MainPage : Page
 
     private async Task RunRemoteCardAsync(bool quiet)
     {
-        ulong generation = this.pairingGeneration;
+        if (
+            this.readingGeneration == this.pairingGeneration
+            || this.documentBusy
+            || this.modalDialogOpen
+            || !this.isLoaded
+        )
+        {
+            return;
+        }
+
+        ulong generation = ++this.pairingGeneration;
+        this.readingGeneration = generation;
+        try
+        {
+            await this.OpenRemoteCardAsync(quiet, generation).ConfigureAwait(true);
+        }
+        finally
+        {
+            if (this.readingGeneration == generation)
+            {
+                this.readingGeneration = null;
+            }
+        }
+    }
+
+    private async Task OpenRemoteCardAsync(bool quiet, ulong generation)
+    {
         ulong handle;
         try
         {
@@ -347,18 +357,24 @@ internal sealed partial class MainPage : Page
         }
         catch (NativeRappException error) when (error.Code == "no_pairing")
         {
+            if (generation != this.pairingGeneration)
+            {
+                return;
+            }
+
+            this.ClearRemotePairing();
             if (!quiet)
             {
-                await this.PairAndReadAsync().ConfigureAwait(true);
+                await this.PairAndReadAsync(generation).ConfigureAwait(true);
             }
 
             return;
         }
-        catch (NativeRappException error)
+        catch (NativeRappException)
         {
-            if (!quiet)
+            if (!quiet && generation == this.pairingGeneration)
             {
-                this.ShowStatusError(error.Message);
+                this.ShowStatusError(Strings.Get("PhoneConnectionFailed"));
             }
 
             return;
@@ -379,12 +395,13 @@ internal sealed partial class MainPage : Page
             return;
         }
 
+        this.ReleaseRemoteIdentity();
         this.hasPairing = true;
         this.RefreshUi();
         await this.ReadPairedCardAsync(handle, quiet, generation).ConfigureAwait(true);
     }
 
-    private async Task PairAndReadAsync()
+    private async Task PairAndReadAsync(ulong generation)
     {
         if (
             this.modalDialogOpen
@@ -410,7 +427,12 @@ internal sealed partial class MainPage : Page
 
         if (dialog.PairedHandle is ulong pairedHandle)
         {
-            ulong generation = ++this.pairingGeneration;
+            if (generation != this.pairingGeneration)
+            {
+                NativeRappService.EndPairing(pairedHandle);
+                return;
+            }
+
             this.ReleaseRemoteIdentity();
             this.hasPairing = true;
             this.RefreshUi();
@@ -436,24 +458,39 @@ internal sealed partial class MainPage : Page
                 return;
             }
 
-            this.ReleaseRemoteIdentity();
             this.remoteIdentity = new RemoteIdentity(
                 handle,
                 reading.Identity.DisplayName ?? Strings.Get("PairingDialog/Title"),
                 reading.Target
             );
             this.StatusInfoBar.IsOpen = false;
+            this.RefreshRemoteCard();
             this.RefreshUi();
-        }
-        catch (NativeRappException error) when (error.Code == "no_pairing")
-        {
-            // Absent phone is not shown as an error.
         }
         catch (NativeRappException error)
         {
-            if (!quiet && generation == this.pairingGeneration)
+            if (generation != this.pairingGeneration)
             {
-                this.ShowStatusError(error.Message);
+                return;
+            }
+
+            // A failed dial leaves the saved pairing available for a later attempt.
+            if (error.Code == "revoked")
+            {
+                this.OnPairingRevoked();
+            }
+            else if (!quiet)
+            {
+                var message = error.Code switch
+                {
+                    "card_unavailable" or "no_certificate" => "PhoneCardUnavailable",
+                    "denied" or "cancelled" => null,
+                    _ => "PhoneConnectionFailed",
+                };
+                if (message is not null)
+                {
+                    this.ShowStatusError(Strings.Get(message));
+                }
             }
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
@@ -486,27 +523,52 @@ internal sealed partial class MainPage : Page
         }
     }
 
+    private void ClearRemotePairing()
+    {
+        this.ReleaseRemoteIdentity();
+        this.hasPairing = false;
+        this.RefreshUi();
+    }
+
+    private void OnPairingRevoked()
+    {
+        this.ClearRemotePairing();
+        this.ShowInfoBar(InfoBarSeverity.Informational, Strings.Get("PairingRevoked"));
+    }
+
     // Poll reads the watch snapshot under a native lock. It never contacts the phone.
-    private void RefreshSigningOffer()
+    private void RefreshRemoteCard()
     {
         if (this.remoteIdentity is not RemoteIdentity identity)
         {
             return;
         }
 
-        bool available;
+        DisplayedCard card;
         try
         {
-            available = NativeRappService.PollPairing(identity.Handle).SigningAvailable;
+            var state = NativeRappService.PollPairing(identity.Handle);
+            switch (state.State)
+            {
+                case PairingPhase.Revoked:
+                    this.OnPairingRevoked();
+                    return;
+                case PairingPhase.Cancelled:
+                    this.ClearRemotePairing();
+                    return;
+                default:
+                    card = state.Card;
+                    break;
+            }
         }
         catch (Exception error) when (error is NativeRappException or JsonException)
         {
-            available = false;
+            card = DisplayedCard.Unavailable;
         }
 
-        if (identity.SigningAvailable != available)
+        if (identity.Card != card)
         {
-            this.remoteIdentity = identity with { SigningAvailable = available };
+            this.remoteIdentity = identity with { Card = card };
             this.RefreshUi();
         }
     }
@@ -541,9 +603,7 @@ internal sealed partial class MainPage : Page
         {
             await Task.Run(NativeRappService.ForgetPairings).ConfigureAwait(true);
             this.StatusInfoBar.IsOpen = false;
-            this.ReleaseRemoteIdentity();
-            this.hasPairing = false;
-            this.RefreshUi();
+            this.ClearRemotePairing();
             if (this.isLoaded && ReferenceEquals(this.Frame?.Content, this))
             {
                 if (
@@ -707,7 +767,7 @@ internal sealed partial class MainPage : Page
             return;
         }
 
-        this.RefreshSigningOffer();
+        this.RefreshRemoteCard();
         this.checkingLocalCard = true;
         try
         {
@@ -1357,7 +1417,7 @@ internal sealed partial class MainPage : Page
     )]
     private async void SignDocuments_Click(object sender, RoutedEventArgs args)
     {
-        this.RefreshSigningOffer();
+        this.RefreshRemoteCard();
         if (
             this.documentBusy
             || this.modalDialogOpen
@@ -1991,7 +2051,7 @@ internal sealed partial class MainPage : Page
             return false;
         }
 
-        return this.remoteIdentity is { SigningAvailable: true };
+        return this.remoteIdentity is { Card: DisplayedCard.Signing };
     }
 
     private void SetIdentityDisplay(string text, Brush? foreground, bool interactive)
@@ -2077,7 +2137,7 @@ internal sealed partial class MainPage : Page
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }
-        else if (this.remoteIdentity is RemoteIdentity identity)
+        else if (this.remoteIdentity is { Card: not DisplayedCard.Unavailable } identity)
         {
             this.SetIdentityDisplay(
                 identity.DisplayName,
@@ -2102,7 +2162,7 @@ internal sealed partial class MainPage : Page
         this.ReaderSelectorBox.IsEnabled = !this.documentBusy;
 
         bool showPinCodesButton = !hasStatusMessage && hasLocalReader;
-        bool showRemoteButton = !hasStatusMessage && !hasLocalReader;
+        bool showRemoteButton = !hasStatusMessage && !hasLocalReader && !this.hasPairing;
         this.PinCodesButton.Visibility = showPinCodesButton
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -2226,6 +2286,6 @@ internal sealed partial class MainPage : Page
         ulong Handle,
         string DisplayName,
         PhoneSelection Target,
-        bool SigningAvailable = false
+        DisplayedCard Card = DisplayedCard.Unavailable
     );
 }

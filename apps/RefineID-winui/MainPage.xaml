@@ -243,7 +243,7 @@
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        Click="RemoteAccess_Click"
+                        Click="IdentityAction_Click"
                         CornerRadius="{ThemeResource OverlayCornerRadius}"
                         ToolTipService.ToolTip="Remote Access"
                         Visibility="Collapsed"

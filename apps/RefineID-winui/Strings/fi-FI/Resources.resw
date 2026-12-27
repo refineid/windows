@@ -171,6 +171,15 @@
   <data name="PairingDenied" xml:space="preserve">
     <value>Puhelin hylkäsi yhdistämisen.</value>
   </data>
+  <data name="PairingRevoked" xml:space="preserve">
+    <value>Laitepari poistettiin puhelimesta.</value>
+  </data>
+  <data name="PhoneCardUnavailable" xml:space="preserve">
+    <value>Puhelin ei voinut lukea korttia.</value>
+  </data>
+  <data name="PhoneConnectionFailed" xml:space="preserve">
+    <value>Puhelimeen ei saatu yhteyttä.</value>
+  </data>
   <data name="PairingCancelled" xml:space="preserve">
     <value>Yhdistäminen peruutettiin.</value>
   </data>
