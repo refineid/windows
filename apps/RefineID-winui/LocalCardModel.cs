@@ -28,9 +28,6 @@ internal sealed class DocumentSignReport
     [JsonPropertyName("output_len")]
     public long OutputLength { get; init; }
 
-    [JsonPropertyName("signer_cn")]
-    public string? SignerCommonName { get; init; }
-
     [JsonPropertyName("verified")]
     public bool Verified { get; init; }
 

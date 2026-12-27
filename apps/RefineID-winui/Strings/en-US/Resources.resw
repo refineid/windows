@@ -468,6 +468,9 @@
   <data name="VerifyNotAllConfirmed" xml:space="preserve">
     <value>Some signatures could not be verified</value>
   </data>
+  <data name="VerificationChecks.Header" xml:space="preserve">
+    <value>Technical details</value>
+  </data>
   <data name="VerificationTimes.Text" xml:space="preserve">
     <value>Time and archiving</value>
   </data>
@@ -536,9 +539,6 @@
   </data>
   <data name="VerifyProven" xml:space="preserve">
     <value>Proven to exist by</value>
-  </data>
-  <data name="VerifyClaimed" xml:space="preserve">
-    <value>Claimed signing time</value>
   </data>
   <data name="VerifyUnproven" xml:space="preserve">
     <value>{0} · Unconfirmed</value>

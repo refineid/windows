@@ -16,6 +16,7 @@ internal sealed record SignerSection(
     IReadOnlyList<VerificationFact> Times
 )
 {
+    public bool HasVerdict => this.Verdict.Length != 0;
     public bool HasTimes => this.Times.Count != 0;
 }
 
@@ -55,6 +56,19 @@ internal sealed class VerificationSummary
                 document.Verdict == VerificationVerdict.Valid
                     ? string.Join(" ", Notices(document))
                     : SummaryText(document.Lists, primary);
+            // Keep a single routine result short. Problems and relationships
+            // between signatures must be visible without a second disclosure.
+            if (document.RoutineSigner is { } signer)
+            {
+                var row = document.Signatures[0];
+                this.Signers =
+                [
+                    new(SignerName(row.Signer), string.Empty, TimeFacts(signer).ToArray(), []),
+                ];
+                this.Checks = [.. SignerFacts(row), .. DocumentFacts(document)];
+                return;
+            }
+
             bool numbered = document.Signatures.Any(row => row.Countersigns is not null);
             this.Signers = document
                 .Signatures.Select((row, index) => Section(row, numbered ? index : null))
@@ -79,6 +93,9 @@ internal sealed class VerificationSummary
     public string Explanation { get; } = string.Empty;
     public IReadOnlyList<SignerSection> Signers { get; } = [];
     public IReadOnlyList<VerificationFact> Evidence { get; } = [];
+    public IReadOnlyList<VerificationFact> Checks { get; } = [];
+    public bool HasEvidence => this.Evidence.Count != 0;
+    public bool HasChecks => this.Checks.Count != 0;
     internal VerificationVerdict? Result { get; }
 
     public bool HasDetails => this.Result.HasValue;
@@ -258,22 +275,19 @@ internal sealed class VerificationSummary
                 _ => Strings.Get("VerifyNoEvidence"),
             }
         );
+        if (signer.ValidatedAt != signer.Proven)
+        {
+            yield return new(Strings.Get("VerifyValidation"), Time(signer.ValidatedAt));
+        }
     }
 
     private static IEnumerable<VerificationFact> TimeFacts(JudgedSignature signer)
     {
-        if (signer.Proven is { } proven)
+        if (signer.Proven is { } proven && !signer.HasMatchingTimestamp)
         {
             yield return new(Strings.Get("VerifyProven"), Time(proven));
         }
-        if (signer.Claimed is { } claimed)
-        {
-            yield return new(
-                Strings.Get("VerifyClaimed"),
-                Strings.Format("VerifyUnproven", Time(claimed))
-            );
-        }
-        if (signer.Timestamps.IsEmpty && signer.Proven is null && signer.Claimed is null)
+        if (signer.Timestamps.IsEmpty && signer.Proven is null)
         {
             yield return new(Strings.Get("VerifyTime"), Strings.Get("VerifyNoTime"));
         }
@@ -300,10 +314,9 @@ internal sealed class VerificationSummary
         {
             yield return new(
                 Strings.Get(archive is RenewalDue ? "VerifyRenewalDue" : "VerifyRenewBefore"),
-                archive.Until.ToLocalTime().ToString("G", CultureInfo.CurrentCulture)
+                Time(archive.Until)
             );
         }
-        yield return new(Strings.Get("VerifyValidation"), Time(signer.ValidatedAt));
     }
 
     private static IEnumerable<VerificationFact> DocumentFacts(VerifiedDocument document)
@@ -324,7 +337,7 @@ internal sealed class VerificationSummary
     }
 
     private static string Time(DateTimeOffset value) =>
-        value.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+        value.ToLocalTime().ToString("G", CultureInfo.CurrentCulture);
 
     private static string Stamp(TimeEvidence stamp) =>
         stamp switch

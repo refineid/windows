@@ -117,7 +117,11 @@ public sealed partial class ResourceTests
     [Fact]
     public void Every_key_the_code_names_has_a_text()
     {
-        var keys = Repository.Resources(ReferenceLanguage).Keys.ToHashSet();
+        // ResourceLoader addresses a XAML property such as Dialog.Title as Dialog/Title.
+        var keys = Repository
+            .Resources(ReferenceLanguage)
+            .Keys.Select(key => key.Replace('.', '/'))
+            .ToHashSet(StringComparer.Ordinal);
         Assert.Empty(
             Repository
                 .Captures(Repository.CSharp, CodeKey())

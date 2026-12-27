@@ -439,7 +439,7 @@ internal sealed partial class MainPage : Page
             this.ReleaseRemoteIdentity();
             this.remoteIdentity = new RemoteIdentity(
                 handle,
-                reading.Identity.DisplayName,
+                reading.Identity.DisplayName ?? Strings.Get("PairingDialog/Title"),
                 reading.Target
             );
             this.StatusInfoBar.IsOpen = false;
@@ -1685,8 +1685,8 @@ internal sealed partial class MainPage : Page
         string signerName = !string.IsNullOrWhiteSpace(card.Person) ? card.Person : card.Reader;
         string formatLabel =
             format == DocumentFormat.AsicE
-                ? Strings.Get("FormatAsicERadio.Content")
-                : Strings.Get("FormatPdfRadio.Content");
+                ? Strings.Get("FormatAsicERadio/Content")
+                : Strings.Get("FormatPdfRadio/Content");
         string summary =
             targets.Length == 1
                 ? Strings.Format(

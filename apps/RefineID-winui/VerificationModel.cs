@@ -44,6 +44,19 @@ internal sealed record VerifiedDocument(
     ImmutableArray<TimeEvidence> DocumentTimestamps
 ) : FileReport, IJsonOnDeserialized
 {
+    // Presentation only. Core supplies the verdict. Never collapse a warning,
+    // a counter-signature, or a time assertion without a trusted anchor.
+    internal JudgedSignature? RoutineSigner =>
+        Verdict == VerificationVerdict.Valid
+        && Signatures is [{ Countersigns: null, Assessment: JudgedSignature signer }]
+        && signer.Revocation is GoodStatus
+        && signer.Preservation is not RenewalDue
+        && signer.Timestamps.All(stamp => stamp is AnchoredTime)
+        && signer.Archives.All(stamp => stamp is AnchoredTime)
+        && DocumentTimestamps.All(stamp => stamp is AnchoredTime)
+            ? signer
+            : null;
+
     // Reject malformed wire shapes once, before a verdict can reach XAML.
     // Core alone judges signatures. Counter-signatures cannot vouch for a document.
     void IJsonOnDeserialized.OnDeserialized()
@@ -169,12 +182,14 @@ internal sealed record JudgedSignature(
     CertificatePath Chain,
     CertificateStatus Revocation,
     DateTimeOffset? Proven,
-    DateTimeOffset? Claimed,
     ImmutableArray<TimeEvidence> Timestamps,
     ImmutableArray<TimeEvidence> Archives,
     DateTimeOffset ValidatedAt
 ) : SignatureAssessment, IJsonOnDeserialized
 {
+    internal bool HasMatchingTimestamp =>
+        Timestamps.Any(stamp => stamp is AnchoredTime anchored && anchored.Time == Proven);
+
     void IJsonOnDeserialized.OnDeserialized()
     {
         // Cross-field wire invariants only. Core judges the path, the imprint

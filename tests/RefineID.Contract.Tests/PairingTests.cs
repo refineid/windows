@@ -12,12 +12,13 @@ public sealed class PairingTests
     public void The_remote_signing_request_carries_the_readers_exact_selection()
     {
         const string reply = """
-            {"ok":true,"data":{"identity":{"display_name":"Example"},
+            {"ok":true,"data":{"identity":{"display_name":"van MÄKI ÕIE  Liis-Anne"},
              "target":{"pair":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],
              "authentication":[255,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]}}}
             """;
         var type = RappJsonContext.Default.NativeEnvelopeCardReading;
         var reading = JsonSerializer.Deserialize(reply, type)!.Data!;
+        Assert.Equal("van MÄKI ÕIE  Liis-Anne", reading.Identity.DisplayName);
         var request = new RemoteSigningBatch(["sample.pdf"], reading.Target);
         var message = JsonSerializer.SerializeToElement(
             request,

@@ -7,9 +7,9 @@
 //! owned Rust string before use; this computer's display name is its own
 //! (`Windows - ` and the host name, RAPP v26.11.2 section 4.3 item 3). The
 //! requester never holds a CAN, PIN, or PUK, so none can cross this boundary;
-//! the phone-side proxy owns every credential. Public identity fields (the
-//! cardholder name and personal identifier) do cross in the JSON reply
-//! because the UI displays them, but they never enter a log.
+//! the phone-side proxy owns every credential. `WinUI` receives the optional
+//! cardholder label and the signing target. The personal identifier and
+//! the phone's free-form holder string stay outside the UI.
 //!
 //! The requester is long-lived, so this ABI is handle-based: a caller begins
 //! a pairing with the code the phone shows, polls its state, confirms it,
@@ -37,7 +37,6 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
-use refineid_cms::identity::holder_line;
 use refineid_cms::x509::{OwnedCert, extract_key_usage};
 use refineid_rapp::PairingCode;
 use refineid_rapp::ProfileName;
@@ -216,8 +215,16 @@ struct PhoneSelectionDto {
 
 #[derive(Serialize)]
 struct IdentityDto {
-    display_name: String,
-    person_id: String,
+    display_name: Option<String>,
+}
+
+// Only the selected certificate can supply the visible name.
+impl From<&IdentifiedCertificate> for IdentityDto {
+    fn from(selected: &IdentifiedCertificate) -> Self {
+        Self {
+            display_name: selected.certificate.view().subject.person_display_name(),
+        }
+    }
 }
 
 /// The phase of one pairing handle, shared between the background thread and
@@ -755,14 +762,9 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
             "The phone sent no certificate with the identity.",
         ));
     };
-    let organization = certificate.certificate.view().subject.organization_name();
-    let identity = IdentityDto {
-        display_name: holder_line(identity.holder_name, organization.as_ref()),
-        person_id: identity.card_id,
-    };
     Ok(IdentityRead {
         card: CardReadDto {
-            identity,
+            identity: IdentityDto::from(&certificate),
             target: PhoneSelectionDto {
                 pair: *session.pair_id().as_bytes(),
                 authentication: *certificate.fingerprint.as_bytes(),
@@ -1590,7 +1592,7 @@ mod tests {
     use super::{
         CARD_TO_PHONE_STATUS, CARD_TO_READER_STATUS, CARD_UNCONFIRMED_STATUS,
         CODE_NOT_ACCEPTED_STATUS, CONSENT_SHOWN_STATUS, EARLIER_PAIRING_STATUS,
-        IdentifiedCertificate, NO_PAIRING_STATUS, NONE_IN_PAIRING_MODE_STATUS, Offer,
+        IdentifiedCertificate, IdentityDto, NO_PAIRING_STATUS, NONE_IN_PAIRING_MODE_STATUS, Offer,
         PAIRING_INCOMPLETE_STATUS, Phase, REVOKED_STATUS_TAIL, SigningOffer,
         authentication_certificate, card_request_status, granted_profiles, is_watch_status,
         no_remote_card, search_failure_phase, should_report_failure, state_dto,
@@ -1718,6 +1720,17 @@ mod tests {
     /// A synthetic certificate for the same test holder whose key usage
     /// asserts both `digitalSignature` and `nonRepudiation`.
     const DUAL_USAGE_CERTIFICATE_DER: &[u8] = include_bytes!("mock_dual_usage_cert.der");
+
+    #[test]
+    fn a_card_without_person_fields_does_not_send_a_common_name_or_identifier_to_winui() {
+        let cert = IdentifiedCertificate::parse(AUTHENTICATION_CERTIFICATE_DER)
+            .expect("authentication fixture");
+        assert!(cert.certificate.view().subject.common_name().is_some());
+        assert_eq!(
+            serde_json::to_value(IdentityDto::from(&cert)).expect("UI identity"),
+            serde_json::json!({ "display_name": null })
+        );
+    }
 
     #[test]
     fn the_authentication_certificate_is_chosen_whatever_its_place() {

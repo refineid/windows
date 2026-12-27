@@ -468,6 +468,9 @@
   <data name="VerifyNotAllConfirmed" xml:space="preserve">
     <value>Kaikkia allekirjoituksia ei voitu varmistaa</value>
   </data>
+  <data name="VerificationChecks.Header" xml:space="preserve">
+    <value>Tekniset tiedot</value>
+  </data>
   <data name="VerificationTimes.Text" xml:space="preserve">
     <value>Aika ja arkistointi</value>
   </data>
@@ -536,9 +539,6 @@
   </data>
   <data name="VerifyProven" xml:space="preserve">
     <value>Olemassa viimeistään</value>
-  </data>
-  <data name="VerifyClaimed" xml:space="preserve">
-    <value>Ilmoitettu allekirjoitusaika</value>
   </data>
   <data name="VerifyUnproven" xml:space="preserve">
     <value>{0} · Ei vahvistettu</value>

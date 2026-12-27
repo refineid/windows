@@ -468,6 +468,9 @@
   <data name="VerifyNotAllConfirmed" xml:space="preserve">
     <value>Alla underskrifter kunde inte verifieras</value>
   </data>
+  <data name="VerificationChecks.Header" xml:space="preserve">
+    <value>Teknisk information</value>
+  </data>
   <data name="VerificationTimes.Text" xml:space="preserve">
     <value>Tid och arkivering</value>
   </data>
@@ -536,9 +539,6 @@
   </data>
   <data name="VerifyProven" xml:space="preserve">
     <value>Fanns senast</value>
-  </data>
-  <data name="VerifyClaimed" xml:space="preserve">
-    <value>Angiven tid för underskrift</value>
   </data>
   <data name="VerifyUnproven" xml:space="preserve">
     <value>{0} · Obekräftad</value>

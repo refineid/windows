@@ -177,8 +177,7 @@ struct CounterTarget {
 
 fn name(row: &SignatureRow) -> Option<String> {
     row.signer()
-        .map(refineid_doc_sign::verification::SignerIdentity::name)
-        .filter(|name| !name.is_empty())
+        .and_then(refineid_doc_sign::verification::SignerIdentity::display_name)
         .map(str::to_owned)
 }
 
@@ -243,7 +242,6 @@ struct Findings {
     chain: Chain,
     revocation: Status,
     proven: Option<Instant>,
-    claimed: Option<Instant>,
     timestamps: Box<[Stamp]>,
     archives: Box<[Stamp]>,
     validated_at: Instant,
@@ -275,7 +273,6 @@ impl Findings {
             },
             revocation: Status::of(report),
             proven: report.proof_of_existence().map(Instant),
-            claimed: report.claimed_signing_time().map(Instant),
             timestamps: report.timestamps().iter().map(Stamp::from).collect(),
             archives: report
                 .archive_timestamps()
@@ -332,7 +329,7 @@ mod tests {
             assert_eq!(facts["revocation"]["kind"], "Unavailable");
             assert_eq!(facts["verdict"], verdict);
             assert!(facts["proven"].is_null());
-            assert!(facts["claimed"].is_null());
+            assert!(facts.get("claimed").is_none());
             assert!(row["countersigns"].is_null());
             let stale = VerifiedDocument {
                 lists: AnchorSource::Lists {

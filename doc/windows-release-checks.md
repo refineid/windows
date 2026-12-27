@@ -74,10 +74,16 @@ foreach ($screen in 'Original', 'Modified', 'Batch') {
 
 Review all four languages at the default window size and at the capture
 size. Start with the file and its result. A failure or an inconclusive
-check must explain why before expansion. One native [WinUI Expander](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/expander)
-per report reveals the signers, times, archival evidence and document checks.
-Verify wrapping and date formats. Signer and issuer names stay in their
-original language.
+check must explain why before expansion. For one valid signature with
+no issues, expand the result to see the signer, trusted time, evidence
+level and any renewal deadline. **Technical details** reveals the issuer,
+certificate checks, document timestamps and trusted lists. Keep warnings,
+multiple signatures and counter-signatures in the first expansion.
+
+Check that an anchored signature timestamp at the exact proof instant
+appears once. Distinct times seconds apart must remain distinguishable.
+The name uses the certificate surname and full given name as written.
+Try a manual resize, a maximized window and a snapped window.
 
 This uses [progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/).
 Keep the three outcomes of [ETSI EN 319 102-1 §5.1.3](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=34)
@@ -109,7 +115,7 @@ the signature verdict. Never use a test root to obtain a positive result.
 | --- | --- | --- |
 | A matching signature value hides changed content | Show Core’s document verdict above the separate content and key checks. Only primary signatures determine it. | Both PDF fixtures, alone and in a mixed queue |
 | Unavailable or stale evidence appears trusted | Rust applies trusted-list freshness to document and signer verdicts. The managed boundary rejects unknown tags, incomplete findings and contradictory positive verdicts. | Native projection and managed contract tests |
-| A claimed date looks like proof | Keep claimed times, anchored proof, timestamp outcomes and later revocation separate. Only show the long-term evidence Core supplies. | Managed evidence tests |
+| A claimed date looks like proof | Omit the self-reported signing time from the WinUI contract. Show proof of existence, timestamp outcomes and later revocation separately. | Managed evidence tests |
 | A failed file hides another result | Keep typed file failures in the queue. Never format a native error or file path as a signer finding. | Native failure test and mixed batch check |
 
 ## Acceptance by feature

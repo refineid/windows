@@ -187,7 +187,7 @@ const NONE: &str = "-";
 enum Key {
     /// The file as named.
     File,
-    /// The signer certificate's common name.
+    /// The signer label.
     Signer,
     /// The signer an `XAdES` counter-signature counter-signs.
     Countersigns,
@@ -413,14 +413,15 @@ fn view(
     lists: &AnchorSource,
     lists_stale: bool,
 ) -> SignatureView {
-    let countersigns = row.counter_signs().map(|index| {
-        rows.get(index)
+    let label = |entry: Option<&SignatureRow>| {
+        entry
             .and_then(SignatureRow::signer)
-            .map_or_else(|| NONE.to_owned(), |signer| name_or_none(signer.name()))
-    });
-    let signer = row
-        .signer()
-        .map_or_else(|| NONE.to_owned(), |signer| name_or_none(signer.name()));
+            .and_then(|signer| signer.display_name())
+            .unwrap_or(NONE)
+            .to_owned()
+    };
+    let countersigns = row.counter_signs().map(|index| label(rows.get(index)));
+    let signer = label(Some(row));
     let judgement = match row.outcome() {
         SignatureOutcome::Judged(report) => Judgement::Judged(facts(report, lists, lists_stale)),
         SignatureOutcome::Unsupported { .. } => Judgement::Unsupported,
@@ -496,15 +497,6 @@ impl SignatureView {
     }
 }
 
-/// A name as the certificate spells it, or `-` when it is empty.
-fn name_or_none(name: &str) -> String {
-    if name.is_empty() {
-        NONE.to_owned()
-    } else {
-        name.to_owned()
-    }
-}
-
 /// The time, or `-`.
 fn time_or_none(time: Option<DateTime>) -> String {
     time.map_or_else(|| NONE.to_owned(), |time| time.to_string())
@@ -516,7 +508,7 @@ mod tests {
 
     /// The file as named.
     const FILE: &str = "contract.pdf";
-    /// The signer's common name.
+    /// The signer label.
     const SIGNER: &str = "SURNAME GIVEN 12345678X";
     /// A name carrying a newline, a carriage return and NUL.
     const NAME_WITH_CONTROLS: &str = "SURNAME\nGIVEN\r\0";
@@ -664,12 +656,6 @@ mod tests {
         assert!(!text.contains("verdict: valid"));
         assert!(text.contains("reason: trusted lists expired: could not refresh\n"));
         assert!(text.contains("trust-lists: 1970-01-01T00:00:00Z stale\n"));
-    }
-
-    #[test]
-    fn an_empty_name_is_none() {
-        assert_eq!(name_or_none(""), NONE);
-        assert_eq!(name_or_none(SIGNER), SIGNER);
     }
 
     #[test]

@@ -14,7 +14,7 @@ public sealed class VerificationTests
          "signatures":[{"signer":"Sample signer","countersigns":null,
          "assessment":{"kind":"Judged","verdict":"Indeterminate","issuer":"Sample issuer",
          "preservation":{"kind":"Basic"},"content":"Intact","signature_valid":true,"chain":"Unverified",
-         "revocation":{"kind":"Unavailable"},"proven":null,"claimed":"2026-01-01T00:00:00Z",
+         "revocation":{"kind":"Unavailable"},"proven":null,
          "timestamps":[],"archives":[],"validated_at":"2026-01-01T12:00:00Z"}}],
          "document_timestamps":[]},"error":null}
         """;
@@ -36,11 +36,13 @@ public sealed class VerificationTests
         Assert.IsType<UnavailableStatus>(signer.Revocation);
         Assert.IsType<BasicEvidence>(signer.Preservation);
         Assert.Null(signer.Proven);
-        Assert.NotNull(signer.Claimed);
+        Assert.Empty(signer.Timestamps);
+        Assert.Null(document.RoutineSigner);
     }
 
     [Theory]
     [InlineData("\"signature_valid\":true,", "")]
+    [InlineData("\"proven\":null", "\"proven\":null,\"claimed\":\"2026-01-01T00:00:00Z\"")]
     [InlineData("\"preservation\":{\"kind\":\"Basic\"},", "")]
     [InlineData("\"Basic\"", "\"Timestamped\"")]
     [InlineData("\"Basic\"", "\"LongTerm\"")]
@@ -64,6 +66,25 @@ public sealed class VerificationTests
     {
         Assert.ThrowsAny<JsonException>(() =>
             Read(Reply.Replace(old, replacement, StringComparison.Ordinal))
+        );
+    }
+
+    [Fact]
+    public void Only_the_exact_anchored_time_can_stand_for_the_proof()
+    {
+        var document = Assert.IsType<VerifiedDocument>(Read(Reply));
+        var signer = Assert.IsType<JudgedSignature>(Assert.Single(document.Signatures).Assessment);
+        var proof = signer.ValidatedAt;
+        var stamped = signer with { Preservation = new TimestampedEvidence(), Proven = proof };
+        Assert.True((stamped with { Timestamps = [new AnchoredTime(proof)] }).HasMatchingTimestamp);
+        Assert.False((stamped with { Timestamps = [new ClaimedTime(proof)] }).HasMatchingTimestamp);
+        Assert.False(
+            (
+                stamped with
+                {
+                    Timestamps = [new AnchoredTime(proof.AddSeconds(1))],
+                }
+            ).HasMatchingTimestamp
         );
     }
 
@@ -97,10 +118,21 @@ public sealed class VerificationTests
         var signer = Assert.IsType<JudgedSignature>(Assert.Single(document.Signatures).Assessment);
         var archive = Assert.IsAssignableFrom<ArchiveEvidence>(signer.Preservation);
         Assert.Equal(kind == "RenewalDue", archive is RenewalDue);
+        Assert.Equal(kind == "RenewBefore", document.RoutineSigner == signer);
+        Assert.Null((document with { DocumentTimestamps = [new InvalidTime()] }).RoutineSigner);
+        Assert.Null(
+            (
+                document with
+                {
+                    Signatures = [.. document.Signatures, .. document.Signatures],
+                }
+            ).RoutineSigner
+        );
         // A later revocation does not invalidate the earlier sealed proof.
         string after = json.Replace("\"Good\"", "\"RevokedAfterProof\"", StringComparison.Ordinal);
         var later = Assert.IsType<VerifiedDocument>(Read(after));
         Assert.Equal(VerificationVerdict.Valid, later.Verdict);
+        Assert.Null(later.RoutineSigner);
         Assert.ThrowsAny<JsonException>(() =>
             Read(after.Replace("12:00:00Z", "10:00:00Z", StringComparison.Ordinal))
         );

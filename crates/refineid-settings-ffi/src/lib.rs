@@ -425,7 +425,6 @@ pub unsafe extern "C" fn refineid_settings_verify_container(
 struct DocumentSignJson {
     output_path: PathBuf,
     output_len: usize,
-    signer_cn: Option<String>,
     /// Whether the written signature passed the local check; a skipped
     /// check counts as passed, a failed one does not.
     verified: bool,
@@ -440,7 +439,6 @@ impl From<SignReport> for DocumentSignJson {
         Self {
             output_path: report.signature_path,
             output_len: report.output_len,
-            signer_cn: report.cert_subject_cn.map(|cn| cn.as_str().to_owned()),
             development_build: report
                 .below_requested_level
                 .as_ref()

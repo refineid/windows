@@ -103,14 +103,11 @@ internal sealed class CardReading
     public required PhoneSelection Target { get; init; }
 }
 
-/// <summary>The public identity fields from the card.</summary>
+/// <summary>The optional name on the authentication certificate.</summary>
 internal sealed class CardIdentity
 {
     [JsonPropertyName("display_name")]
-    public string DisplayName { get; init; } = string.Empty;
-
-    [JsonPropertyName("person_id")]
-    public string PersonId { get; init; } = string.Empty;
+    public string? DisplayName { get; init; }
 }
 
 /// <summary>Reflection-free serialization metadata for the RAPP boundary.</summary>

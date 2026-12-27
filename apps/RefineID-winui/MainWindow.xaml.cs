@@ -15,7 +15,7 @@ using WinRT.Interop;
 /// <summary>The single window: a Mica-backed title bar over the main page.</summary>
 internal sealed partial class MainWindow : Window
 {
-    /// <summary>Initial desktop window size in physical pixels.</summary>
+    /// <summary>Initial desktop window size in effective pixels.</summary>
     private static readonly SizeInt32 InitialSize = new(560, 480);
 
     /// <summary>
@@ -160,8 +160,13 @@ internal sealed partial class MainWindow : Window
 
     private void ApplyInitialPlacement()
     {
-        this.AppWindow.Resize(InitialSize);
-        this.AppWindow.Move(new PointInt32(50, 20));
+        double scale = WindowScale(WindowNative.GetWindowHandle(this));
+        this.AppWindow.Resize(
+            new SizeInt32(
+                (int)Math.Ceiling(InitialSize.Width * scale),
+                (int)Math.Ceiling(InitialSize.Height * scale)
+            )
+        );
     }
 
     private void OnFirstActivated(object sender, WindowActivatedEventArgs args)
@@ -177,6 +182,17 @@ internal sealed partial class MainWindow : Window
         this.Activated -= this.OnFirstActivated;
     }
 
+    private static double WindowScale(IntPtr handle)
+    {
+        uint dpi = GetDpiForWindow(handle);
+        if (dpi == 0)
+        {
+            dpi = GetDpiForSystem();
+        }
+
+        return dpi == 0 ? 1.0 : dpi / 96.0;
+    }
+
     private IntPtr WindowSubclassProc(
         IntPtr hWnd,
         uint uMsg,
@@ -188,13 +204,7 @@ internal sealed partial class MainWindow : Window
     {
         if (uMsg == WindowMessageGetMinMaxInfo && lParam != IntPtr.Zero)
         {
-            uint dpi = GetDpiForWindow(hWnd);
-            if (dpi == 0)
-            {
-                dpi = GetDpiForSystem();
-            }
-
-            double scale = dpi == 0 ? 1.0 : dpi / 96.0;
+            double scale = WindowScale(hWnd);
             MinMaxInfo info = Marshal.PtrToStructure<MinMaxInfo>(lParam);
             info.MinTrackSize = new Point2D
             {

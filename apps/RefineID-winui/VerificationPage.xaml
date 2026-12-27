@@ -38,7 +38,11 @@
                     Text="{x:Bind Name}"
                     TextWrapping="Wrap"
                 />
-                <TextBlock Text="{x:Bind Verdict}" TextWrapping="Wrap" />
+                <TextBlock
+                    Text="{x:Bind Verdict}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind HasVerdict}"
+                />
                 <ItemsControl
                     ItemTemplate="{StaticResource FactTemplate}"
                     ItemsSource="{x:Bind Facts}"
@@ -76,6 +80,7 @@
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch"
                     AutomationProperties.Name="{x:Bind AccessibleName}"
+                    Expanding="Details_Expanding"
                     Visibility="{x:Bind HasDetails}"
                 >
                     <Expander.Header>
@@ -127,11 +132,24 @@
                             AutomationProperties.HeadingLevel="Level3"
                             Style="{StaticResource BodyStrongTextBlockStyle}"
                             TextWrapping="Wrap"
+                            Visibility="{x:Bind HasEvidence}"
                         />
                         <ItemsControl
                             ItemTemplate="{StaticResource FactTemplate}"
                             ItemsSource="{x:Bind Evidence}"
                         />
+                        <Expander
+                            x:Uid="VerificationChecks"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Expanding="Details_Expanding"
+                            Visibility="{x:Bind HasChecks}"
+                        >
+                            <ItemsControl
+                                ItemTemplate="{StaticResource FactTemplate}"
+                                ItemsSource="{x:Bind Checks}"
+                            />
+                        </Expander>
                     </StackPanel>
                 </Expander>
             </StackPanel>
