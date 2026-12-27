@@ -232,6 +232,7 @@ enum Phase {
         pair_id: PairId,
     },
     Denied,
+    VersionMismatch,
     Cancelled,
     Failed(String),
 }
@@ -1031,7 +1032,7 @@ fn hold_offering_session(
         }
         registry_entry_apply(handle_id, |shared| {
             shared.card = session.card_status();
-            shared.signing.live = session.document_candidate();
+            shared.signing.live = session.document_card();
         });
         if store_checked.elapsed() >= std::time::Duration::from_millis(STORE_CHECK_INTERVAL_MS) {
             store_checked = std::time::Instant::now();
@@ -1351,6 +1352,14 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
             card_present: None,
             signing_available: false,
         },
+        Phase::VersionMismatch => PairingStateDto {
+            state: "version_mismatch",
+            peer: None,
+            pair_id_hex: None,
+            message: None,
+            card_present: None,
+            signing_available: false,
+        },
         Phase::Cancelled => PairingStateDto {
             state: "cancelled",
             peer: None,
@@ -1424,6 +1433,7 @@ fn publish_decision_sender(handle_id: u64, decision_tx: Sender<Option<Vec<Profil
 /// The phase a pairing search that paired with no phone ends in.
 fn search_failure_phase(error: PairingSearchError) -> Phase {
     match error {
+        PairingSearchError::VersionMismatch => Phase::VersionMismatch,
         PairingSearchError::Stopped => Phase::Cancelled,
         PairingSearchError::Ceremony(PairingError::DeniedLocally | PairingError::AbortedByPeer) => {
             Phase::Denied
@@ -1632,6 +1642,9 @@ mod tests {
     fn state_labels_are_closed() {
         assert_eq!(state_dto(&Phase::Offer).state, "offer");
         assert_eq!(state_dto(&Phase::Denied).state, "denied");
+        let mismatch = state_dto(&search_failure_phase(PairingSearchError::VersionMismatch));
+        assert_eq!(mismatch.state, "version_mismatch");
+        assert!(mismatch.peer.is_none());
         assert_eq!(state_dto(&Phase::Cancelled).state, "cancelled");
         assert_eq!(state_dto(&Phase::Paired { pair_id: PAIR }).state, "paired");
     }

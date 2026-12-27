@@ -5,7 +5,7 @@
 //!
 //! The custodian here is test scaffolding, not a product: the real
 //! custodians are the holder's phones. It speaks the exact wire of RAPP
-//! v26.11.2 so the requester is exercised end to end: code pairing through
+//! v26.12.27 so the requester is exercised end to end: code pairing through
 //! `CPace` KC2 and `Noise_XXpsk3` with grant agreement and the storage
 //! confirmation, `Noise_KK` sessions with the Custodian's `session.ready`
 //! and card status, operations and their results inside their session,
@@ -180,7 +180,7 @@ fn custodian_offer_with(offer_id: OfferId) -> PairingOffer {
     .unwrap()
 }
 
-/// Serves a random offer's bootstrap (RAPP v26.11.2 section 4.2) and
+/// Serves a random offer's bootstrap (RAPP v26.12.27 section 4.2) and
 /// returns the offer and its `CPace` context.
 fn serve_offer<T: FrameTransport>(transport: &mut T) -> (PairingOffer, Vec<u8>) {
     let offer = custodian_offer();
@@ -666,17 +666,67 @@ fn signing_restrictions_reject_the_read_before_it_reaches_the_phone() {
                 .unwrap(),
             OperationOutcome::Rejected(ResultError::CardError)
         );
-        assert_eq!(session.signing_card(), None);
-        assert_eq!(session.document_candidate(), None);
+        assert_eq!(session.document_card(), None);
         assert_eq!(
             requester
-                .read_document_certificate(&mut session, OPERATION_LIFETIME_MS, card_fingerprint())
+                .read_document_certificate(
+                    &mut session,
+                    Some(card_fingerprint()),
+                    OPERATION_LIFETIME_MS
+                )
                 .unwrap(),
             OperationOutcome::Rejected(ResultError::CardError)
         );
         requester.disconnect(&mut session, CloseReason::UserDisconnect);
         assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
     }
+}
+
+#[test]
+fn deferred_card_accepts_a_document_without_answering_generic_discovery() {
+    let offer = signing_report(refineid_rapp::RappSigningAvailability::OnDemand);
+    let mut requester = test_requester();
+    let (pair_id, proxy_pairing) = paired(&mut requester, &[ProfileName::DocumentSigning]);
+    let (requester_transport, proxy_transport) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let proxy = std::thread::spawn(move || {
+        let mut session = proxy_accept_session_with_card(&proxy_pairing, proxy_transport, offer);
+        let request = session.receive_request();
+        assert_eq!(request.operation, QUALIFIED_READ);
+        session.send(&TypedMessage::OperationResult(
+            OperationResultMessage::completed(
+                request.operation_id,
+                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
+            ),
+        ));
+        session.receive_close()
+    });
+    let mut session = requester.connect(pair_id, requester_transport).unwrap();
+    assert_eq!(
+        requester
+            .execute(&mut session, &QUALIFIED_READ, OPERATION_LIFETIME_MS)
+            .unwrap(),
+        OperationOutcome::Rejected(ResultError::CardError)
+    );
+    assert_eq!(session.document_card(), Some(card_fingerprint()));
+    let other_card = CertificateFingerprint::of_certificate(b"other displayed card");
+    assert_eq!(
+        requester
+            .read_document_certificate(&mut session, Some(other_card), OPERATION_LIFETIME_MS)
+            .unwrap(),
+        OperationOutcome::Rejected(ResultError::CardError)
+    );
+    assert_eq!(
+        requester
+            .read_document_certificate(
+                &mut session,
+                Some(card_fingerprint()),
+                OPERATION_LIFETIME_MS
+            )
+            .unwrap(),
+        OperationOutcome::Completed(CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()))
+    );
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
 }
 
 #[test]
@@ -695,58 +745,14 @@ fn a_queued_withdrawal_is_observed_before_sending_a_qualified_read() {
     let mut session = requester.connect(pair_id, requester_transport).unwrap();
     queued.recv_timeout(DEADLINE).unwrap();
     requester.keep_alive(&mut session).unwrap();
-    assert_eq!(session.signing_card(), Some(card_fingerprint()));
+    assert_eq!(session.document_card(), Some(card_fingerprint()));
     assert_eq!(
         requester
             .execute(&mut session, &QUALIFIED_READ, OPERATION_LIFETIME_MS)
             .unwrap(),
         OperationOutcome::Rejected(ResultError::CardError)
     );
-    assert_eq!(session.signing_card(), None);
-    requester.disconnect(&mut session, CloseReason::UserDisconnect);
-    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
-}
-
-#[test]
-fn deferred_read_needs_an_explicit_document_and_a_continuous_offer() {
-    let ready = signing_report(refineid_rapp::RappSigningAvailability::OnDemand);
-    let mut requester = test_requester();
-    let (pair_id, proxy_pairing) = paired(&mut requester, &[ProfileName::DocumentSigning]);
-    let (requester_transport, proxy_transport) = MemoryTransport::pair(CANDIDATE, DEADLINE);
-    let proxy = std::thread::spawn(move || {
-        let mut session = proxy_accept_session_with_card(&proxy_pairing, proxy_transport, ready);
-        let request = session.receive_request();
-        session.send(&TypedMessage::OperationResult(
-            OperationResultMessage::completed(
-                request.operation_id,
-                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
-            ),
-        ));
-        session.receive_close()
-    });
-    let mut session = requester.connect(pair_id, requester_transport).unwrap();
-    assert_eq!(
-        requester
-            .execute(&mut session, &QUALIFIED_READ, OPERATION_LIFETIME_MS)
-            .unwrap(),
-        OperationOutcome::Rejected(ResultError::CardError)
-    );
-    assert_eq!(session.document_candidate(), Some(card_fingerprint()));
-    let other = CertificateFingerprint::of_certificate(b"other document");
-    assert_eq!(
-        requester
-            .read_document_certificate(&mut session, OPERATION_LIFETIME_MS, other)
-            .unwrap(),
-        OperationOutcome::Rejected(ResultError::CardError)
-    );
-    assert_eq!(session.signing_card(), None);
-    assert!(matches!(
-        requester
-            .read_document_certificate(&mut session, OPERATION_LIFETIME_MS, card_fingerprint())
-            .unwrap(),
-        OperationOutcome::Completed(_)
-    ));
-    assert_eq!(session.signing_card(), Some(card_fingerprint()));
+    assert_eq!(session.document_card(), None);
     requester.disconnect(&mut session, CloseReason::UserDisconnect);
     assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
 }
@@ -1043,7 +1049,7 @@ fn forgetting_while_disconnected_removes_the_pairing_immediately() {
     ));
 }
 
-/// The quit bound of RAPP v26.11.8 section 4.5 item 8.
+/// The quit bound of RAPP v26.12.27 section 4.5 item 8.
 const QUIT_BOUND: Duration = Duration::from_millis(QUIT_WITHDRAWAL_BOUND_MS);
 
 /// A requester that follows `withdrawal`.
@@ -1696,6 +1702,35 @@ fn a_search_that_tried_no_phone_finds_none_in_pairing_mode() {
         PairingSearchError::NoneInPairingMode.to_string(),
         "no phone in pairing mode was found"
     );
+}
+
+#[test]
+fn an_incompatible_phone_suggests_an_update_without_trying_a_code() {
+    use refineid_rapp::{
+        WIRE_VERSION, WireValue, decode_deterministic_cbor, encode_deterministic_cbor,
+    };
+
+    let mut requester = test_requester();
+    let (requester_transport, mut proxy) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let offer = custodian_offer();
+    let bytes = offer.to_cbor().expect("offer");
+    let WireValue::Map(mut map) = decode_deterministic_cbor(&bytes).expect("map") else {
+        unreachable!("offer map");
+    };
+    let (year, month, day) = WIRE_VERSION;
+    let version =
+        [year, month, day.saturating_sub(1)].map(|part| WireValue::Unsigned(u64::from(part)));
+    map.insert("version".to_owned(), WireValue::Array(version.to_vec()));
+    let frame = encode_deterministic_cbor(&WireValue::Map(map)).expect("versioned offer");
+    proxy.send_frame(&frame).expect("bootstrap");
+    let outcome = requester.pair_with_code(
+        SHOWN_CODE,
+        &mut OpenedConnection::new(requester_transport),
+        |_, _| unreachable!("mismatched version reached confirmation"),
+    );
+    assert_eq!(outcome, Err(PairingSearchError::VersionMismatch));
+    assert!(proxy.receive_frame().is_err());
+    assert!(requester.store().pair_ids().is_empty());
 }
 
 #[test]

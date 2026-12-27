@@ -71,6 +71,16 @@ public sealed class PairingTests
         Assert.ThrowsAny<JsonException>(() => Read(state));
 
     [Fact]
+    public void An_incompatible_offer_has_no_peer_to_confirm()
+    {
+        const string reply = """{"state":"version_mismatch"}""";
+        Assert.Equal(PairingPhase.VersionMismatch, Read(reply).State);
+        Assert.Throws<JsonException>(() =>
+            Read("""{"state":"version_mismatch","peer":{"display_name":"Example"}}""")
+        );
+    }
+
+    [Fact]
     public void The_phone_peer_is_required_for_confirmation()
     {
         var state = Read("""{"state":"awaiting_confirmation","peer":{"display_name":"Example"}}""");

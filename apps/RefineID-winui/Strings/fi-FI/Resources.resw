@@ -168,6 +168,9 @@
   <data name="PairingCancelled" xml:space="preserve">
     <value>Yhdistäminen peruutettiin.</value>
   </data>
+  <data name="PairingVersionMismatch" xml:space="preserve">
+    <value>Päivitä RefineID molemmissa laitteissa.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
     <value>Yhdistäminen epäonnistui.</value>
   </data>

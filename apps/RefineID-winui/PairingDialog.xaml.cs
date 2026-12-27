@@ -155,6 +155,9 @@ internal sealed partial class PairingDialog : ContentDialog
             case PairingPhase.Cancelled:
                 this.TakeNextCode(Strings.Get("PairingCancelled"));
                 break;
+            case PairingPhase.VersionMismatch:
+                this.TakeNextCode(Strings.Get("PairingVersionMismatch"));
+                break;
             case PairingPhase.Failed:
                 this.TakeNextCode(state.Message ?? Strings.Get("PairingFailed"));
                 break;

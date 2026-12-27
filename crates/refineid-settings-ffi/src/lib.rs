@@ -42,9 +42,7 @@ use refineid_pkcs15::ChipSerial;
 use refineid_windows_credential_store::{
     delete_can, read_can, read_can_for_serial, save_can_for_card,
 };
-use refineid_windows_doc_sign::phone::{
-    PhoneTarget, SigningSource, card_in_a_reader, current_source,
-};
+use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, displayed_source};
 use refineid_windows_doc_sign::sign::{DocumentSignError, DocumentSignRequest, sign};
 use refineid_windows_doc_sign::verify::verify_file;
 use refineid_windows_driver_probe::{self, LocalCardSupport};
@@ -372,11 +370,15 @@ pub extern "C" fn refineid_settings_card_in_a_reader() -> bool {
 /// `unknown` means Windows could not complete the check.
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_settings_detect_local_card_support() -> *mut c_char {
-    reply_json(|| Ok(detect_local_card_support()))
+    reply_json(|| {
+        Ok(local_card_support_report(
+            refineid_windows_driver_probe::detect(),
+        ))
+    })
 }
 
-fn detect_local_card_support() -> LocalCardSupportReport {
-    match refineid_windows_driver_probe::detect() {
+const fn local_card_support_report(support: LocalCardSupport) -> LocalCardSupportReport {
+    match support {
         LocalCardSupport::Ready { reader_count } => LocalCardSupportReport {
             state: "ready",
             reader_count: Some(reader_count.get()),
@@ -500,7 +502,7 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
         unsafe {
             sign_documents_inner(
                 vec![input],
-                None,
+                SigningSource::Reader,
                 format,
                 language,
                 pin,
@@ -533,27 +535,28 @@ struct PhoneSelection {
 }
 
 impl SigningBatch {
-    fn into_parts(self) -> (Vec<String>, Option<PhoneTarget>) {
+    fn into_parts(self) -> (Vec<String>, Option<PhoneSelection>) {
         match self {
             Self::Paths(paths) => (paths, None),
-            Self::Remote { paths, target } => (
-                paths,
-                Some(PhoneTarget {
-                    pair_id: refineid_rapp::PairId::from_array(target.pair),
-                    displayed: Some(refineid_rapp::CertificateFingerprint::from_array(
-                        target.authentication,
-                    )),
-                }),
-            ),
+            Self::Remote { paths, target } => (paths, Some(target)),
         }
     }
 }
 
+impl PhoneSelection {
+    fn resolve(self) -> Option<SigningSource> {
+        displayed_source(
+            refineid_rapp::PairId::from_array(self.pair),
+            refineid_rapp::CertificateFingerprint::from_array(self.authentication),
+        )
+    }
+}
 /// Sign one or more documents with the card's qualified signature key,
 /// optionally binding the signing transaction to a specific reader and
 /// displayed card serial.
 ///
-/// `paths_json` is a UTF-8 JSON array of one or more file paths. For
+/// paths_json carries a local path array or paths and the selected
+/// phone identity. For
 /// `FORMAT_PADES`, exactly one `.pdf` path is required; for `FORMAT_ASICE`,
 /// all paths are packaged into one `ASiC-E` container.
 ///
@@ -625,11 +628,27 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
                 )
             }?))
         };
+        let source = match phone {
+            Some(target)
+                if reader_filter.is_none() && expected_serial.is_none() && pin_length == 0 =>
+            {
+                target
+                    .resolve()
+                    .ok_or_else(|| ApiFailure::new("card_changed", "The selected phone changed."))?
+            }
+            None if reader_filter.is_some() && expected_serial.is_some() => SigningSource::Reader,
+            _ => {
+                return Err(ApiFailure::new(
+                    "card_changed",
+                    "Choose a signing card again.",
+                ));
+            }
+        };
         // SAFETY: `pin` pointer validity is part of this function's safety contract.
         unsafe {
             sign_documents_inner(
                 paths,
-                phone,
+                source,
                 format,
                 language,
                 pin,
@@ -653,7 +672,7 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
 )]
 unsafe fn sign_documents_inner(
     mut paths: Vec<PathBuf>,
-    phone: Option<PhoneTarget>,
+    source: SigningSource,
     format: Format,
     language: u16,
     pin: *const u8,
@@ -674,20 +693,6 @@ unsafe fn sign_documents_inner(
             "A PDF signature needs a .pdf file; other files go into a container.",
         ));
     }
-    let source = match (
-        phone,
-        reader_filter.is_some() || expected_serial.is_some() || pin_length != 0,
-    ) {
-        (Some(_), true) => {
-            return Err(ApiFailure::new(
-                "invalid_source",
-                "Conflicting card selections.",
-            ));
-        }
-        (Some(target), false) => SigningSource::Phone(target),
-        (None, true) => SigningSource::Reader,
-        (None, false) => current_source(),
-    };
     let pin = match source {
         SigningSource::Reader if pin_length > 0 => {
             // SAFETY: The secret is copied into the signing service's
@@ -1541,8 +1546,8 @@ mod tests {
             .into_parts();
         assert_eq!(paths, ["sample.pdf"]);
         let selected = target.expect("phone");
-        assert_eq!(selected.pair_id.as_bytes(), &pair);
-        assert_eq!(selected.displayed, Some(card));
+        assert_eq!(selected.pair, pair);
+        assert_eq!(&selected.authentication, card.as_bytes());
         batch["target"]["authentication"] = serde_json::json!([]);
         assert!(serde_json::from_value::<super::SigningBatch>(batch).is_err());
     }

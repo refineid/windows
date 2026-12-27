@@ -168,6 +168,9 @@
   <data name="PairingCancelled" xml:space="preserve">
     <value>The pairing was cancelled.</value>
   </data>
+  <data name="PairingVersionMismatch" xml:space="preserve">
+    <value>Update RefineID on both devices.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
     <value>The pairing attempt failed.</value>
   </data>

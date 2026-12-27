@@ -7,6 +7,7 @@
 //! reader-qualified KSP query. Never enumerate the provider's certificate
 //! store here, since that also requests the qualified signing container.
 
+#[cfg(windows)]
 use crate::card_certificates::{CardCertificate, ReaderName};
 
 /// The Card Module's file name, as a card's registration names it

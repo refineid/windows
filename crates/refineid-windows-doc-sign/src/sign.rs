@@ -452,10 +452,7 @@ mod tests {
                 expected_serial,
             };
             let error = sign_unreported(
-                SigningSource::Phone(crate::phone::PhoneTarget {
-                    pair_id,
-                    displayed: None,
-                }),
+                SigningSource::Phone(crate::phone::PhoneTarget::paired(pair_id)),
                 request,
                 None,
                 |_| panic!("a locally bound phone request reached signing setup"),
