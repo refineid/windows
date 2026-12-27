@@ -70,6 +70,7 @@ internal sealed partial class CaptureApp
         {
             throw new InvalidOperationException("Pairing focus");
         }
+        await WindowCapture.WaitForTransitionAsync();
         await WindowCapture.SaveAsync(window, language + ".png");
         await EditAsync(field, "?");
         var message = FrameworkElementAutomationPeer.CreatePeerForElement(status);
