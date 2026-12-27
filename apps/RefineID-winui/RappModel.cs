@@ -82,6 +82,17 @@ internal sealed class Acknowledgement
     public bool Ok { get; init; }
 }
 
+/// <summary>Public identity from the same authenticated session as the displayed name.</summary>
+internal sealed record PhoneSelection(
+    [property: JsonPropertyName("pair")] IReadOnlyList<byte> Pair,
+    [property: JsonPropertyName("authentication")] IReadOnlyList<byte> Authentication
+);
+
+internal sealed record RemoteSigningBatch(
+    [property: JsonPropertyName("paths")] string[] Paths,
+    [property: JsonPropertyName("target")] PhoneSelection Target
+);
+
 /// <summary>One remote card reading: the holder identity.</summary>
 internal sealed class CardReading
 {
@@ -108,5 +119,6 @@ internal sealed class CardIdentity
 [JsonSerializable(typeof(NativeEnvelope<PairingState>))]
 [JsonSerializable(typeof(NativeEnvelope<Acknowledgement>))]
 [JsonSerializable(typeof(NativeEnvelope<CardReading>))]
+[JsonSerializable(typeof(RemoteSigningBatch))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]
 internal sealed partial class RappJsonContext : JsonSerializerContext;

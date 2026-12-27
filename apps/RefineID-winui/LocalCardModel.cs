@@ -5,17 +5,6 @@ namespace RefineID;
 
 using System.Text.Json.Serialization;
 
-/// <summary>Public identity from the same authenticated session as the displayed name.</summary>
-internal sealed record PhoneSelection(
-    [property: JsonPropertyName("pair")] int[] Pair,
-    [property: JsonPropertyName("authentication")] int[] Authentication
-);
-
-internal sealed record RemoteSigningBatch(
-    [property: JsonPropertyName("paths")] string[] Paths,
-    [property: JsonPropertyName("target")] PhoneSelection Target
-);
-
 /// <summary>The two user PINs of a FINEID card, as the native layer numbers them.</summary>
 internal enum PinSlot : byte
 {
@@ -333,7 +322,6 @@ internal sealed class MutationResult
 [JsonSerializable(typeof(NativeEnvelope<MutationResult>))]
 [JsonSerializable(typeof(NativeEnvelope<DocumentSignReport>))]
 [JsonSerializable(typeof(string[]))]
-[JsonSerializable(typeof(RemoteSigningBatch))]
 internal sealed partial class LocalCardJsonContext : JsonSerializerContext;
 
 /// Mirror of the settings-ffi JSON for the local-card lane probe.

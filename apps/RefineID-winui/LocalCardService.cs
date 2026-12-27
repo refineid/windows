@@ -162,7 +162,7 @@ internal static partial class LocalCardService
                 )
                 : JsonSerializer.SerializeToUtf8Bytes(
                     new RemoteSigningBatch(paths, phone),
-                    LocalCardJsonContext.Default.RemoteSigningBatch
+                    RappJsonContext.Default.RemoteSigningBatch
                 );
             pinCopy = pinBytes is { Length: > 0 } ? [.. pinBytes] : [];
             reasonBytes = Encoding.UTF8.GetBytes(reason);

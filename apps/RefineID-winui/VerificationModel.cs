@@ -185,7 +185,9 @@ internal sealed record JudgedSignature(
             || (intact && (Preservation is BasicEvidence) != (Proven is null))
             || (
                 Preservation is LongTermEvidence or ArchiveEvidence
-                && (Chain != CertificatePath.Anchored || Revocation is not GoodStatus)
+                // A sealed revision can carry good evidence even when the
+                // current status is unavailable or records a later revocation.
+                && (Chain != CertificatePath.Anchored || Revocation is Revoked)
             )
             || (Preservation is ArchiveEvidence archive && archive.Until <= Proven)
         )

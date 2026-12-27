@@ -97,6 +97,26 @@ public sealed class VerificationTests
         var signer = Assert.IsType<JudgedSignature>(Assert.Single(document.Signatures).Assessment);
         var archive = Assert.IsAssignableFrom<ArchiveEvidence>(signer.Preservation);
         Assert.Equal(kind == "RenewalDue", archive is RenewalDue);
+        // A later revocation does not invalidate the earlier sealed proof.
+        string after = json.Replace("\"Good\"", "\"RevokedAfterProof\"", StringComparison.Ordinal);
+        var later = Assert.IsType<VerifiedDocument>(Read(after));
+        Assert.Equal(VerificationVerdict.Valid, later.Verdict);
+        Assert.ThrowsAny<JsonException>(() =>
+            Read(after.Replace("12:00:00Z", "10:00:00Z", StringComparison.Ordinal))
+        );
+        Assert.ThrowsAny<JsonException>(() =>
+            Read(after.Replace("RevokedAfterProof", "Revoked", StringComparison.Ordinal))
+        );
+        string noStatus = json.Replace(
+            "\"Good\",\"at\":\"2026-01-01T12:00:00Z\"",
+            "\"Unavailable\"",
+            StringComparison.Ordinal
+        );
+        Assert.ThrowsAny<JsonException>(() => Read(noStatus));
+        var pending = Assert.IsType<VerifiedDocument>(
+            Read(noStatus.Replace("\"Valid\"", "\"Indeterminate\"", StringComparison.Ordinal))
+        );
+        Assert.Equal(VerificationVerdict.Indeterminate, pending.Verdict);
         Assert.Equal(
             DateTimeOffset.Parse(deadline, System.Globalization.CultureInfo.InvariantCulture),
             archive.Until

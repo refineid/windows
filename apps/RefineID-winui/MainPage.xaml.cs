@@ -288,7 +288,7 @@ internal sealed partial class MainPage : Page
                 return;
             }
 
-            await this.PairAndReadAsync().ConfigureAwait(true);
+            await this.RunRemoteCardAsync(quiet: false).ConfigureAwait(true);
         }
         catch (Exception error)
         {
