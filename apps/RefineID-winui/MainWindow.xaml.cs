@@ -5,6 +5,7 @@ namespace RefineID;
 
 using System;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
@@ -14,12 +15,11 @@ using WinRT.Interop;
 /// <summary>The single window: a Mica-backed title bar over the main page.</summary>
 internal sealed partial class MainWindow : Window
 {
-    /// <summary>Default window size matching the compact macOS desktop layout.</summary>
+    /// <summary>Initial desktop window size in effective pixels.</summary>
     private static readonly SizeInt32 InitialSize = new(560, 480);
 
     /// <summary>
-    /// Minimum window size in effective pixels, matching the macOS 560-pixel
-    /// single-window floor while keeping every panel legible.
+    /// Minimum window size in effective pixels for the card and document actions.
     /// </summary>
     private static readonly SizeInt32 MinimumSize = new(560, 400);
 
@@ -81,6 +81,8 @@ internal sealed partial class MainWindow : Window
         this.InitializeComponent();
         this.ExtendsContentIntoTitleBar = true;
         this.SetTitleBar(this.AppTitleBar);
+        this.AppTitleBar.ActualThemeChanged += (_, _) => this.MatchCaptionTheme();
+        this.MatchCaptionTheme();
 #if DEBUG
         // A development build names its version on every page, in the
         // title bar; a release build's title bar carries the name alone.
@@ -130,6 +132,15 @@ internal sealed partial class MainWindow : Window
     }
 #endif
 
+    // The system draws the caption buttons separately from the XAML title bar.
+    private void MatchCaptionTheme() =>
+        this.AppWindow.TitleBar.PreferredTheme = this.AppTitleBar.ActualTheme switch
+        {
+            ElementTheme.Light => TitleBarTheme.Light,
+            ElementTheme.Dark => TitleBarTheme.Dark,
+            _ => TitleBarTheme.UseDefaultAppMode,
+        };
+
     /// <summary>The title bar shows Back exactly when there is a page to go back to.</summary>
     private void OnNavigated(object sender, NavigationEventArgs args)
     {
@@ -149,8 +160,13 @@ internal sealed partial class MainWindow : Window
 
     private void ApplyInitialPlacement()
     {
-        this.AppWindow.Resize(InitialSize);
-        this.AppWindow.Move(new PointInt32(50, 20));
+        double scale = WindowScale(WindowNative.GetWindowHandle(this));
+        this.AppWindow.Resize(
+            new SizeInt32(
+                (int)Math.Ceiling(InitialSize.Width * scale),
+                (int)Math.Ceiling(InitialSize.Height * scale)
+            )
+        );
     }
 
     private void OnFirstActivated(object sender, WindowActivatedEventArgs args)
@@ -166,6 +182,17 @@ internal sealed partial class MainWindow : Window
         this.Activated -= this.OnFirstActivated;
     }
 
+    private static double WindowScale(IntPtr handle)
+    {
+        uint dpi = GetDpiForWindow(handle);
+        if (dpi == 0)
+        {
+            dpi = GetDpiForSystem();
+        }
+
+        return dpi == 0 ? 1.0 : dpi / 96.0;
+    }
+
     private IntPtr WindowSubclassProc(
         IntPtr hWnd,
         uint uMsg,
@@ -177,13 +204,7 @@ internal sealed partial class MainWindow : Window
     {
         if (uMsg == WindowMessageGetMinMaxInfo && lParam != IntPtr.Zero)
         {
-            uint dpi = GetDpiForWindow(hWnd);
-            if (dpi == 0)
-            {
-                dpi = GetDpiForSystem();
-            }
-
-            double scale = dpi == 0 ? 1.0 : dpi / 96.0;
+            double scale = WindowScale(hWnd);
             MinMaxInfo info = Marshal.PtrToStructure<MinMaxInfo>(lParam);
             info.MinTrackSize = new Point2D
             {

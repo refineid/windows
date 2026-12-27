@@ -141,11 +141,20 @@
   <data name="DriverDownloadFailed" xml:space="preserve">
     <value>Draiverit ei saanud alla laadida või salvestada.</value>
   </data>
+  <data name="PairingInputError" xml:space="preserve">
+    <value>Kontrolli koodi telefonist.</value>
+  </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Kaugkaart</value>
   </data>
   <data name="PairingDialog.CloseButtonText" xml:space="preserve">
     <value>Loobu</value>
+  </data>
+  <data name="PairingSearching" xml:space="preserve">
+    <value>Otsin telefoni…</value>
+  </data>
+  <data name="CodeBox.Header" xml:space="preserve">
+    <value>Sidumiskood</value>
   </data>
   <data name="CodeBox.AutomationProperties.Name" xml:space="preserve">
     <value>Sidumiskood</value>
@@ -319,7 +328,7 @@
     <value>Sisesta kaart esmalt kontaktlugejasse.</value>
   </data>
   <data name="DocumentVerifyTitle" xml:space="preserve">
-    <value>Kontrolli</value>
+    <value>Allkirjade kontroll</value>
   </data>
   <data name="FileChooserNotOpened" xml:space="preserve">
     <value>Failivalijat ei saanud avada.</value>
@@ -395,5 +404,161 @@
   </data>
   <data name="AccessNumberWaitRing.AutomationProperties.Name" xml:space="preserve">
     <value>Juurdepääsunumbri kontrollimine</value>
+  </data>
+  <data name="VerificationUnavailable" xml:space="preserve">
+    <value>Kontrolli tulemusi ei saanud lugeda.</value>
+  </data>
+  <data name="VerifyNoSignature" xml:space="preserve">
+    <value>Allkirja ei leitud</value>
+  </data>
+  <data name="VerifyUnsupported" xml:space="preserve">
+    <value>Vormingut ei toetata</value>
+  </data>
+  <data name="VerifyReadFailed" xml:space="preserve">
+    <value>Faili ei saanud avada</value>
+  </data>
+  <data name="VerifyUnreadable" xml:space="preserve">
+    <value>Dokumendi struktuuri ei saanud lugeda</value>
+  </data>
+  <data name="VerifyUnsupportedSignature" xml:space="preserve">
+    <value>Seda allkirjatüüpi ei toetata.</value>
+  </data>
+  <data name="VerifyChangedSummary" xml:space="preserve">
+    <value>Dokumenti on pärast allkirjastamist muudetud.</value>
+  </data>
+  <data name="VerifyChainSummary" xml:space="preserve">
+    <value>Allkirjastaja sertifikaati ei saanud kontrollida.</value>
+  </data>
+  <data name="VerifyChainLimit" xml:space="preserve">
+    <value>Sertifikaadiahela otsing jõudis piiranguni.</value>
+  </data>
+  <data name="VerifyMissingLists" xml:space="preserve">
+    <value>ELi usaldusnimekirjad ei ole saadaval.</value>
+  </data>
+  <data name="VerifyBadSignature" xml:space="preserve">
+    <value>Allkiri ei vasta allkirjastaja sertifikaadile.</value>
+  </data>
+  <data name="VerifyRevokedSummary" xml:space="preserve">
+    <value>Allkirjastaja sertifikaat on tühistatud.</value>
+  </data>
+  <data name="VerifyStatusUnknown" xml:space="preserve">
+    <value>Ei saanud kontrollida, kas sertifikaat on tühistatud.</value>
+  </data>
+  <data name="VerifyComplete" xml:space="preserve">
+    <value>Allkiri on kehtiv</value>
+  </data>
+  <data name="VerifyAllValid" xml:space="preserve">
+    <value>Dokumendi allkirjad on kehtivad</value>
+  </data>
+  <data name="VerifyCounterProblem" xml:space="preserve">
+    <value>Vastuallkirja ei saanud kinnitada.</value>
+  </data>
+  <data name="VerifyArchiveDue" xml:space="preserve">
+    <value>Arhiiviajatemplit tuleb uuendada.</value>
+  </data>
+  <data name="VerifyInvalid" xml:space="preserve">
+    <value>Allkiri on kehtetu</value>
+  </data>
+  <data name="VerifyOneInvalid" xml:space="preserve">
+    <value>Vähemalt üks allkiri on kehtetu</value>
+  </data>
+  <data name="VerifyUnconfirmed" xml:space="preserve">
+    <value>Allkirja kehtivust ei saanud kinnitada</value>
+  </data>
+  <data name="VerifyNotAllConfirmed" xml:space="preserve">
+    <value>Kõigi allkirjade kehtivust ei saanud kinnitada</value>
+  </data>
+  <data name="VerificationTimes.Text" xml:space="preserve">
+    <value>Aeg ja arhiveerimine</value>
+  </data>
+  <data name="VerificationDocument.Text" xml:space="preserve">
+    <value>Dokument</value>
+  </data>
+  <data name="VerifyMultiple" xml:space="preserve">
+    <value>Vaata iga allkirja kontrolli tulemusi.</value>
+  </data>
+  <data name="VerifySigner" xml:space="preserve">
+    <value>Allkirjastaja</value>
+  </data>
+  <data name="VerifyUnknownSigner" xml:space="preserve">
+    <value>Tundmatu allkirjastaja</value>
+  </data>
+  <data name="VerifyCountersigns" xml:space="preserve">
+    <value>Vastuallkirja siht</value>
+  </data>
+  <data name="VerifyIssuer" xml:space="preserve">
+    <value>Väljaandja</value>
+  </data>
+  <data name="VerifyIntegrity" xml:space="preserve">
+    <value>Allkirjastatud sisu</value>
+  </data>
+  <data name="VerifyUnchanged" xml:space="preserve">
+    <value>Allkirjastatud sisu ei ole muutunud.</value>
+  </data>
+  <data name="VerifyChanged" xml:space="preserve">
+    <value>Muudetud</value>
+  </data>
+  <data name="VerifyLaterChange" xml:space="preserve">
+    <value>Muudetud hilisemas versioonis</value>
+  </data>
+  <data name="VerifyUntrusted" xml:space="preserve">
+    <value>Kinnitamata</value>
+  </data>
+  <data name="VerifySignerCertificate" xml:space="preserve">
+    <value>Allkirjastaja sertifikaat</value>
+  </data>
+  <data name="VerifyRevoked" xml:space="preserve">
+    <value>Tühistatud {0}</value>
+  </data>
+  <data name="VerifyRevokedLater" xml:space="preserve">
+    <value>Tühistatud pärast allkirjastamist ({0})</value>
+  </data>
+  <data name="VerifyProven" xml:space="preserve">
+    <value>Oli olemas hiljemalt</value>
+  </data>
+  <data name="VerifyUnproven" xml:space="preserve">
+    <value>{0} · Kinnitamata</value>
+  </data>
+  <data name="VerifyTime" xml:space="preserve">
+    <value>Allkirja ajatempel</value>
+  </data>
+  <data name="VerifyArchive" xml:space="preserve">
+    <value>Arhiiviajatempel</value>
+  </data>
+  <data name="VerifyDocumentTime" xml:space="preserve">
+    <value>Dokumendi ajatempel</value>
+  </data>
+  <data name="VerifyLevel" xml:space="preserve">
+    <value>Allkirja tase</value>
+  </data>
+  <data name="VerifyUnverifiedLevel" xml:space="preserve">
+    <value>Tase pole kinnitatud</value>
+  </data>
+  <data name="VerifyBasicLevel" xml:space="preserve">
+    <value>B-B · Põhiallkiri</value>
+  </data>
+  <data name="VerifyTimeLevel" xml:space="preserve">
+    <value>B-T · Usaldusväärne ajatempel</value>
+  </data>
+  <data name="VerifyLongTermLevel" xml:space="preserve">
+    <value>B-LT · Pikaajaline valideerimine</value>
+  </data>
+  <data name="VerifyArchiveLevel" xml:space="preserve">
+    <value>B-LTA · Arhiveeritud valideerimisandmed</value>
+  </data>
+  <data name="VerifyRenewBefore" xml:space="preserve">
+    <value>Uuenda arhiiviajatemplit enne</value>
+  </data>
+  <data name="VerifyRenewalDue" xml:space="preserve">
+    <value>Arhiiviajatempli uuendamise tähtaeg möödus</value>
+  </data>
+  <data name="VerifyTrustedLists" xml:space="preserve">
+    <value>ELi usaldusnimekirjad</value>
+  </data>
+  <data name="VerifyExpired" xml:space="preserve">
+    <value>Aegunud · Alla laaditud {0}</value>
+  </data>
+  <data name="VerifyUnavailable" xml:space="preserve">
+    <value>Pole saadaval</value>
   </data>
 </root>

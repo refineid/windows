@@ -6,6 +6,8 @@ using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Globalization;
 
@@ -76,10 +78,34 @@ internal sealed partial class CaptureApp : RefineID.App
     private static readonly TimeSpan LayoutTimeout = TimeSpan.FromSeconds(10);
     private Window? window;
 
+    private enum View
+    {
+        Queue,
+        Empty,
+        Pairing,
+        Verification,
+    }
+
+    private static View screen;
+    private static string[] samples = [];
+
     [STAThread]
     public static void Main(string[] args)
     {
-        string language = args.Single();
+        string language = args.First();
+        (screen, samples) = args.Skip(1).SingleOrDefault() switch
+        {
+            null or "Queue" => (View.Queue, Array.Empty<string>()),
+            "Empty" => (View.Empty, Array.Empty<string>()),
+            "Pairing" => (View.Pairing, Array.Empty<string>()),
+            "Original" => (View.Verification, new[] { "RefineID-original.pdf" }),
+            "Modified" => (View.Verification, new[] { "RefineID-modified.pdf" }),
+            "Batch" => (
+                View.Verification,
+                new[] { "RefineID-original.pdf", "RefineID-modified.pdf" }
+            ),
+            _ => throw new ArgumentException("Unknown example."),
+        };
         Example.For(language);
         WinRT.ComWrappersSupport.InitializeComWrappers();
         CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(
@@ -105,27 +131,151 @@ internal sealed partial class CaptureApp : RefineID.App
             var root = (Grid)window.Content;
             var page = (Page)((Frame)root.FindName("RootFrame")).Content;
             root.IsHitTestVisible = false;
+            if (screen == View.Verification)
+            {
+                await CaptureVerificationAsync(window, (Frame)root.FindName("RootFrame"), language);
+                window.Close();
+                return;
+            }
             var content = Prepare(page, example);
             window.Activate();
             await WindowCapture.SizeAsync(window).WaitAsync(LayoutTimeout);
             if (
                 content.ScrollableHeight > 0
+                || page.FindName("DiagnosticsText") is not null
+                || !string.IsNullOrEmpty(((TitleBar)root.FindName("AppTitleBar")).Subtitle)
                 || ((TextBlock)page.FindName("IdentityLabelText")).Text != example.Person
-                || ((StackPanel)page.FindName("DocumentPileList")).Children.Count
-                    != example.Documents.Length
-                || !VisibleButton(page, "VerifyActionButton", example.Verify)
-                || !VisibleButton(page, "SignActionButton", example.Sign)
+                || ((ItemsControl)page.FindName("DocumentPileList")).Items.Count
+                    != (screen == View.Empty ? 0 : example.Documents.Length)
+                || (
+                    screen != View.Empty
+                    && (
+                        !VisibleButton(page, "VerifyActionButton", example.Verify)
+                        || !VisibleButton(page, "SignActionButton", example.Sign)
+                    )
+                )
             )
             {
                 throw new InvalidOperationException("Unexpected language, layout or example data.");
             }
-            await WindowCapture.SaveAsync(window, language + ".png");
+            if (screen == View.Empty)
+            {
+                CheckInvitation(page);
+            }
+            if (screen == View.Pairing)
+            {
+                await CapturePairingAsync(window, language);
+            }
+            else
+            {
+                await WindowCapture.SaveAsync(window, language + ".png");
+                if (screen == View.Queue)
+                {
+                    await CheckQueueAsync(page, example);
+                }
+            }
             window.Close();
         }
         catch (Exception error)
         {
             Console.Error.WriteLine($"Capture stopped: {error.GetType().Name}");
             Environment.Exit(1);
+        }
+    }
+
+    // Use the application's actual native verification and page. The only possible
+    // inputs are the two checked-in sample files, never a user's document queue.
+    private static async Task CaptureVerificationAsync(Window window, Frame frame, string language)
+    {
+        var verify = Gui.GetType("RefineID.LocalCardService", true)!
+            .GetMethod("VerifyContainer", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Array files = Array.CreateInstance(verify.ReturnType, samples.Length);
+        foreach (var (index, sample) in samples.Index())
+        {
+            files.SetValue(
+                verify.Invoke(null, [Path.Combine(AppContext.BaseDirectory, sample)]),
+                index
+            );
+        }
+        if (
+            !frame.Navigate(
+                Gui.GetType("RefineID.VerificationPage", true)!,
+                files,
+                new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo()
+            )
+        )
+        {
+            throw new InvalidOperationException("No verification page.");
+        }
+        window.Activate();
+        await WindowCapture.SizeAsync(window).WaitAsync(LayoutTimeout);
+        var page = (Page)frame.Content;
+        var documents = (ItemsControl)page.FindName("Documents");
+        var expectedHeading = language switch
+        {
+            "en-US" => "Signature verification",
+            "fi-FI" => "Allekirjoitusten tarkastus",
+            "sv-SE" => "Kontroll av underskrifter",
+            "et-EE" => "Allkirjade kontroll",
+            _ => throw new ArgumentException("Unsupported language."),
+        };
+        var bounds = documents
+            .TransformToVisual(window.Content)
+            .TransformBounds(
+                new Windows.Foundation.Rect(0, 0, documents.ActualWidth, documents.ActualHeight)
+            );
+        if (
+            bounds.Width <= 0
+            || bounds.Left < 0
+            || bounds.Right > window.Content.XamlRoot.Size.Width
+        )
+        {
+            throw new InvalidOperationException("Results extend outside the window.");
+        }
+        if (
+            ((TextBlock)page.FindName("Heading")).Text != expectedHeading
+            || documents.Items.Count != samples.Length
+        )
+        {
+            throw new InvalidOperationException("Unexpected verification language or file count.");
+        }
+        foreach (var (index, sample) in samples.Index())
+        {
+            var item = documents.Items[index];
+            var expected = sample == "RefineID-original.pdf" ? "Indeterminate" : "NotValid";
+            var result = item.GetType().GetProperty("Result", Members)?.GetValue(item);
+            var row = RowControl<Expander>(documents.ContainerFromIndex(index));
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(row);
+            var reason = item.GetType().GetProperty("Explanation")?.GetValue(item) as string;
+            if (
+                result?.ToString() != expected
+                || row.IsExpanded
+                || string.IsNullOrWhiteSpace(reason)
+                || !peer.GetName().Contains(sample, StringComparison.Ordinal)
+                || !peer.GetName().Contains(reason, StringComparison.Ordinal)
+                || peer.GetPattern(PatternInterface.ExpandCollapse) is not IExpandCollapseProvider
+            )
+            {
+                throw new InvalidOperationException("Missing verification summary or disclosure.");
+            }
+        }
+        await WindowCapture.SaveAsync(window, language + ".png");
+    }
+
+    private static void CheckInvitation(Page page)
+    {
+        var drop = (Border)page.FindName("DocumentDropBox");
+        var choose = (Button)page.FindName("ChooseDocumentsButton");
+        var hint = (TextBlock)page.FindName("DropInvitationText");
+        var top = hint.TransformToVisual(drop).TransformPoint(default).Y;
+        var bottom =
+            drop.ActualHeight
+            - choose.TransformToVisual(drop).TransformPoint(default).Y
+            - choose.ActualHeight;
+        // Allow one device-independent pixel of layout rounding at fractional scale.
+        if (choose.ActualHeight <= 0 || !choose.IsEnabled || Math.Abs(top - bottom) > 1)
+        {
+            throw new InvalidDataException("Unbalanced document invitation");
         }
     }
 
@@ -157,7 +307,14 @@ internal sealed partial class CaptureApp : RefineID.App
             page,
             JsonSerializer.Deserialize(JsonSerializer.Serialize(model), local.FieldType)
         );
-        type.GetMethod("AddDocuments", Members)!.Invoke(page, [example.Documents]);
+        if (screen == View.Empty)
+        {
+            type.GetMethod("RefreshUi", Members)!.Invoke(page, null);
+        }
+        else
+        {
+            type.GetMethod("AddDocuments", Members)!.Invoke(page, [example.Documents]);
+        }
         var content = (ScrollViewer)page.FindName("ContentRoot");
         content.Visibility = Visibility.Visible;
         return content;

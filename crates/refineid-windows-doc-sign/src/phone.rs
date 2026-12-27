@@ -65,29 +65,23 @@ impl PhoneTarget {
         }
     }
 
-    fn bind(self, value: &str) -> Option<Self> {
-        let (pair, leaf) = value.split_once(':')?;
-        if pair != hex::encode(self.pair_id.as_bytes()) {
-            return None;
-        }
-        let fingerprint = CertificateFingerprint::reconstruct(&hex::decode(leaf).ok()?).ok()?;
-        Some(Self {
-            displayed: Some(fingerprint),
+    fn bind(self, pair: PairId, displayed: CertificateFingerprint) -> Option<Self> {
+        (self.pair_id == pair).then_some(Self {
+            displayed: Some(displayed),
             ..self
         })
     }
 }
 
-/// Recheck that the displayed phone is still the signing source. Local
-/// admission will check the leaf again after receiving fresh card status.
+/// Recheck the selected pairing. The session checks the authentication
+/// leaf after processing pending card reports and before the qualified read.
 #[must_use]
-pub fn displayed_source(binding: &str) -> Option<SigningSource> {
+pub fn displayed_source(pair: PairId, displayed: CertificateFingerprint) -> Option<SigningSource> {
     let SigningSource::Phone(phone) = current_source() else {
         return None;
     };
-    phone.bind(binding).map(SigningSource::Phone)
+    phone.bind(pair, displayed).map(SigningSource::Phone)
 }
-
 /// Whether `record` is a pairing that signs documents: it serves and is
 /// granted the document-signing profile.
 #[must_use]
@@ -853,17 +847,14 @@ mod tests {
     fn displaying_a_phone_binds_the_pairing_and_exact_leaf() {
         let phone = PhoneTarget::paired(PAIR);
         let fingerprint = CertificateFingerprint::of_certificate(b"displayed");
-        let leaf = hex::encode(fingerprint.as_bytes());
-        let pair = hex::encode(PAIR.as_bytes());
         assert_eq!(
             phone
-                .bind(&format!("{pair}:{leaf}"))
+                .bind(PAIR, fingerprint)
                 .and_then(|target| target.displayed),
             Some(fingerprint)
         );
-        assert!(phone.bind(&format!("other:{leaf}")).is_none());
-        assert!(phone.bind(&format!("{pair}:00")).is_none());
-        assert!(phone.bind("").is_none());
+        let other = PairId::from_array(*b"synthetic pair 2");
+        assert!(phone.bind(other, fingerprint).is_none());
     }
 
     #[test]

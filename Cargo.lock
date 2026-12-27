@@ -946,6 +946,7 @@ dependencies = [
  "refineid-windows-credential-store",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -979,6 +980,7 @@ dependencies = [
  "refineid-doc-sign",
  "refineid-pace",
  "refineid-pkcs15",
+ "refineid-rapp",
  "refineid-windows-credential-store",
  "refineid-windows-doc-sign",
  "refineid-windows-driver-probe",
@@ -1024,7 +1026,6 @@ dependencies = [
 name = "refineid-windows-doc-sign"
 version = "26.12.27"
 dependencies = [
- "hex",
  "refineid-dev-errors",
  "refineid-doc-sign",
  "refineid-pace",

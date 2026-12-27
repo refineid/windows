@@ -141,11 +141,20 @@
   <data name="DriverDownloadFailed" xml:space="preserve">
     <value>Ajurin lataus tai tallennus epäonnistui.</value>
   </data>
+  <data name="PairingInputError" xml:space="preserve">
+    <value>Tarkista koodi puhelimesta.</value>
+  </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Etäkortti</value>
   </data>
   <data name="PairingDialog.CloseButtonText" xml:space="preserve">
     <value>Peruuta</value>
+  </data>
+  <data name="PairingSearching" xml:space="preserve">
+    <value>Etsitään puhelinta…</value>
+  </data>
+  <data name="CodeBox.Header" xml:space="preserve">
+    <value>Yhdistämiskoodi</value>
   </data>
   <data name="CodeBox.AutomationProperties.Name" xml:space="preserve">
     <value>Yhdistämiskoodi</value>
@@ -319,7 +328,7 @@
     <value>Aseta kortti ensin kontaktilukijaan.</value>
   </data>
   <data name="DocumentVerifyTitle" xml:space="preserve">
-    <value>Tarkasta</value>
+    <value>Allekirjoitusten tarkastus</value>
   </data>
   <data name="FileChooserNotOpened" xml:space="preserve">
     <value>Tiedostonvalitsinta ei voitu avata.</value>
@@ -395,5 +404,161 @@
   </data>
   <data name="AccessNumberWaitRing.AutomationProperties.Name" xml:space="preserve">
     <value>Pääsykoodia tarkistetaan</value>
+  </data>
+  <data name="VerificationUnavailable" xml:space="preserve">
+    <value>Tarkastuksen tuloksia ei voitu lukea.</value>
+  </data>
+  <data name="VerifyNoSignature" xml:space="preserve">
+    <value>Allekirjoitusta ei löytynyt</value>
+  </data>
+  <data name="VerifyUnsupported" xml:space="preserve">
+    <value>Muotoa ei tueta</value>
+  </data>
+  <data name="VerifyReadFailed" xml:space="preserve">
+    <value>Tiedostoa ei voitu avata</value>
+  </data>
+  <data name="VerifyUnreadable" xml:space="preserve">
+    <value>Asiakirjan rakennetta ei voitu lukea</value>
+  </data>
+  <data name="VerifyUnsupportedSignature" xml:space="preserve">
+    <value>Tätä allekirjoitustyyppiä ei tueta.</value>
+  </data>
+  <data name="VerifyChangedSummary" xml:space="preserve">
+    <value>Asiakirjaa on muutettu allekirjoittamisen jälkeen.</value>
+  </data>
+  <data name="VerifyChainSummary" xml:space="preserve">
+    <value>Allekirjoittajan varmennetta ei voitu vahvistaa.</value>
+  </data>
+  <data name="VerifyChainLimit" xml:space="preserve">
+    <value>Varmenneketjun haun enimmäisraja saavutettiin.</value>
+  </data>
+  <data name="VerifyMissingLists" xml:space="preserve">
+    <value>EU:n luottamusluetteloita ei ole saatavilla.</value>
+  </data>
+  <data name="VerifyBadSignature" xml:space="preserve">
+    <value>Allekirjoitus ei vastaa allekirjoittajan varmennetta.</value>
+  </data>
+  <data name="VerifyRevokedSummary" xml:space="preserve">
+    <value>Allekirjoittajan varmenne on peruutettu.</value>
+  </data>
+  <data name="VerifyStatusUnknown" xml:space="preserve">
+    <value>Ei voitu tarkistaa, onko varmenne peruutettu.</value>
+  </data>
+  <data name="VerifyComplete" xml:space="preserve">
+    <value>Allekirjoitus on kelvollinen</value>
+  </data>
+  <data name="VerifyAllValid" xml:space="preserve">
+    <value>Asiakirjan allekirjoitukset ovat kelvollisia</value>
+  </data>
+  <data name="VerifyCounterProblem" xml:space="preserve">
+    <value>Vasta-allekirjoitusta ei voitu vahvistaa.</value>
+  </data>
+  <data name="VerifyArchiveDue" xml:space="preserve">
+    <value>Arkistoaikaleima on uusittava.</value>
+  </data>
+  <data name="VerifyInvalid" xml:space="preserve">
+    <value>Allekirjoitus on virheellinen</value>
+  </data>
+  <data name="VerifyOneInvalid" xml:space="preserve">
+    <value>Ainakin yksi allekirjoitus on virheellinen</value>
+  </data>
+  <data name="VerifyUnconfirmed" xml:space="preserve">
+    <value>Allekirjoitusta ei voitu varmistaa</value>
+  </data>
+  <data name="VerifyNotAllConfirmed" xml:space="preserve">
+    <value>Kaikkia allekirjoituksia ei voitu varmistaa</value>
+  </data>
+  <data name="VerificationTimes.Text" xml:space="preserve">
+    <value>Aika ja arkistointi</value>
+  </data>
+  <data name="VerificationDocument.Text" xml:space="preserve">
+    <value>Asiakirja</value>
+  </data>
+  <data name="VerifyMultiple" xml:space="preserve">
+    <value>Katso kunkin allekirjoituksen tarkastustiedot.</value>
+  </data>
+  <data name="VerifySigner" xml:space="preserve">
+    <value>Allekirjoittaja</value>
+  </data>
+  <data name="VerifyUnknownSigner" xml:space="preserve">
+    <value>Tuntematon allekirjoittaja</value>
+  </data>
+  <data name="VerifyCountersigns" xml:space="preserve">
+    <value>Vasta-allekirjoituksen kohde</value>
+  </data>
+  <data name="VerifyIssuer" xml:space="preserve">
+    <value>Myöntäjä</value>
+  </data>
+  <data name="VerifyIntegrity" xml:space="preserve">
+    <value>Allekirjoitettu sisältö</value>
+  </data>
+  <data name="VerifyUnchanged" xml:space="preserve">
+    <value>Allekirjoitettu sisältö ei ole muuttunut.</value>
+  </data>
+  <data name="VerifyChanged" xml:space="preserve">
+    <value>Muutettu</value>
+  </data>
+  <data name="VerifyLaterChange" xml:space="preserve">
+    <value>Muutettu myöhemmässä versiossa</value>
+  </data>
+  <data name="VerifyUntrusted" xml:space="preserve">
+    <value>Ei vahvistettu</value>
+  </data>
+  <data name="VerifySignerCertificate" xml:space="preserve">
+    <value>Allekirjoittajan varmenne</value>
+  </data>
+  <data name="VerifyRevoked" xml:space="preserve">
+    <value>Peruutettu {0}</value>
+  </data>
+  <data name="VerifyRevokedLater" xml:space="preserve">
+    <value>Peruutettu allekirjoittamisen jälkeen ({0})</value>
+  </data>
+  <data name="VerifyProven" xml:space="preserve">
+    <value>Olemassa viimeistään</value>
+  </data>
+  <data name="VerifyUnproven" xml:space="preserve">
+    <value>{0} · Ei vahvistettu</value>
+  </data>
+  <data name="VerifyTime" xml:space="preserve">
+    <value>Allekirjoituksen aikaleima</value>
+  </data>
+  <data name="VerifyArchive" xml:space="preserve">
+    <value>Arkistoaikaleima</value>
+  </data>
+  <data name="VerifyDocumentTime" xml:space="preserve">
+    <value>Asiakirjan aikaleima</value>
+  </data>
+  <data name="VerifyLevel" xml:space="preserve">
+    <value>Allekirjoituksen taso</value>
+  </data>
+  <data name="VerifyUnverifiedLevel" xml:space="preserve">
+    <value>Tasoa ei voitu vahvistaa</value>
+  </data>
+  <data name="VerifyBasicLevel" xml:space="preserve">
+    <value>B-B · Perusallekirjoitus</value>
+  </data>
+  <data name="VerifyTimeLevel" xml:space="preserve">
+    <value>B-T · Luotettu aikaleima</value>
+  </data>
+  <data name="VerifyLongTermLevel" xml:space="preserve">
+    <value>B-LT · Pitkäaikainen tarkastus</value>
+  </data>
+  <data name="VerifyArchiveLevel" xml:space="preserve">
+    <value>B-LTA · Arkistoidut tarkastustiedot</value>
+  </data>
+  <data name="VerifyRenewBefore" xml:space="preserve">
+    <value>Uusi arkistoaikaleima ennen</value>
+  </data>
+  <data name="VerifyRenewalDue" xml:space="preserve">
+    <value>Arkistoaikaleiman uusimisaika päättyi</value>
+  </data>
+  <data name="VerifyTrustedLists" xml:space="preserve">
+    <value>EU:n luottamusluettelot</value>
+  </data>
+  <data name="VerifyExpired" xml:space="preserve">
+    <value>Vanhentuneet · Haettu {0}</value>
+  </data>
+  <data name="VerifyUnavailable" xml:space="preserve">
+    <value>Ei saatavilla</value>
   </data>
 </root>

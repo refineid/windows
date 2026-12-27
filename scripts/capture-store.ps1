@@ -4,7 +4,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$AppDirectory,
-    [Parameter(Mandatory)][string]$Destination
+    [Parameter(Mandatory)][string]$Destination,
+    [ValidateSet('Queue','Original','Modified','Batch','Pairing','Empty')][string]$Screen = 'Queue'
 )
 
 Set-StrictMode -Version Latest
@@ -42,9 +43,15 @@ try {
     if (!(Test-Path -LiteralPath "$hostDir/Assets")) {
         Copy-Item -LiteralPath "$app/Assets" -Destination $hostDir -Recurse
     }
+    if ($Screen -notin 'Queue','Pairing','Empty') {
+        Copy-Item -LiteralPath "$app/refineid_settings_ffi.dll" -Destination $hostDir
+        foreach ($sample in 'original','modified') {
+            Copy-Item -LiteralPath "$PSScriptRoot/../doc/verification/RefineID-$sample.pdf" -Destination $hostDir
+        }
+    }
     $languages = 'en-US','fi-FI','sv-SE','et-EE'
     foreach ($language in $languages) {
-        $process = Start-Process -FilePath "$hostDir/StoreScreenshots.exe" -ArgumentList $language `
+        $process = Start-Process -FilePath "$hostDir/StoreScreenshots.exe" -ArgumentList @($language, $Screen) `
             -WorkingDirectory $hostDir -WindowStyle Hidden -PassThru -RedirectStandardError "$work/error.txt"
         if (!$process.WaitForExit(30000)) {
             $process.Kill()

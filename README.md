@@ -401,13 +401,22 @@ message of the next one. The crate carries the stream transport
 `refineid-rapp-cli` is the development requester and mock custodian. The
 phone-side custodians live in their own platform repositories.
 
-WinUI enables phone signing only when the paired phone reports signing
-available for the displayed card on a live session. The browser identity
-grace period does not apply to signing. A required PIN 2 change leaves
-PIN 1 authentication and document verification available. The signing
-session reads the qualified certificate before asking for a signature.
-If the phone withdraws signing or changes cards, Core discards that
-selection even if the same card returns.
+During pairing, Windows skips incompatible offers and keeps looking for
+a compatible phone. If the search ends with only incompatible offers,
+WinUI suggests updating RefineID on both devices. A discovery timeout
+alone does not establish a version mismatch. Keep the existing pairing
+when updating the app and its native libraries together.
+
+WinUI accepts a live document-signing offer for the displayed card,
+including `on_demand`. Discovery never asks the phone for that deferred
+certificate. After the user chooses a document, Windows connects to the
+displayed pairing and checks the authentication fingerprint again after
+processing queued status reports. It reads the qualified certificate and
+requests the signature on that same session. A card change or withdrawal
+invalidates the selection even if the original card returns.
+
+Browser identity grace never authorizes signing. A required PIN 2 change
+leaves PIN 1 authentication and document verification available.
 
 ## Accessibility and UI Automation (UIA)
 

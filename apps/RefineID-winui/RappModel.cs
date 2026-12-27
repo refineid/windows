@@ -36,13 +36,21 @@ internal sealed class BeginPairingResult
 }
 
 /// <summary>The current pairing state, plus the peer once it connects.</summary>
-internal sealed class PairingState
+internal sealed class PairingState : IJsonOnDeserialized
 {
-    [JsonPropertyName("signing_card")]
-    public string? SigningCard { get; init; }
+    [JsonPropertyName("signing_available")]
+    public bool SigningAvailable { get; init; }
 
     [JsonPropertyName("state")]
-    public string State { get; init; } = string.Empty;
+    public required PairingPhase State { get; init; }
+
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        if ((this.State == PairingPhase.AwaitingConfirmation) != (this.Peer is not null))
+        {
+            throw new System.Text.Json.JsonException();
+        }
+    }
 
     [JsonPropertyName("peer")]
     public PairingPeer? Peer { get; init; }
@@ -74,21 +82,32 @@ internal sealed class Acknowledgement
     public bool Ok { get; init; }
 }
 
+/// <summary>Public identity from the same authenticated session as the displayed name.</summary>
+internal sealed record PhoneSelection(
+    [property: JsonPropertyName("pair")] IReadOnlyList<byte> Pair,
+    [property: JsonPropertyName("authentication")] IReadOnlyList<byte> Authentication
+);
+
+internal sealed record RemoteSigningBatch(
+    [property: JsonPropertyName("paths")] string[] Paths,
+    [property: JsonPropertyName("target")] PhoneSelection Target
+);
+
 /// <summary>One remote card reading: the holder identity.</summary>
 internal sealed class CardReading
 {
     [JsonPropertyName("identity")]
     public CardIdentity Identity { get; init; } = new();
+
+    [JsonPropertyName("target")]
+    public required PhoneSelection Target { get; init; }
 }
 
-/// <summary>The public identity fields from the card.</summary>
+/// <summary>The optional name on the authentication certificate.</summary>
 internal sealed class CardIdentity
 {
     [JsonPropertyName("display_name")]
-    public string DisplayName { get; init; } = string.Empty;
-
-    [JsonPropertyName("person_id")]
-    public string PersonId { get; init; } = string.Empty;
+    public string? DisplayName { get; init; }
 }
 
 /// <summary>Reflection-free serialization metadata for the RAPP boundary.</summary>
@@ -97,5 +116,6 @@ internal sealed class CardIdentity
 [JsonSerializable(typeof(NativeEnvelope<PairingState>))]
 [JsonSerializable(typeof(NativeEnvelope<Acknowledgement>))]
 [JsonSerializable(typeof(NativeEnvelope<CardReading>))]
+[JsonSerializable(typeof(RemoteSigningBatch))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]
 internal sealed partial class RappJsonContext : JsonSerializerContext;

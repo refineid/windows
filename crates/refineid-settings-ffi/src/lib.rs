@@ -14,6 +14,8 @@
 )]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod verification;
+
 use core::ffi::c_char;
 use std::ffi::CString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -42,9 +44,9 @@ use refineid_windows_credential_store::{
 };
 use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, displayed_source};
 use refineid_windows_doc_sign::sign::{DocumentSignError, DocumentSignRequest, sign};
-use refineid_windows_doc_sign::verify::{DocumentVerdict, VerifiedDocument, render, verify_file};
+use refineid_windows_doc_sign::verify::verify_file;
 use refineid_windows_driver_probe::{self, LocalCardSupport};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// JSON-view of the probe result exposed to the `WinUI` apps.
@@ -396,38 +398,9 @@ const fn local_card_support_report(support: LocalCardSupport) -> LocalCardSuppor
     }
 }
 
-/// A verified document: its verdict and the report as rendered, one
-/// record per signature.
-#[derive(Serialize)]
-struct ContainerVerifyJson {
-    container: String,
-    /// `valid`, `indeterminate` or `not_valid`: only `valid` may show as
-    /// valid.
-    verdict: &'static str,
-    /// `true` when any consulted EU trusted list was past its `NextUpdate`.
-    trusted_lists_stale: bool,
-    report: String,
-}
-
-impl ContainerVerifyJson {
-    /// The report of `file`, named by its file name.
-    fn of(file: &std::path::Path, document: &VerifiedDocument) -> Self {
-        let container = file.file_name().map_or_else(
-            || file.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        Self {
-            report: render(&container, document),
-            verdict: DocumentVerdict::of_document(document).as_str(),
-            trusted_lists_stale: document.lists_stale(),
-            container,
-        }
-    }
-}
-
-/// Verify a signed container (`.asice`, `.bdoc`) or a signed PDF: no
-/// card, no PIN; the network is asked only about a signer's revocation
-/// the file does not answer.
+/// Verify a signed container or PDF without a card or PIN. The local
+/// verifier may refresh EU trusted lists and query missing revocation
+/// evidence. Return structured findings or a typed per-file failure.
 ///
 /// # Safety
 ///
@@ -442,9 +415,8 @@ pub unsafe extern "C" fn refineid_settings_verify_container(
         // SAFETY: The pointer and bound are validated before the read.
         let path = unsafe { copy_utf8(path, path_length, MAX_PATH_BYTES, "path") }?;
         let file = std::path::Path::new(&path);
-        verify_file(file, refineid_doc_sign::now_date_time())
-            .map(|report| ContainerVerifyJson::of(file, &report))
-            .map_err(|error| ApiFailure::new("verify_failed", error.to_string()))
+        let outcome = verify_file(file, refineid_doc_sign::now_date_time());
+        Ok(verification::project(outcome.as_ref()))
     })
 }
 
@@ -453,7 +425,6 @@ pub unsafe extern "C" fn refineid_settings_verify_container(
 struct DocumentSignJson {
     output_path: PathBuf,
     output_len: usize,
-    signer_cn: Option<String>,
     /// Whether the written signature passed the local check; a skipped
     /// check counts as passed, a failed one does not.
     verified: bool,
@@ -468,7 +439,6 @@ impl From<SignReport> for DocumentSignJson {
         Self {
             output_path: report.signature_path,
             output_len: report.output_len,
-            signer_cn: report.cert_subject_cn.map(|cn| cn.as_str().to_owned()),
             development_build: report
                 .below_requested_level
                 .as_ref()
@@ -530,6 +500,7 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
         unsafe {
             sign_documents_inner(
                 vec![input],
+                SigningSource::Reader,
                 format,
                 language,
                 pin,
@@ -537,27 +508,54 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
                 reason,
                 None,
                 None,
-                SigningSource::Reader,
             )
         }
     })
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DocumentBatch {
-    paths: Vec<String>,
-    signing_card: Option<String>,
+/// Local requests carry paths and require a reader and serial. `WinUI` sends
+/// the selected phone with the batch, never in the reader or PIN fields.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum SigningBatch {
+    Paths(Vec<String>),
+    Remote {
+        paths: Vec<String>,
+        target: PhoneSelection,
+    },
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneSelection {
+    pair: [u8; refineid_rapp::PAIR_ID_SIZE],
+    authentication: [u8; refineid_rapp::CERTIFICATE_FINGERPRINT_SIZE],
+}
+
+impl SigningBatch {
+    fn into_parts(self) -> (Vec<String>, Option<PhoneSelection>) {
+        match self {
+            Self::Paths(paths) => (paths, None),
+            Self::Remote { paths, target } => (paths, Some(target)),
+        }
+    }
+}
+
+impl PhoneSelection {
+    fn resolve(self) -> Option<SigningSource> {
+        displayed_source(
+            refineid_rapp::PairId::from_array(self.pair),
+            refineid_rapp::CertificateFingerprint::from_array(self.authentication),
+        )
+    }
+}
 /// Sign one or more documents with the card's qualified signature key,
 /// optionally binding the signing transaction to a specific reader and
 /// displayed card serial.
 ///
-/// `paths_json` carries the paths and, for a phone, the signing card from
-/// the displayed pairing snapshot. For
-/// `FORMAT_PADES`, exactly one `.pdf` path is required; for `FORMAT_ASICE`,
-/// all paths are packaged into one `ASiC-E` container.
+/// `paths_json` carries a local path array or a batch with the selected
+/// phone identity. `FORMAT_PADES` requires exactly one PDF path.
+/// `FORMAT_ASICE` packages all paths into one `ASiC-E` container.
 ///
 /// # Safety
 ///
@@ -582,11 +580,9 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
         // SAFETY: Every pointer is validated and copied before use.
         let raw_paths =
             unsafe { copy_utf8(paths_json, paths_json_length, MAX_PATHS_JSON_BYTES, "paths") }?;
-        let DocumentBatch {
-            paths: path_strings,
-            signing_card,
-        } = serde_json::from_str(&raw_paths)
-            .map_err(|_| ApiFailure::new("invalid_paths", "Invalid document selection."))?;
+        let (path_strings, phone) = serde_json::from_str::<SigningBatch>(&raw_paths)
+            .map_err(|_| ApiFailure::new("invalid_paths", "Invalid document selection."))?
+            .into_parts();
         if path_strings.is_empty() {
             return Err(ApiFailure::new(
                 "empty_input",
@@ -629,12 +625,12 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
                 )
             }?))
         };
-        // SAFETY: `pin` pointer validity is part of this function's safety contract.
-        let source = match signing_card {
-            Some(card)
+        let source = match phone {
+            Some(target)
                 if reader_filter.is_none() && expected_serial.is_none() && pin_length == 0 =>
             {
-                displayed_source(&card)
+                target
+                    .resolve()
                     .ok_or_else(|| ApiFailure::new("card_changed", "The selected phone changed."))?
             }
             None if reader_filter.is_some() && expected_serial.is_some() => SigningSource::Reader,
@@ -645,9 +641,11 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
                 ));
             }
         };
+        // SAFETY: `pin` pointer validity is part of this function's safety contract.
         unsafe {
             sign_documents_inner(
                 paths,
+                source,
                 format,
                 language,
                 pin,
@@ -655,7 +653,6 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
                 reason,
                 reader_filter,
                 expected_serial,
-                source,
             )
         }
     })
@@ -672,6 +669,7 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
 )]
 unsafe fn sign_documents_inner(
     mut paths: Vec<PathBuf>,
+    source: SigningSource,
     format: Format,
     language: u16,
     pin: *const u8,
@@ -679,7 +677,6 @@ unsafe fn sign_documents_inner(
     reason: Option<String>,
     reader_filter: Option<String>,
     expected_serial: Option<ChipSerial>,
-    source: SigningSource,
 ) -> Result<DocumentSignJson, ApiFailure> {
     if paths.is_empty() {
         return Err(ApiFailure::new(
@@ -1532,6 +1529,25 @@ mod tests {
     use refineid_card_manager_core::card_pin::PinManageSlot;
     use refineid_doc_sign::document::Format;
     use std::path::Path;
+
+    #[test]
+    fn phone_batches_preserve_the_displayed_identity_and_reject_bad_widths() {
+        let pair = [0_u8; refineid_rapp::PAIR_ID_SIZE];
+        let card = refineid_rapp::CertificateFingerprint::of_certificate(b"test identity");
+        let mut batch = serde_json::json!({
+            "paths": ["sample.pdf"],
+            "target": {"pair": pair, "authentication": card.as_bytes()}
+        });
+        let (paths, target) = serde_json::from_value::<super::SigningBatch>(batch.clone())
+            .expect("displayed document")
+            .into_parts();
+        assert_eq!(paths, ["sample.pdf"]);
+        let selected = target.expect("phone");
+        assert_eq!(selected.pair, pair);
+        assert_eq!(&selected.authentication, card.as_bytes());
+        batch["target"]["authentication"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<super::SigningBatch>(batch).is_err());
+    }
 
     /// Wire value outside the defined PIN slot range (`1..=2`).
     const INVALID_SLOT: u8 = 3;

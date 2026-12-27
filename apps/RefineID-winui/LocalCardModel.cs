@@ -19,24 +19,6 @@ internal enum DocumentFormat : byte
     AsicE = 2,
 }
 
-/// <summary>A verified container: its verdict and the report as text.</summary>
-internal sealed class ContainerVerifyReport
-{
-    [JsonPropertyName("container")]
-    public string Container { get; init; } = string.Empty;
-
-    /// <summary>valid, indeterminate or not_valid; only valid shows as valid.</summary>
-    [JsonPropertyName("verdict")]
-    public string Verdict { get; init; } = string.Empty;
-
-    /// <summary>true when any consulted EU trusted list was past its NextUpdate.</summary>
-    [JsonPropertyName("trusted_lists_stale")]
-    public bool TrustedListsStale { get; init; }
-
-    [JsonPropertyName("report")]
-    public string Report { get; init; } = string.Empty;
-}
-
 /// <summary>A signed document: where it was written and what signed it.</summary>
 internal sealed class DocumentSignReport
 {
@@ -45,9 +27,6 @@ internal sealed class DocumentSignReport
 
     [JsonPropertyName("output_len")]
     public long OutputLength { get; init; }
-
-    [JsonPropertyName("signer_cn")]
-    public string? SignerCommonName { get; init; }
 
     [JsonPropertyName("verified")]
     public bool Verified { get; init; }
@@ -331,12 +310,6 @@ internal sealed class MutationResult
     public ushort? StatusWord { get; init; }
 }
 
-/// <summary>Paths and the displayed phone card captured together at submission.</summary>
-internal sealed record DocumentBatch(
-    [property: JsonPropertyName("paths")] string[] Paths,
-    [property: JsonPropertyName("signing_card")] string? SigningCard
-);
-
 /// <summary>Reflection-free serialization metadata for the Local Card boundary.</summary>
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = false)]
 [JsonSerializable(typeof(NativeEnvelope<ReaderList>))]
@@ -344,9 +317,8 @@ internal sealed record DocumentBatch(
 [JsonSerializable(typeof(NativeEnvelope<LocalCardSupport>))]
 [JsonSerializable(typeof(NativeEnvelope<ContactlessSnapshot>))]
 [JsonSerializable(typeof(NativeEnvelope<MutationResult>))]
-[JsonSerializable(typeof(NativeEnvelope<ContainerVerifyReport>))]
 [JsonSerializable(typeof(NativeEnvelope<DocumentSignReport>))]
-[JsonSerializable(typeof(DocumentBatch))]
+[JsonSerializable(typeof(string[]))]
 internal sealed partial class LocalCardJsonContext : JsonSerializerContext;
 
 /// Mirror of the settings-ffi JSON for the local-card lane probe.

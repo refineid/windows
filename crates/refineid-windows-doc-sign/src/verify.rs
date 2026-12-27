@@ -5,14 +5,15 @@
 //!
 //! The verdict comes from `refineid_doc_sign::verification` and the
 //! document's own bytes, under the anchors of the EU trusted lists
-//! ([`crate::trusted_lists`]). Only the revocation row may go further:
+//! ([`crate::trusted_lists`]). Core may request one list refresh for a
+//! missing chain before the final report receives live revocation data:
 //! a signer on a verified chain the document says nothing about is
 //! looked up over OCSP or CRL at `now`, through `WinHTTP`, and a
 //! network that does not answer leaves the row as it was. The verdict
 //! has three answers, and [`DocumentVerdict`] carries all three to the
 //! screen: nothing shows valid unless core's verdict is valid. [`render`]
-//! prints one record per signature, `key: value` lines, the everyday
-//! view: who signed, when, and whether it holds.
+//! prints one record per signature for the Win32 text view. The `WinUI`
+//! bridge reads the typed findings directly from [`VerifiedDocument`].
 
 use core::fmt::{self, Display, Write as _};
 use std::path::{Path, PathBuf};
@@ -72,11 +73,7 @@ impl DocumentVerdict {
     /// The verdict of `report`.
     #[must_use]
     pub fn of(report: &DocumentReport) -> Self {
-        match report.verdict() {
-            CoreVerdict::Valid => Self::Valid,
-            CoreVerdict::Indeterminate(_) => Self::Indeterminate,
-            CoreVerdict::NotValid => Self::NotValid,
-        }
+        Self::from_core(report.verdict(), false)
     }
 
     /// The verdict of `document`, degrading `Valid` to `Indeterminate` when
@@ -84,19 +81,21 @@ impl DocumentVerdict {
     /// `NextUpdate`.
     #[must_use]
     pub fn of_document(document: &VerifiedDocument) -> Self {
-        match Self::of(&document.report) {
-            Self::Valid if document.lists_stale() => Self::Indeterminate,
-            other => other,
-        }
+        Self::from_core(document.report.verdict(), document.lists_stale())
     }
 
-    /// The name the settings bridge reports to the `WinUI` app.
+    /// Apply the same freshness rule to a signer as to the document.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Valid => "valid",
-            Self::Indeterminate => "indeterminate",
-            Self::NotValid => "not_valid",
+    pub fn of_signature(signature: &SignatureReport, stale: bool) -> Self {
+        Self::from_core(signature.verdict(), stale)
+    }
+
+    const fn from_core(verdict: CoreVerdict, stale: bool) -> Self {
+        match verdict {
+            CoreVerdict::Valid if stale => Self::Indeterminate,
+            CoreVerdict::Valid => Self::Valid,
+            CoreVerdict::Indeterminate(_) => Self::Indeterminate,
+            CoreVerdict::NotValid => Self::NotValid,
         }
     }
 }
@@ -126,8 +125,16 @@ impl VerifiedDocument {
 /// [`DocumentVerifyError`] when the file cannot be read or carries
 /// nothing to judge. A negative verdict is not an error.
 pub fn verify_file(path: &Path, now: DateTime) -> Result<VerifiedDocument, DocumentVerifyError> {
-    let run = user_anchors(now, Refresh::WhenDue);
-    let report = verify_file_under(path, &run.anchors, now)?;
+    // Keep both passes bound to the same file, even if a download takes
+    // long enough for the path to be replaced. Query live status only once.
+    let file = read_document(path)?;
+    let mut run = user_anchors(now, Refresh::WhenDue);
+    let mut report = judge(path, &file, &run.anchors, now)?;
+    if let Some(refresh) = run.refresh_for(&report) {
+        run = user_anchors(now, refresh);
+        report = judge(path, &file, &run.anchors, now)?;
+    }
+    let report = with_live_status(report, &run.anchors, now);
     Ok(VerifiedDocument {
         report,
         lists: run.source,
@@ -150,31 +157,49 @@ pub fn verify_file_under(
     anchors: &TrustAnchors,
     now: DateTime,
 ) -> Result<DocumentReport, DocumentVerifyError> {
-    let outcome = verify_file_unreported(path, anchors, now);
-    if let Err(error) = &outcome {
-        refineid_dev_errors::report!(DocumentSigning, "document not verified", error);
-    }
-    outcome
+    let file = read_document(path)?;
+    let report = judge(path, &file, anchors, now)?;
+    Ok(with_live_status(report, anchors, now))
 }
 
-/// [`verify_file_under`], unreported.
-fn verify_file_unreported(
+fn read_document(path: &Path) -> Result<DocumentFile, DocumentVerifyError> {
+    let bytes = std::fs::read(path).map_err(|source| {
+        let error = DocumentVerifyError::Read {
+            path: path.to_path_buf(),
+            source,
+        };
+        refineid_dev_errors::report!(DocumentSigning, "document not read", error);
+        error
+    })?;
+    DocumentFile::from_file(bytes).map_err(|failure| rejected(path, failure))
+}
+
+fn judge(
     path: &Path,
+    file: &DocumentFile,
     anchors: &TrustAnchors,
     now: DateTime,
 ) -> Result<DocumentReport, DocumentVerifyError> {
-    let failure = |failure| DocumentVerifyError::Failure {
+    refineid_doc_sign::verification::verify(file, anchors, now)
+        .map_err(|failure| rejected(path, failure))
+}
+
+fn rejected(path: &Path, failure: DocumentFailure) -> DocumentVerifyError {
+    let error = DocumentVerifyError::Failure {
         path: path.to_path_buf(),
         failure,
     };
-    let bytes = std::fs::read(path).map_err(|source| DocumentVerifyError::Read {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let file = DocumentFile::from_file(bytes).map_err(failure)?;
-    let report = refineid_doc_sign::verification::verify(&file, anchors, now).map_err(failure)?;
+    refineid_dev_errors::report!(DocumentSigning, "document not verified", error);
+    error
+}
+
+fn with_live_status(
+    report: DocumentReport,
+    anchors: &TrustAnchors,
+    now: DateTime,
+) -> DocumentReport {
     crate::http::install();
-    Ok(report.with_live_revocation(|signature| live_revocation(signature, anchors, now)))
+    report.with_live_revocation(|signature| live_revocation(signature, anchors, now))
 }
 
 /// Between a key and its value.
@@ -189,7 +214,7 @@ const NONE: &str = "-";
 enum Key {
     /// The file as named.
     File,
-    /// The signer certificate's common name.
+    /// The signer label.
     Signer,
     /// The signer an `XAdES` counter-signature counter-signs.
     Countersigns,
@@ -415,14 +440,15 @@ fn view(
     lists: &AnchorSource,
     lists_stale: bool,
 ) -> SignatureView {
-    let countersigns = row.counter_signs().map(|index| {
-        rows.get(index)
+    let label = |entry: Option<&SignatureRow>| {
+        entry
             .and_then(SignatureRow::signer)
-            .map_or_else(|| NONE.to_owned(), |signer| name_or_none(signer.name()))
-    });
-    let signer = row
-        .signer()
-        .map_or_else(|| NONE.to_owned(), |signer| name_or_none(signer.name()));
+            .and_then(|signer| signer.display_name())
+            .unwrap_or(NONE)
+            .to_owned()
+    };
+    let countersigns = row.counter_signs().map(|index| label(rows.get(index)));
+    let signer = label(Some(row));
     let judgement = match row.outcome() {
         SignatureOutcome::Judged(report) => Judgement::Judged(facts(report, lists, lists_stale)),
         SignatureOutcome::Unsupported { .. } => Judgement::Unsupported,
@@ -458,11 +484,10 @@ fn verdict(signature: &SignatureReport, lists_stale: bool) -> Verdict {
     {
         return Verdict::Revoked;
     }
-    match signature.verdict() {
-        CoreVerdict::Valid if lists_stale => Verdict::Indeterminate,
-        CoreVerdict::Valid => Verdict::Valid,
-        CoreVerdict::Indeterminate(_) => Verdict::Indeterminate,
-        CoreVerdict::NotValid => Verdict::NotValid,
+    match DocumentVerdict::of_signature(signature, lists_stale) {
+        DocumentVerdict::Valid => Verdict::Valid,
+        DocumentVerdict::Indeterminate => Verdict::Indeterminate,
+        DocumentVerdict::NotValid => Verdict::NotValid,
     }
 }
 
@@ -499,15 +524,6 @@ impl SignatureView {
     }
 }
 
-/// A name as the certificate spells it, or `-` when it is empty.
-fn name_or_none(name: &str) -> String {
-    if name.is_empty() {
-        NONE.to_owned()
-    } else {
-        name.to_owned()
-    }
-}
-
 /// The time, or `-`.
 fn time_or_none(time: Option<DateTime>) -> String {
     time.map_or_else(|| NONE.to_owned(), |time| time.to_string())
@@ -519,7 +535,7 @@ mod tests {
 
     /// The file as named.
     const FILE: &str = "contract.pdf";
-    /// The signer's common name.
+    /// The signer label.
     const SIGNER: &str = "SURNAME GIVEN 12345678X";
     /// A name carrying a newline, a carriage return and NUL.
     const NAME_WITH_CONTROLS: &str = "SURNAME\nGIVEN\r\0";
@@ -667,12 +683,6 @@ mod tests {
         assert!(!text.contains("verdict: valid"));
         assert!(text.contains("reason: trusted lists expired: could not refresh\n"));
         assert!(text.contains("trust-lists: 1970-01-01T00:00:00Z stale\n"));
-    }
-
-    #[test]
-    fn an_empty_name_is_none() {
-        assert_eq!(name_or_none(""), NONE);
-        assert_eq!(name_or_none(SIGNER), SIGNER);
     }
 
     #[test]

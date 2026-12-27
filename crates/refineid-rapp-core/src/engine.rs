@@ -600,9 +600,10 @@ impl<Transport: FrameTransport> Session<Transport> {
     /// requests a tap or makes a certificate available to a browser.
     #[must_use]
     pub fn document_card(&self) -> Option<refineid_rapp::CertificateFingerprint> {
-        if self
-            .granted_profiles
-            .contains(&ProfileName::DocumentSigning)
+        if self.end.is_none()
+            && self
+                .granted_profiles
+                .contains(&ProfileName::DocumentSigning)
         {
             self.card.document_card()
         } else {
@@ -917,6 +918,21 @@ impl<Store: PairingStore> Requester<Store> {
         source: &mut Source,
         confirm: impl FnOnce(&PeerIntroduction, &[ProfileName]) -> Option<Vec<ProfileName>>,
     ) -> Result<(PairId, Source::Endpoint), PairingSearchError> {
+        let entry = PairingCode::parse(code).map_err(|_| PairingSearchError::InvalidCode)?;
+        self.pair_with_entry(&entry, source, confirm)
+    }
+
+    /// Search with the entry already checked by the native UI boundary.
+    ///
+    /// # Errors
+    /// Discovery failures and the selected peer's pairing errors have the
+    /// same meaning as in [`Self::pair_with_code`].
+    pub fn pair_with_entry<Source: PairingCandidateSource>(
+        &mut self,
+        code: &PairingCode,
+        source: &mut Source,
+        confirm: impl FnOnce(&PeerIntroduction, &[ProfileName]) -> Option<Vec<ProfileName>>,
+    ) -> Result<(PairId, Source::Endpoint), PairingSearchError> {
         self.search_with_code(code, source, confirm)
             .inspect_err(|error| {
                 if *error != PairingSearchError::Stopped {
@@ -928,11 +944,10 @@ impl<Store: PairingStore> Requester<Store> {
     /// [`Self::pair_with_code`], its outcome unreported.
     fn search_with_code<Source: PairingCandidateSource>(
         &mut self,
-        code: &str,
+        code: &PairingCode,
         source: &mut Source,
         confirm: impl FnOnce(&PeerIntroduction, &[ProfileName]) -> Option<Vec<ProfileName>>,
     ) -> Result<(PairId, Source::Endpoint), PairingSearchError> {
-        let code = PairingCode::parse(code).map_err(|_| PairingSearchError::InvalidCode)?;
         let mut candidates = PairingCandidates::<Source::Endpoint>::new();
         let mut untried = PairingSearchError::NoneInPairingMode;
         // Whether discovery still finds endpoints; once a round says the
@@ -974,7 +989,7 @@ impl<Store: PairingStore> Requester<Store> {
                 Some(PairingConnection::Offer(mut transport, offer))
                     if candidates.begin_try(&offer).is_ok() =>
                 {
-                    match Self::offer_code(&code, &offer, &mut transport) {
+                    match Self::offer_code(code, &offer, &mut transport) {
                         Ok(confirmed) => {
                             let _ = candidates.accepted();
                             return self

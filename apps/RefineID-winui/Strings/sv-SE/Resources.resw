@@ -141,11 +141,20 @@
   <data name="DriverDownloadFailed" xml:space="preserve">
     <value>Det gick inte att hämta eller spara drivrutinen.</value>
   </data>
+  <data name="PairingInputError" xml:space="preserve">
+    <value>Kontrollera koden på telefonen.</value>
+  </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Fjärrkort</value>
   </data>
   <data name="PairingDialog.CloseButtonText" xml:space="preserve">
     <value>Avbryt</value>
+  </data>
+  <data name="PairingSearching" xml:space="preserve">
+    <value>Söker efter telefonen…</value>
+  </data>
+  <data name="CodeBox.Header" xml:space="preserve">
+    <value>Parkopplingskod</value>
   </data>
   <data name="CodeBox.AutomationProperties.Name" xml:space="preserve">
     <value>Parkopplingskod</value>
@@ -319,7 +328,7 @@
     <value>Sätt först in kortet i en kontaktläsare.</value>
   </data>
   <data name="DocumentVerifyTitle" xml:space="preserve">
-    <value>Granska</value>
+    <value>Kontroll av underskrifter</value>
   </data>
   <data name="FileChooserNotOpened" xml:space="preserve">
     <value>Filväljaren kunde inte öppnas.</value>
@@ -395,5 +404,161 @@
   </data>
   <data name="AccessNumberWaitRing.AutomationProperties.Name" xml:space="preserve">
     <value>Åtkomstkoden kontrolleras</value>
+  </data>
+  <data name="VerificationUnavailable" xml:space="preserve">
+    <value>Det gick inte att läsa kontrollresultatet.</value>
+  </data>
+  <data name="VerifyNoSignature" xml:space="preserve">
+    <value>Ingen underskrift hittades</value>
+  </data>
+  <data name="VerifyUnsupported" xml:space="preserve">
+    <value>Formatet stöds inte</value>
+  </data>
+  <data name="VerifyReadFailed" xml:space="preserve">
+    <value>Filen kunde inte öppnas</value>
+  </data>
+  <data name="VerifyUnreadable" xml:space="preserve">
+    <value>Dokumentets struktur kunde inte läsas</value>
+  </data>
+  <data name="VerifyUnsupportedSignature" xml:space="preserve">
+    <value>Den här typen av underskrift stöds inte.</value>
+  </data>
+  <data name="VerifyChangedSummary" xml:space="preserve">
+    <value>Dokumentet har ändrats efter undertecknandet.</value>
+  </data>
+  <data name="VerifyChainSummary" xml:space="preserve">
+    <value>Undertecknarens certifikat kunde inte verifieras.</value>
+  </data>
+  <data name="VerifyChainLimit" xml:space="preserve">
+    <value>Sökningen efter en certifikatkedja nådde sin gräns.</value>
+  </data>
+  <data name="VerifyMissingLists" xml:space="preserve">
+    <value>EU:s betrodda förteckningar är inte tillgängliga.</value>
+  </data>
+  <data name="VerifyBadSignature" xml:space="preserve">
+    <value>Underskriften stämmer inte överens med undertecknarens certifikat.</value>
+  </data>
+  <data name="VerifyRevokedSummary" xml:space="preserve">
+    <value>Undertecknarens certifikat har spärrats.</value>
+  </data>
+  <data name="VerifyStatusUnknown" xml:space="preserve">
+    <value>Det gick inte att kontrollera om certifikatet har spärrats.</value>
+  </data>
+  <data name="VerifyComplete" xml:space="preserve">
+    <value>Underskriften är giltig</value>
+  </data>
+  <data name="VerifyAllValid" xml:space="preserve">
+    <value>Dokumentets underskrifter är giltiga</value>
+  </data>
+  <data name="VerifyCounterProblem" xml:space="preserve">
+    <value>En motunderskrift kunde inte verifieras.</value>
+  </data>
+  <data name="VerifyArchiveDue" xml:space="preserve">
+    <value>Arkivtidsstämpeln behöver förnyas.</value>
+  </data>
+  <data name="VerifyInvalid" xml:space="preserve">
+    <value>Underskriften är ogiltig</value>
+  </data>
+  <data name="VerifyOneInvalid" xml:space="preserve">
+    <value>Minst en underskrift är ogiltig</value>
+  </data>
+  <data name="VerifyUnconfirmed" xml:space="preserve">
+    <value>Underskriften kunde inte verifieras</value>
+  </data>
+  <data name="VerifyNotAllConfirmed" xml:space="preserve">
+    <value>Alla underskrifter kunde inte verifieras</value>
+  </data>
+  <data name="VerificationTimes.Text" xml:space="preserve">
+    <value>Tid och arkivering</value>
+  </data>
+  <data name="VerificationDocument.Text" xml:space="preserve">
+    <value>Dokument</value>
+  </data>
+  <data name="VerifyMultiple" xml:space="preserve">
+    <value>Se kontrollen för varje underskrift.</value>
+  </data>
+  <data name="VerifySigner" xml:space="preserve">
+    <value>Undertecknare</value>
+  </data>
+  <data name="VerifyUnknownSigner" xml:space="preserve">
+    <value>Okänd undertecknare</value>
+  </data>
+  <data name="VerifyCountersigns" xml:space="preserve">
+    <value>Kontrasignerar</value>
+  </data>
+  <data name="VerifyIssuer" xml:space="preserve">
+    <value>Utfärdare</value>
+  </data>
+  <data name="VerifyIntegrity" xml:space="preserve">
+    <value>Undertecknat innehåll</value>
+  </data>
+  <data name="VerifyUnchanged" xml:space="preserve">
+    <value>Det undertecknade innehållet har inte ändrats.</value>
+  </data>
+  <data name="VerifyChanged" xml:space="preserve">
+    <value>Ändrat</value>
+  </data>
+  <data name="VerifyLaterChange" xml:space="preserve">
+    <value>Ändrat i en senare version</value>
+  </data>
+  <data name="VerifyUntrusted" xml:space="preserve">
+    <value>Inte verifierad</value>
+  </data>
+  <data name="VerifySignerCertificate" xml:space="preserve">
+    <value>Undertecknarens certifikat</value>
+  </data>
+  <data name="VerifyRevoked" xml:space="preserve">
+    <value>Spärrat {0}</value>
+  </data>
+  <data name="VerifyRevokedLater" xml:space="preserve">
+    <value>Spärrat efter undertecknandet ({0})</value>
+  </data>
+  <data name="VerifyProven" xml:space="preserve">
+    <value>Fanns senast</value>
+  </data>
+  <data name="VerifyUnproven" xml:space="preserve">
+    <value>{0} · Obekräftad</value>
+  </data>
+  <data name="VerifyTime" xml:space="preserve">
+    <value>Underskriftens tidsstämpel</value>
+  </data>
+  <data name="VerifyArchive" xml:space="preserve">
+    <value>Arkivtidsstämpel</value>
+  </data>
+  <data name="VerifyDocumentTime" xml:space="preserve">
+    <value>Dokumentets tidsstämpel</value>
+  </data>
+  <data name="VerifyLevel" xml:space="preserve">
+    <value>Bevisnivå</value>
+  </data>
+  <data name="VerifyUnverifiedLevel" xml:space="preserve">
+    <value>Ingen verifierad nivå</value>
+  </data>
+  <data name="VerifyBasicLevel" xml:space="preserve">
+    <value>B-B · Grundläggande underskrift</value>
+  </data>
+  <data name="VerifyTimeLevel" xml:space="preserve">
+    <value>B-T · Betrodd tidsstämpel</value>
+  </data>
+  <data name="VerifyLongTermLevel" xml:space="preserve">
+    <value>B-LT · Långtidsvalidering</value>
+  </data>
+  <data name="VerifyArchiveLevel" xml:space="preserve">
+    <value>B-LTA · Arkiverade valideringsdata</value>
+  </data>
+  <data name="VerifyRenewBefore" xml:space="preserve">
+    <value>Förnya arkivtidsstämpeln före</value>
+  </data>
+  <data name="VerifyRenewalDue" xml:space="preserve">
+    <value>Tidsfristen för förnyelse löpte ut</value>
+  </data>
+  <data name="VerifyTrustedLists" xml:space="preserve">
+    <value>EU:s betrodda förteckningar</value>
+  </data>
+  <data name="VerifyExpired" xml:space="preserve">
+    <value>Utgångna · Hämtade {0}</value>
+  </data>
+  <data name="VerifyUnavailable" xml:space="preserve">
+    <value>Inte tillgänglig</value>
   </data>
 </root>

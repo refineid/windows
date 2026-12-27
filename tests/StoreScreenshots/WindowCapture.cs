@@ -101,9 +101,12 @@ internal static class WindowCapture
                 app.Size.Height + Desktop.Height - frame.Height
             )
         );
-        // Let the page transition and compositor finish before requesting a frame.
-        await Task.Delay(TimeSpan.FromSeconds(1));
+        await WaitForTransitionAsync();
     }
+
+    // WinUI reports Loaded before the entrance transition has reached the compositor.
+    // Wait only in the screenshot host, including when a modal has just opened.
+    internal static Task WaitForTransitionAsync() => Task.Delay(TimeSpan.FromSeconds(1));
 
     internal static async Task SaveAsync(Window window, string outputPath)
     {

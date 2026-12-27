@@ -225,8 +225,8 @@ pub fn pairing_left(pair_id: PairId) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ViewState, dial_admitted, dial_failed, is_withdrawn, look, pairing_left, session_ended,
-        session_opened, state, withdrawn_record_matched,
+        ViewState, dial_admitted, dial_failed, is_withdrawn, look, pairing_left,
+        session_closed_here, session_ended, session_opened, state, withdrawn_record_matched,
     };
     use crate::ids::PairId;
     use refineid_rapp::{PAIR_ID_SIZE, REDIAL_WINDOW_MS, RequesterSessionEnd};
@@ -241,6 +241,18 @@ mod tests {
     /// A pairing of its own for each test, as the views are process-wide.
     fn pairing(tag: u8) -> PairId {
         PairId::from_array([tag; PAIR_ID_SIZE])
+    }
+
+    #[test]
+    fn a_local_close_cannot_reopen_a_continuously_visible_phone_in_the_background() {
+        let pair = pairing(b'c');
+        assert!(look(pair, [INSTANCE.to_owned()]));
+        session_opened(pair);
+        session_closed_here(pair);
+        assert!(!look(pair, [INSTANCE.to_owned()]));
+        assert!(!dial_admitted(pair, NOW_MS, false));
+        assert!(dial_admitted(pair, NOW_MS, true));
+        pairing_left(pair);
     }
 
     #[test]

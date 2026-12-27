@@ -141,11 +141,20 @@
   <data name="DriverDownloadFailed" xml:space="preserve">
     <value>Couldn’t download or save the driver.</value>
   </data>
+  <data name="PairingInputError" xml:space="preserve">
+    <value>Check the code on your phone.</value>
+  </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Remote Card</value>
   </data>
   <data name="PairingDialog.CloseButtonText" xml:space="preserve">
     <value>Cancel</value>
+  </data>
+  <data name="PairingSearching" xml:space="preserve">
+    <value>Looking for your phone…</value>
+  </data>
+  <data name="CodeBox.Header" xml:space="preserve">
+    <value>Pairing code</value>
   </data>
   <data name="CodeBox.AutomationProperties.Name" xml:space="preserve">
     <value>Pairing code</value>
@@ -319,7 +328,7 @@
     <value>Insert the card in a contact reader first.</value>
   </data>
   <data name="DocumentVerifyTitle" xml:space="preserve">
-    <value>Verify</value>
+    <value>Signature verification</value>
   </data>
   <data name="FileChooserNotOpened" xml:space="preserve">
     <value>The file chooser could not be opened.</value>
@@ -395,5 +404,161 @@
   </data>
   <data name="AccessNumberWaitRing.AutomationProperties.Name" xml:space="preserve">
     <value>Proving the access number</value>
+  </data>
+  <data name="VerificationUnavailable" xml:space="preserve">
+    <value>Could not read the verification results.</value>
+  </data>
+  <data name="VerifyNoSignature" xml:space="preserve">
+    <value>No signature found</value>
+  </data>
+  <data name="VerifyUnsupported" xml:space="preserve">
+    <value>Unsupported format</value>
+  </data>
+  <data name="VerifyReadFailed" xml:space="preserve">
+    <value>Could not open the file</value>
+  </data>
+  <data name="VerifyUnreadable" xml:space="preserve">
+    <value>Could not read the document structure</value>
+  </data>
+  <data name="VerifyUnsupportedSignature" xml:space="preserve">
+    <value>This signature type is not supported.</value>
+  </data>
+  <data name="VerifyChangedSummary" xml:space="preserve">
+    <value>The document has changed since it was signed.</value>
+  </data>
+  <data name="VerifyChainSummary" xml:space="preserve">
+    <value>The signer’s certificate could not be verified.</value>
+  </data>
+  <data name="VerifyChainLimit" xml:space="preserve">
+    <value>The certificate chain search reached its limit.</value>
+  </data>
+  <data name="VerifyMissingLists" xml:space="preserve">
+    <value>EU trusted lists are unavailable.</value>
+  </data>
+  <data name="VerifyBadSignature" xml:space="preserve">
+    <value>The signature does not match the signer’s certificate.</value>
+  </data>
+  <data name="VerifyRevokedSummary" xml:space="preserve">
+    <value>The signer’s certificate was revoked.</value>
+  </data>
+  <data name="VerifyStatusUnknown" xml:space="preserve">
+    <value>Could not check whether the certificate was revoked.</value>
+  </data>
+  <data name="VerifyComplete" xml:space="preserve">
+    <value>The signature is valid</value>
+  </data>
+  <data name="VerifyAllValid" xml:space="preserve">
+    <value>The document signatures are valid</value>
+  </data>
+  <data name="VerifyCounterProblem" xml:space="preserve">
+    <value>A countersignature could not be verified.</value>
+  </data>
+  <data name="VerifyArchiveDue" xml:space="preserve">
+    <value>The archive timestamp is due for renewal.</value>
+  </data>
+  <data name="VerifyInvalid" xml:space="preserve">
+    <value>The signature is invalid</value>
+  </data>
+  <data name="VerifyOneInvalid" xml:space="preserve">
+    <value>At least one signature is invalid</value>
+  </data>
+  <data name="VerifyUnconfirmed" xml:space="preserve">
+    <value>The signature could not be verified</value>
+  </data>
+  <data name="VerifyNotAllConfirmed" xml:space="preserve">
+    <value>Some signatures could not be verified</value>
+  </data>
+  <data name="VerificationTimes.Text" xml:space="preserve">
+    <value>Time and archiving</value>
+  </data>
+  <data name="VerificationDocument.Text" xml:space="preserve">
+    <value>Document</value>
+  </data>
+  <data name="VerifyMultiple" xml:space="preserve">
+    <value>See the checks for each signature.</value>
+  </data>
+  <data name="VerifySigner" xml:space="preserve">
+    <value>Signer</value>
+  </data>
+  <data name="VerifyUnknownSigner" xml:space="preserve">
+    <value>Unknown signer</value>
+  </data>
+  <data name="VerifyCountersigns" xml:space="preserve">
+    <value>Countersigns</value>
+  </data>
+  <data name="VerifyIssuer" xml:space="preserve">
+    <value>Issuer</value>
+  </data>
+  <data name="VerifyIntegrity" xml:space="preserve">
+    <value>Signed content</value>
+  </data>
+  <data name="VerifyUnchanged" xml:space="preserve">
+    <value>The signed content has not changed.</value>
+  </data>
+  <data name="VerifyChanged" xml:space="preserve">
+    <value>Changed</value>
+  </data>
+  <data name="VerifyLaterChange" xml:space="preserve">
+    <value>Changed in a later revision</value>
+  </data>
+  <data name="VerifyUntrusted" xml:space="preserve">
+    <value>Unverified</value>
+  </data>
+  <data name="VerifySignerCertificate" xml:space="preserve">
+    <value>Signer’s certificate</value>
+  </data>
+  <data name="VerifyRevoked" xml:space="preserve">
+    <value>Revoked on {0}</value>
+  </data>
+  <data name="VerifyRevokedLater" xml:space="preserve">
+    <value>Revoked after signing ({0})</value>
+  </data>
+  <data name="VerifyProven" xml:space="preserve">
+    <value>Proven to exist by</value>
+  </data>
+  <data name="VerifyUnproven" xml:space="preserve">
+    <value>{0} · Unconfirmed</value>
+  </data>
+  <data name="VerifyTime" xml:space="preserve">
+    <value>Signature timestamp</value>
+  </data>
+  <data name="VerifyArchive" xml:space="preserve">
+    <value>Archive timestamp</value>
+  </data>
+  <data name="VerifyDocumentTime" xml:space="preserve">
+    <value>Document timestamp</value>
+  </data>
+  <data name="VerifyLevel" xml:space="preserve">
+    <value>Evidence level</value>
+  </data>
+  <data name="VerifyUnverifiedLevel" xml:space="preserve">
+    <value>No verified level</value>
+  </data>
+  <data name="VerifyBasicLevel" xml:space="preserve">
+    <value>B-B · Basic signature</value>
+  </data>
+  <data name="VerifyTimeLevel" xml:space="preserve">
+    <value>B-T · Trusted timestamp</value>
+  </data>
+  <data name="VerifyLongTermLevel" xml:space="preserve">
+    <value>B-LT · Long-term validation</value>
+  </data>
+  <data name="VerifyArchiveLevel" xml:space="preserve">
+    <value>B-LTA · Archived validation data</value>
+  </data>
+  <data name="VerifyRenewBefore" xml:space="preserve">
+    <value>Renew archive before</value>
+  </data>
+  <data name="VerifyRenewalDue" xml:space="preserve">
+    <value>Archive renewal due since</value>
+  </data>
+  <data name="VerifyTrustedLists" xml:space="preserve">
+    <value>EU trusted lists</value>
+  </data>
+  <data name="VerifyExpired" xml:space="preserve">
+    <value>Expired · Fetched {0}</value>
+  </data>
+  <data name="VerifyUnavailable" xml:space="preserve">
+    <value>Unavailable</value>
   </data>
 </root>

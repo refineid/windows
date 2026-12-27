@@ -89,8 +89,12 @@ internal static partial class LocalCardService
         byte allowReactivate
     );
 
-    [LibraryImport(Library, EntryPoint = "refineid_settings_verify_container")]
-    private static partial nint VerifyContainerNative([In] byte[] path, nuint pathLength);
+    [LibraryImport(
+        Library,
+        EntryPoint = "refineid_settings_verify_container",
+        StringMarshalling = StringMarshalling.Utf8
+    )]
+    private static partial nint VerifyContainerNative(string path, nuint pathLength);
 
     [LibraryImport(Library, EntryPoint = "refineid_settings_sign_documents")]
     private static partial nint SignDocumentsNative(
@@ -114,16 +118,16 @@ internal static partial class LocalCardService
     [LibraryImport(Library, EntryPoint = "refineid_settings_string_free")]
     private static partial void StringFree(nint value);
 
-    /// <summary>Verifies a signed container or PDF offline.</summary>
+    /// <summary>Verifies a container or PDF using Core and the trusted-list cache.</summary>
     /// <exception cref="NativeRappException">The container could not be verified.</exception>
     /// <exception cref="JsonException">The service reply was malformed.</exception>
-    internal static ContainerVerifyReport VerifyContainer(string path)
+    internal static VerifiedFile VerifyContainer(string path)
     {
-        byte[] pathBytes = Encoding.UTF8.GetBytes(path);
-        return Invoke(
-            () => VerifyContainerNative(pathBytes, (nuint)pathBytes.Length),
-            LocalCardJsonContext.Default.NativeEnvelopeContainerVerifyReport
+        FileReport report = Invoke(
+            () => VerifyContainerNative(path, (nuint)Encoding.UTF8.GetByteCount(path)),
+            VerificationJsonContext.Default.NativeEnvelopeFileReport
         );
+        return new VerifiedFile(Path.GetFileName(path), report);
     }
 
     /// <summary>
@@ -141,7 +145,7 @@ internal static partial class LocalCardService
         string reason,
         string? reader,
         string? expectedSerial,
-        string? signingCard
+        PhoneSelection? phone
     )
     {
         byte[] pathsBytes = [];
@@ -151,10 +155,15 @@ internal static partial class LocalCardService
         byte[] serialBytes = [];
         try
         {
-            pathsBytes = JsonSerializer.SerializeToUtf8Bytes(
-                new DocumentBatch(paths, signingCard),
-                LocalCardJsonContext.Default.DocumentBatch
-            );
+            pathsBytes = phone is null
+                ? JsonSerializer.SerializeToUtf8Bytes(
+                    paths,
+                    LocalCardJsonContext.Default.StringArray
+                )
+                : JsonSerializer.SerializeToUtf8Bytes(
+                    new RemoteSigningBatch(paths, phone),
+                    RappJsonContext.Default.RemoteSigningBatch
+                );
             pinCopy = pinBytes is { Length: > 0 } ? [.. pinBytes] : [];
             reasonBytes = Encoding.UTF8.GetBytes(reason);
             readerBytes = string.IsNullOrEmpty(reader) ? [] : Encoding.UTF8.GetBytes(reader);
