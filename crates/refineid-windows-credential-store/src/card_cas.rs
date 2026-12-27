@@ -164,7 +164,7 @@ pub fn wanted_certificates(present: &[CardCas]) -> Vec<&CardCa> {
 }
 
 #[cfg(windows)]
-pub use windows_store::present_card_cas;
+pub use windows_store::{present_card_cas, present_phone_cas};
 
 #[cfg(windows)]
 mod windows_store {
@@ -204,9 +204,50 @@ mod windows_store {
     /// # Errors
     /// A Windows certificate store failure.
     pub fn present_card_cas(present: &[CardCas]) -> Result<(), CredentialStoreError> {
+        let mut sources = SOURCES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sources.readers = present.to_vec();
+        let result = reconcile(&sources);
+        drop(sources);
+        result
+    }
+
+    struct Sources {
+        readers: Vec<CardCas>,
+        phone: Option<CardCas>,
+    }
+
+    // Only the agent writes our marked CA entries. Both of its threads must
+    // reconcile the union, even if a phone and a reader share an issuer.
+    static SOURCES: std::sync::Mutex<Sources> = std::sync::Mutex::new(Sources {
+        readers: Vec::new(),
+        phone: None,
+    });
+
+    /// Replace the phone contribution. Only intermediates of a complete
+    /// Core-verified path are eligible, even in development builds.
+    ///
+    /// # Errors
+    /// A Windows certificate store failure.
+    pub fn present_phone_cas(
+        session: Option<&refineid_card_ops::document::SessionCertificate>,
+    ) -> Result<(), CredentialStoreError> {
+        let mut sources = SOURCES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sources.phone = session.and_then(|s| CardCas::presented(s.bundle().path(), false));
+        let result = reconcile(&sources);
+        drop(sources);
+        result
+    }
+
+    fn reconcile(sources: &Sources) -> Result<(), CredentialStoreError> {
+        let mut present = sources.readers.clone();
+        present.extend(sources.phone.iter().cloned());
         refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Issuers);
         let store = CertStore::open_current_user(INTERMEDIATE_STORE)?;
-        let wanted = wanted_certificates(present);
+        let wanted = wanted_certificates(&present);
         let mut standing = Vec::new();
         store.try_for_each(|context| {
             if !is_presented(context.as_raw()) {

@@ -719,7 +719,10 @@ unsafe extern "system" fn SignHash(
         KeyKind::Rsa(RsaKeySize::Bits2048) => KeyProfile::Rsa2048,
         KeyKind::Rsa(RsaKeySize::Bits3072) => KeyProfile::Rsa3072,
     };
-    let Ok(request) = SignRequest::new(key.pair_id, key_profile, algorithm, hash) else {
+    let card = refineid_rapp_core::message::CertificateFingerprint::of_certificate(
+        &key.leaf.certificate().to_der(),
+    );
+    let Ok(request) = SignRequest::new(key.pair_id, card, key_profile, algorithm, hash) else {
         return NTE_INVALID_PARAMETER;
     };
     // W-R-1: the provider opens no transport; the user's agent holds the

@@ -12,11 +12,13 @@
 //! and [`SignAnswer::decode`], which refuse anything not exactly as written
 //! here.
 
+use refineid_digest::{Sha2Alg, Sha2Digest, UnvalidatedDigest};
+use refineid_rapp::{CERTIFICATE_FINGERPRINT_SIZE, CertificateFingerprint};
 use refineid_rapp_core::ids::PairId;
-use refineid_rapp_core::operations::{KeyProfile, SignatureAlgorithm, SignatureAlgorithmExt};
+use refineid_rapp_core::operations::{KeyProfile, SignatureAlgorithm};
 
 /// The version byte every message starts with.
-pub const WIRE_VERSION: u8 = 1;
+pub const WIRE_VERSION: u8 = 2;
 /// The longest message either side sends or accepts.
 pub const MAX_MESSAGE: usize = 8192;
 
@@ -98,12 +100,13 @@ impl core::error::Error for WireError {}
 /// A value is proof that the algorithm suits the key profile and the digest
 /// is exactly as long as the algorithm signs: the fields are private and both
 /// constructors check it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignRequest {
     pair_id: PairId,
+    card: CertificateFingerprint,
     key_profile: KeyProfile,
     algorithm: SignatureAlgorithm,
-    digest: Vec<u8>,
+    digest: Sha2Digest,
 }
 
 impl SignRequest {
@@ -114,6 +117,7 @@ impl SignRequest {
     /// signs.
     pub fn new(
         pair_id: PairId,
+        card: CertificateFingerprint,
         key_profile: KeyProfile,
         algorithm: SignatureAlgorithm,
         digest: &[u8],
@@ -121,14 +125,22 @@ impl SignRequest {
         if !suits(key_profile, algorithm) {
             return Err(WireError::Mismatch);
         }
-        if digest.len() != algorithm.digest_length() {
-            return Err(WireError::Digest);
-        }
+        let hash = match algorithm {
+            SignatureAlgorithm::EcdsaSha224 => Sha2Alg::Sha224,
+            SignatureAlgorithm::EcdsaSha256
+            | SignatureAlgorithm::RsaPkcs1Sha256
+            | SignatureAlgorithm::RsaPssSha256 => Sha2Alg::Sha256,
+            SignatureAlgorithm::EcdsaSha384 | SignatureAlgorithm::RsaPkcs1Sha384 => Sha2Alg::Sha384,
+            SignatureAlgorithm::EcdsaSha512 | SignatureAlgorithm::RsaPkcs1Sha512 => Sha2Alg::Sha512,
+        };
+        let digest = Sha2Digest::from_unvalidated(hash, UnvalidatedDigest::new(digest))
+            .map_err(|_| WireError::Digest)?;
         Ok(Self {
             pair_id,
+            card,
             key_profile,
             algorithm,
-            digest: digest.to_vec(),
+            digest,
         })
     }
 
@@ -136,6 +148,12 @@ impl SignRequest {
     #[must_use]
     pub const fn pair_id(&self) -> PairId {
         self.pair_id
+    }
+
+    /// Both the selected pairing and its current authentication key must match.
+    #[must_use]
+    pub fn targets(&self, pair: PairId, card: CertificateFingerprint) -> bool {
+        self.pair_id == pair && self.card == card
     }
 
     /// The key profile the certificate implies.
@@ -152,22 +170,21 @@ impl SignRequest {
 
     /// The digest to sign.
     #[must_use]
-    pub fn digest(&self) -> &[u8] {
-        &self.digest
+    pub const fn digest(&self) -> &[u8] {
+        self.digest.as_bytes()
     }
 
     /// The request as it crosses the pipe.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(5 + PAIR_ID_LEN + self.digest.len());
-        bytes.push(WIRE_VERSION);
-        bytes.push(KIND_SIGN);
+        let mut bytes = vec![WIRE_VERSION, KIND_SIGN];
         bytes.extend_from_slice(self.pair_id.as_bytes());
+        bytes.extend_from_slice(self.card.as_bytes());
         bytes.push(profile_code(self.key_profile));
         bytes.push(algorithm_code(self.algorithm));
         // The digest is at most 64 bytes, as `new` and `decode` ensure.
-        bytes.push(u8::try_from(self.digest.len()).unwrap_or(u8::MAX));
-        bytes.extend_from_slice(&self.digest);
+        bytes.push(u8::try_from(self.digest().len()).unwrap_or(u8::MAX));
+        bytes.extend_from_slice(self.digest());
         bytes
     }
 
@@ -184,12 +201,22 @@ impl SignRequest {
             .take(PAIR_ID_LEN)?
             .try_into()
             .map_err(|_| WireError::Length)?;
+        let card = reader
+            .take(CERTIFICATE_FINGERPRINT_SIZE)?
+            .try_into()
+            .map_err(|_| WireError::Length)?;
         let key_profile = profile_from(reader.byte()?)?;
         let algorithm = algorithm_from(reader.byte()?)?;
         let digest_len = usize::from(reader.byte()?);
         let digest = reader.take(digest_len)?;
         reader.end()?;
-        Self::new(PairId::from_array(pair_id), key_profile, algorithm, digest)
+        Self::new(
+            PairId::from_array(pair_id),
+            CertificateFingerprint::from_array(card),
+            key_profile,
+            algorithm,
+            digest,
+        )
     }
 }
 
@@ -390,6 +417,7 @@ mod tests {
     fn request() -> SignRequest {
         SignRequest::new(
             pair(),
+            CertificateFingerprint::of_certificate(b"selected card"),
             KeyProfile::EcdsaP384,
             SignatureAlgorithm::EcdsaSha384,
             &[0x5A; 48],
@@ -405,6 +433,18 @@ mod tests {
     }
 
     #[test]
+    fn another_card_on_the_same_pairing_cannot_take_a_pending_request() {
+        let pending = SignRequest::decode(&request().encode()).expect("valid pipe request");
+        let selected = CertificateFingerprint::of_certificate(b"selected card");
+        assert!(pending.targets(pair(), selected));
+        assert!(!pending.targets(
+            pair(),
+            CertificateFingerprint::of_certificate(b"replacement")
+        ));
+        assert!(!pending.targets(PairId::from_array([0; PAIR_ID_LEN]), selected));
+    }
+
+    #[test]
     fn a_request_round_trips() {
         assert_eq!(SignRequest::decode(&request().encode()), Ok(request()));
     }
@@ -414,6 +454,7 @@ mod tests {
         assert_eq!(
             SignRequest::new(
                 pair(),
+                CertificateFingerprint::of_certificate(b"selected card"),
                 KeyProfile::EcdsaP384,
                 SignatureAlgorithm::EcdsaSha384,
                 &[0; 32]
@@ -421,7 +462,7 @@ mod tests {
             Err(WireError::Digest)
         );
         let mut bytes = request().encode();
-        let length_at = 2 + PAIR_ID_LEN + 2;
+        let length_at = 2 + PAIR_ID_LEN + CERTIFICATE_FINGERPRINT_SIZE + 2;
         bytes[length_at] = 32;
         bytes.truncate(length_at + 1 + 32);
         assert_eq!(SignRequest::decode(&bytes), Err(WireError::Digest));
@@ -450,10 +491,10 @@ mod tests {
     #[test]
     fn unknown_profile_and_algorithm_codes_are_refused() {
         let mut bytes = request().encode();
-        bytes[2 + PAIR_ID_LEN] = 0;
+        bytes[2 + PAIR_ID_LEN + CERTIFICATE_FINGERPRINT_SIZE] = 0;
         assert_eq!(SignRequest::decode(&bytes), Err(WireError::Profile));
         let mut bytes = request().encode();
-        bytes[2 + PAIR_ID_LEN + 1] = 0;
+        bytes[2 + PAIR_ID_LEN + CERTIFICATE_FINGERPRINT_SIZE + 1] = 0;
         assert_eq!(SignRequest::decode(&bytes), Err(WireError::Algorithm));
     }
 
@@ -519,6 +560,7 @@ mod tests {
         assert_eq!(
             SignRequest::new(
                 pair(),
+                CertificateFingerprint::of_certificate(b"selected card"),
                 KeyProfile::EcdsaP256,
                 SignatureAlgorithm::RsaPkcs1Sha256,
                 &[0; 32]
@@ -528,6 +570,7 @@ mod tests {
         assert_eq!(
             SignRequest::new(
                 pair(),
+                CertificateFingerprint::of_certificate(b"selected card"),
                 KeyProfile::Rsa2048,
                 SignatureAlgorithm::EcdsaSha256,
                 &[0; 32]

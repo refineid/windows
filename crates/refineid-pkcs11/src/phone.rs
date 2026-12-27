@@ -48,6 +48,7 @@ use refineid_remote::{
 use refineid_windows_credential_store::{ProtectedPairingStore, offered_phone_certificate};
 
 use crate::wake::Wake;
+use refineid_windows_credential_store::phone_issuers::PhoneIssuers;
 
 /// The token label of the phone's slot: the PIN it asks for is the phone's.
 const TOKEN_LABEL: &str = "Phone Basic PIN 1";
@@ -76,6 +77,7 @@ const RSA_3072_BITS: usize = 3_072;
 /// followed after, and the dials for its card.
 pub struct PhoneSource {
     store: Mutex<Option<ProtectedPairingStore>>,
+    issuers: Mutex<PhoneIssuers>,
     wake: Arc<Wake<PairId, OwnedCert>>,
     /// Raised by `C_Finalize`, which ends a dial under way.
     withdrawal: Mutex<Withdrawal>,
@@ -92,6 +94,7 @@ impl PhoneSource {
     pub fn new() -> Self {
         Self {
             store: Mutex::new(None),
+            issuers: Mutex::default(),
             wake: Arc::new(Wake::new()),
             withdrawal: Mutex::new(Withdrawal::new()),
         }
@@ -144,16 +147,27 @@ impl PhoneSource {
 impl RemoteTokenSource for PhoneSource {
     fn offered(&self, wait: Duration) -> Option<RemoteOffer> {
         let asked = Instant::now();
-        let (mut pair_id, mut certificate) = self.standing()?;
-        if certificate.is_none() && !wait.is_zero() {
+        let mut standing = self.standing();
+        if let Some((pair_id, None)) = standing
+            && !wait.is_zero()
+        {
             let withdrawal = self.withdrawal();
             self.wake
                 .ask(pair_id, wait.saturating_sub(asked.elapsed()), move || {
                     confirmed_certificate(pair_id, &withdrawal)
                 });
-            (pair_id, certificate) = self.standing()?;
+            standing = self.standing();
         }
-        Some(phone_offer(pair_id, certificate, computer_context()?))
+        let mut issuers = self.issuers.lock().unwrap_or_else(PoisonError::into_inner);
+        let (pair_id, linked) = match standing {
+            Some((pair_id, Some(leaf))) => (pair_id, Some(issuers.resolve(leaf))),
+            other => {
+                *issuers = PhoneIssuers::default();
+                (other?.0, None)
+            }
+        };
+        drop(issuers);
+        Some(phone_offer(pair_id, linked, computer_context()?))
     }
 
     fn sign(
@@ -179,6 +193,7 @@ impl RemoteTokenSource for PhoneSource {
         self.withdrawal().raise();
         self.wake.finish();
         self.wake.forget();
+        *self.issuers.lock().unwrap_or_else(PoisonError::into_inner) = PhoneIssuers::default();
         *self.store.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self
             .withdrawal
@@ -250,14 +265,14 @@ const fn slot_id(pair_id: PairId) -> RemoteSlotId {
 
 fn phone_offer(
     pair_id: PairId,
-    certificate: Option<OwnedCert>,
+    certificate: Option<SessionCertificate>,
     context: DisplayText,
 ) -> RemoteOffer {
     RemoteOffer::new(
         slot_id(pair_id),
         TOKEN_LABEL.to_owned(),
         context,
-        certificate.map(SessionCertificate::from_certificate),
+        certificate,
     )
 }
 
@@ -452,7 +467,11 @@ mod tests {
         ))
         .expect("fixture");
         let context = DisplayText::new("desk".to_owned()).expect("context");
-        let offer = phone_offer(pair, Some(certificate.clone()), context.clone());
+        let offer = phone_offer(
+            pair,
+            Some(SessionCertificate::from_certificate(certificate.clone())),
+            context.clone(),
+        );
         assert_eq!(
             offer.certificate().expect("offered").certificate(),
             &certificate

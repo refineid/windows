@@ -615,6 +615,7 @@ name = "refineid-agent-pipe"
 version = "26.12.27"
 dependencies = [
  "refineid-dev-errors",
+ "refineid-digest",
  "refineid-rapp",
  "refineid-rapp-core",
  "windows-sys 0.101.0",
@@ -1009,6 +1010,7 @@ version = "26.12.27"
 name = "refineid-windows-credential-store"
 version = "26.12.27"
 dependencies = [
+ "base64ct",
  "refineid-atr",
  "refineid-card-ops",
  "refineid-cms",

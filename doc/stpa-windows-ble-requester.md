@@ -208,6 +208,24 @@ still in flight when the agent quits closes without a notice, as RAPP
 §4.5 item 8 allows, and the phone shows it lost rather than off, as it
 does a close not written within the quit bound.
 
+### Phone identity and browser issuers (W-R-1, W-R-5, W-R-8, W-R-26)
+
+The KSP sends the pairing ID and the selected authentication certificate
+fingerprint over the versioned local pipe. An older endpoint rejects the
+new message. The agent compares both with the active session before
+dispatch. A network discovery miss can lead to Bluetooth discovery. A
+request already sent to a phone is never replayed on another transport.
+The KSP still checks the returned signature with the opened key.
+
+The desktop app periodically downloads public CA certificates in a batch
+from DVV on startup. It follows neither card-provided URLs nor redirects.
+The file contains only public CA candidates. Each consumer verifies issuer
+links in Core, and discards the observation on withdrawal or expiry. The
+agent reconciles local and remote contributions together, preserving shared
+intermediates and entries it does not own. Only intermediates from complete
+remote paths enter CurrentUser\\CA. The directory supplies no trust grants.
+For Firefox, trust remains subject to Core's verified EU list policy.
+
 ### Returning contact card (W-R-22d, W-R-26)
 
 The watcher can retain one public authentication certificate and its issuer

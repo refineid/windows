@@ -406,6 +406,7 @@ mod tests {
     fn sign_request() -> SignRequest {
         SignRequest::new(
             PairId::from_array(PAIR),
+            refineid_rapp::CertificateFingerprint::of_certificate(b"selected card"),
             KeyProfile::EcdsaP384,
             SignatureAlgorithm::EcdsaSha384,
             DIGEST,

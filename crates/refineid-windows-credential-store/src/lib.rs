@@ -44,6 +44,8 @@ pub mod card_roots;
 pub mod card_service;
 mod certstore;
 mod pairing;
+#[cfg(windows)]
+pub mod phone_issuers;
 #[cfg(any(windows, test))]
 mod win_store;
 

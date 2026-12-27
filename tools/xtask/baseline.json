@@ -2,7 +2,7 @@
   "crates/refineid-agent-pipe/src/calling_program.rs": 1,
   "crates/refineid-agent-pipe/src/identity.rs": 1,
   "crates/refineid-agent-pipe/src/lib.rs": 2,
-  "crates/refineid-agent-pipe/src/wire.rs": 16,
+  "crates/refineid-agent-pipe/src/wire.rs": 15,
   "crates/refineid-dev-errors/src/record.rs": 2,
   "crates/refineid-dev-errors/src/status.rs": 1,
   "crates/refineid-gui-win32/src/identity.rs": 2,
