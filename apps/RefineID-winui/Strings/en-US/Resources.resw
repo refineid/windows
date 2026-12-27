@@ -621,9 +621,6 @@
   <data name="ScsStartFailed" xml:space="preserve">
     <value>Couldn’t start SCS. Check the local certificate.</value>
   </data>
-  <data name="ScsDetails" xml:space="preserve">
-    <value>Details</value>
-  </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Approve a signing session</value>
   </data>

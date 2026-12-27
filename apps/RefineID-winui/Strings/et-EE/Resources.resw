@@ -621,9 +621,6 @@
   <data name="ScsStartFailed" xml:space="preserve">
     <value>SCS-i käivitamine nurjus. Kontrolli kohalikku sertifikaati.</value>
   </data>
-  <data name="ScsDetails" xml:space="preserve">
-    <value>Üksikasjad</value>
-  </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Kinnita allkirjastamise seanss</value>
   </data>

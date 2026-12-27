@@ -18,7 +18,6 @@ internal enum ScsOperation : byte
 
 internal sealed record ScsRequest(
     string Origin,
-    string Digest,
     PinSlot PinSlot,
     ScsOperation Operation,
     int PinCapacity
@@ -33,8 +32,6 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
     private readonly struct Consent
     {
         internal readonly nint Origin;
-        internal readonly nint Digest;
-        internal readonly nuint DigestLength;
         internal readonly PinSlot Slot;
         internal readonly ScsOperation Operation;
     }
@@ -165,10 +162,8 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
             try
             {
                 var origin = Marshal.PtrToStringUTF8(data.Origin);
-                var digest = Copy(data.Digest, data.DigestLength);
                 if (
                     origin is null
-                    || digest is null
                     || token.IsCancellationRequested
                     || data.Slot is not (PinSlot.Pin1 or PinSlot.Pin2)
                     || !Enum.IsDefined(data.Operation)
@@ -178,7 +173,6 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
                 }
                 var request = new ScsRequest(
                     origin,
-                    Convert.ToHexString(digest),
                     data.Slot,
                     data.Operation,
                     checked((int)capacity)

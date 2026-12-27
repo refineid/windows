@@ -621,9 +621,6 @@
   <data name="ScsStartFailed" xml:space="preserve">
     <value>SCS kunde inte starta. Kontrollera det lokala certifikatet.</value>
   </data>
-  <data name="ScsDetails" xml:space="preserve">
-    <value>Detaljer</value>
-  </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Godkänn en signeringssession</value>
   </data>

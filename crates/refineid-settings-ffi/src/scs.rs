@@ -20,8 +20,6 @@ const HEADER_END: &[u8] = b"\r\n\r\n";
 #[repr(C)]
 pub struct Consent {
     origin: *const core::ffi::c_char,
-    digest: *const u8,
-    digest_len: usize,
     slot: u8,
     operation: Operation,
 }
@@ -103,11 +101,8 @@ pub unsafe extern "C" fn refineid_scs_issue(
 
 fn consent(request: &SignRequest<'_>, prompt: Prompt) -> Option<UnvalidatedSecret> {
     let origin = CString::new(request.origin()?).ok()?;
-    let digest = request.effective_digest();
     let info = Consent {
         origin: origin.as_ptr(),
-        digest: digest.as_bytes().as_ptr(),
-        digest_len: digest.as_bytes().len(),
         slot: match request.purpose() {
             SignPurpose::Authentication => super::PIN1_SLOT,
             SignPurpose::Qualified => super::PIN2_SLOT,
