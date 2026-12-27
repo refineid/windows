@@ -34,8 +34,8 @@ $paths = @{
 }
 $expected = @{}
 $images = @(Get-DriverPayload $msi.FullName $cpu $version -Nightly)
-if ($images.Count -ne $paths.Count) { throw 'Incomplete MSI payload.' }
 try {
+    if ($images.Count -ne $paths.Count) { throw 'Incomplete MSI payload.' }
     foreach ($image in $images) {
         $name = [IO.Path]::GetFileName($image)
         $file = $paths[$name]
@@ -46,8 +46,8 @@ try {
         }
     }
 } finally {
-    $scratch = [IO.DirectoryInfo]::new((Split-Path $images[0]))
-    if ($scratch.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
+    $scratch = if ($images.Count) { [IO.DirectoryInfo]::new((Split-Path $images[0])) }
+    if ($scratch -and $scratch.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
         $scratch.Name.StartsWith('refineid-inspect-') -and !($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         Remove-Item -LiteralPath $scratch.FullName -Force -Recurse
     }
@@ -56,14 +56,14 @@ try {
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $watchers = 0
 $firefox = $false
-foreach ($process in Get-Process -Name refineid-agent,firefox,msedge,chrome -ErrorAction SilentlyContinue) {
+foreach ($process in Get-Process -Name refineid-agent,RefineID,firefox,msedge,chrome -ErrorAction SilentlyContinue) {
     if ($process.SessionId -ne $session -or $process.HasExited) { continue }
     try {
         $modules = $process.Modules
         if (!$modules.Count) { throw 'No readable modules.' }
     } catch {
         if ($process.HasExited) { continue }
-        throw "Cannot inspect $($process.ProcessName) in this session."
+        throw "Cannot inspect $($process.ProcessName) (PID $($process.Id)). $($_.Exception.Message) Retry when it is ready."
     }
     foreach ($module in $modules) {
         $name = $module.ModuleName
@@ -82,4 +82,4 @@ foreach ($name in $paths.Keys) {
         throw "$name changed during verification. Check again."
     }
 }
-Write-Host "Verified $cpu driver $version against the MSI, watcher running, Firefox PKCS#11 loaded = $firefox."
+Write-Host "Verified $cpu $version MSI files, watcher and loaded RefineID browser and app modules in session $session. Firefox PKCS#11 loaded = $firefox. System services excluded."

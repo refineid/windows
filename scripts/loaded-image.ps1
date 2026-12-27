@@ -32,11 +32,13 @@ namespace RefineID {
             int size = GetFinalPathNameByHandle(file, null, 0, VolumeNameNt);
             if (size == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
             var disk = new StringBuilder(size);
-            var mapped = new StringBuilder(size);
+            // Leave room beyond the expected path so truncating a longer
+            // rollback name cannot make its prefix look like a match.
+            var mapped = new StringBuilder(size + 1);
             int length = GetFinalPathNameByHandle(file, disk, size, VolumeNameNt);
-            int count = K32GetMappedFileName(process, address, mapped, size);
+            int count = K32GetMappedFileName(process, address, mapped, mapped.Capacity);
             if (count == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
-            return length > 0 && length < size && count == length &&
+            return length > 0 && length < size && count < mapped.Capacity - 1 && count == length &&
                 string.Equals(mapped.ToString(), disk.ToString(), StringComparison.OrdinalIgnoreCase);
         }
     }

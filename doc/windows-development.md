@@ -95,14 +95,18 @@ $desktop = Join-Path $bundle 'Desktop'
 $install = Start-Process msiexec.exe -Verb RunAs -Wait -PassThru -ArgumentList (
     '/i "{0}" /qn /norestart' -f $msi.FullName)
 if ($install.ExitCode -ne 0) { throw "MSI returned $($install.ExitCode)" }
+```
+
+Wait for the watcher handoff. If an open browser still uses its previous
+DLL, let the user finish their work and reopen it before deploying the
+desktop. The default check stops on a stale or unreadable module. Run
+browsers without elevation and retry once they have started. No reboot
+or forced shutdown is part of this procedure.
+
+```powershell
 $app = ./scripts/install-dev-app.ps1 -Source $desktop
 Start-Process -FilePath $app
 ```
-
-The installer can leave an open browser using its previous DLL. Let
-the user finish their work. Before testing the new build, wait for
-watcher handoff and fully exit and reopen any affected browser.
-No reboot or forced browser shutdown is part of this procedure.
 
 With the desktop and browser open, run the matching check **before**
 asking anyone to authenticate. Use the second command for Firefox with
@@ -115,10 +119,13 @@ the RefineID PKCS#11 module.
 
 A failure stops acceptance. The check compares all installed desktop
 files to the source, checks for one running managed app and one watcher,
-and compares all three driver files to the native MSI by SHA-256. It
+checks the running app and its loaded RefineID libraries, and compares
+all three driver files to the native MSI by SHA-256. It
 checks Windows' [mapped file names](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)
 for the watcher and RefineID modules loaded by Firefox, Edge and Chrome
-in this session. A version read from disk alone can describe the replacement
+in this session. It does not inspect system services such as Certificate
+Propagation or Key Isolation. A pass cannot certify what a service has
+loaded. A version read from disk alone can describe the replacement
 while a process is still running the old file. A browser may load the
 minidriver only during use. Repeat the check after the attempt.
 

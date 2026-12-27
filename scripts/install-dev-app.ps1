@@ -98,9 +98,18 @@ try {
         }
         $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
         $running = @(Get-Process RefineID -ErrorAction SilentlyContinue | Where-Object SessionId -EQ $session)
-        if ($running.Count -ne 1 -or $running[0].Path -ne $exe -or
-            ![RefineID.LoadedImage]::Matches($running[0].Id, $running[0].MainModule.BaseAddress, $exe)) {
+        if ($running.Count -ne 1 -or $running[0].Path -ne $exe) {
             throw 'Expected only the managed development app running in this session.'
+        }
+        $modules = @($running[0].Modules | Where-Object ModuleName -In $required)
+        foreach ($name in 'RefineID.exe', 'RefineID.dll') {
+            if ($name -notin $modules.ModuleName) { throw "The desktop has not loaded $name." }
+        }
+        foreach ($module in $modules) {
+            $file = Join-Path $current $module.ModuleName
+            if ($module.FileName -ne $file -or ![RefineID.LoadedImage]::Matches($running[0].Id, $module.BaseAddress, $file)) {
+                throw "The running desktop has a different $($module.ModuleName)."
+            }
         }
         Write-Host "Verified running desktop $version against all $($inventory.Count) source files."
         return

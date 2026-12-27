@@ -13,6 +13,7 @@ $bundle = (New-Item -ItemType Directory -Path $Destination).FullName
 $desktop = Join-Path $bundle 'Desktop'
 $previous = $env:REFINEID_VERSION
 try {
+    $env:REFINEID_VERSION = $null
     & "$root/packaging/windows/build-msi.ps1" -Architecture $cpu -OutputDirectory $bundle
     $version = [version]$env:REFINEID_VERSION
     if (!(Test-Path -LiteralPath "$bundle/RefineID.CardDriver-$version-$cpu.msi" -PathType Leaf)) {
