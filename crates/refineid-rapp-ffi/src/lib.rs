@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
@@ -51,7 +51,9 @@ use refineid_rapp_core::message::{
     ProgressEvent, ResultError,
 };
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult, CertificateKind};
-use refineid_rapp_core::store::{PairingRecord, PairingStore, fingerprint_offer_stands};
+use refineid_rapp_core::store::{
+    PairingRecord, PairingState, PairingStore, fingerprint_offer_stands,
+};
 use refineid_rapp_core::stream::{DialCause, PairingServices, StreamError, dial_session};
 use refineid_rapp_core::transport::TcpFrameTransport;
 use refineid_windows_credential_store::{ProtectedPairingStore, delete_pairing_set};
@@ -289,8 +291,6 @@ struct Shared {
     card: DisplayedCard,
     /// A line for the user about the phone, or nothing.
     status: Option<String>,
-    /// Whether the offering watch thread runs for this handle.
-    watching: bool,
 }
 
 /// One pairing handle: its shared state and the background pairing thread.
@@ -331,8 +331,16 @@ pub unsafe extern "C" fn refineid_rapp_string_free(json: *mut c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_rapp_forget_pairings() -> *mut c_char {
     reply_json(|| {
-        forget_browser_certificates();
         forget_every_pairing()?;
+        // Off the UI thread, give the open session its bounded chance to
+        // send pairing_revoked before the user can quit or pair again.
+        if let Some(watch) = release_watch(None) {
+            let _ = watch
+                .finished
+                .recv_timeout(std::time::Duration::from_millis(
+                    refineid_rapp::QUIT_WITHDRAWAL_BOUND_MS,
+                ));
+        }
         Ok(AckDto { ok: true })
     })
 }
@@ -494,6 +502,7 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
                 return Err(error);
             }
         };
+        let (finished, receiver) = channel();
         let started = registry_entry_apply(handle, |shared| {
             shared.displayed = Some(certificate.fingerprint);
             shared.card = DisplayedCard::from_session(
@@ -501,8 +510,14 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
                 session.card_status(),
                 session.document_card(),
             );
-            shared.watching = !shared.end_requested;
-            shared.watching
+            if shared.end_requested {
+                return false;
+            }
+            *active_watch() = Some(Watch {
+                handle,
+                finished: receiver,
+            });
+            true
         });
         if started != Some(true) {
             paired
@@ -510,7 +525,10 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
                 .disconnect(&mut session, CloseReason::UserDisconnect);
             return Err(no_remote_card());
         }
-        std::thread::spawn(move || offering_watch(handle, paired, session, certificate));
+        std::thread::spawn(move || {
+            offering_watch(handle, paired, session, certificate);
+            drop(finished);
+        });
         Ok(card)
     })
 }
@@ -547,17 +565,13 @@ pub extern "C" fn refineid_rapp_end_pairing(handle: u64) -> *mut c_char {
         // Release a thread waiting for a decision. A thread blocked on the
         // network finishes on its receive deadline, sees the handle gone,
         // and drops the requester it owns; it is not joined here.
-        let watching = entry.shared.lock().is_ok_and(|mut shared| {
+        if let Ok(mut shared) = entry.shared.lock() {
             shared.end_requested = true;
             if let Some(decision_tx) = shared.decision_tx.take() {
                 let _ = decision_tx.send(None);
             }
-            shared.watching
-        });
-        if watching {
-            // The offering session ends with its handle; so does the offer.
-            forget_browser_certificates();
         }
+        drop(release_watch(Some(handle)));
         drop(entry.thread.take());
         Ok(AckDto { ok: true })
     })
@@ -576,7 +590,6 @@ fn begin_pairing(code: PairingCode) -> Result<BeginPairingDto, ApiFailure> {
         displayed: None,
         card: DisplayedCard::Unavailable,
         status: None,
-        watching: false,
     })?;
     // The thread reaches the shared state through the registry by handle id,
     // owning the pieces it moves and locking only briefly each time.
@@ -607,7 +620,6 @@ fn open_pairing() -> Result<BeginPairingDto, ApiFailure> {
         displayed: None,
         card: DisplayedCard::Unavailable,
         status: None,
-        watching: false,
     })?;
     Ok(BeginPairingDto { handle: handle_id })
 }
@@ -802,7 +814,6 @@ fn offering_watch(
     mut session: Session<TcpFrameTransport>,
     certificate: IdentifiedCertificate,
 ) {
-    let _mark = WatchMark(handle_id);
     let mut offer = Offer::from_identity(session.card_status(), certificate);
     let pair_id = paired.pair_id;
     loop {
@@ -811,10 +822,10 @@ fn offering_watch(
             shared.card = DisplayedCard::Unavailable;
         });
         clear_watch_status(handle_id);
-        if ended(handle_id) {
+        if !watching(handle_id) {
             // Forget can remove the record and release the handle between store checks.
             if session.end().is_none() {
-                close_if_forgotten(&mut paired.requester, &mut session);
+                let _ = close_if_forgotten(&mut paired.requester, &mut session);
             }
             paired
                 .requester
@@ -825,7 +836,12 @@ fn offering_watch(
             end_revoked(handle_id, &mut offer);
             return;
         }
-        sync_offer(&paired.requester, pair_id, &mut offer);
+        with_offer(handle_id, || {
+            sync_offer(&paired.requester, pair_id, &mut offer);
+        });
+        if serving_keys(&paired.requester, pair_id).is_none() {
+            break;
+        }
         if session.treatment() != Some(refineid_rapp::RequesterSessionEnd::Loss) {
             wait_watching(
                 handle_id,
@@ -838,7 +854,7 @@ fn offering_watch(
         session = next;
         offer.checked = None;
     }
-    withdraw_offer(&mut offer);
+    with_offer(handle_id, || withdraw_offer(&mut offer));
 }
 
 fn reconnect(
@@ -848,14 +864,14 @@ fn reconnect(
 ) -> Option<Session<TcpFrameTransport>> {
     let pair_id = paired.pair_id;
     let requester = &mut paired.requester;
-    while !ended(handle_id) {
+    while watching(handle_id) {
         if let Err(error) = requester.store_mut().refresh() {
             refineid_dev_errors::report!(RappBridge, "pairing store not loaded", error);
-            withdraw_offer(offer);
+            with_offer(handle_id, || withdraw_offer(offer));
             wait_watching(handle_id, WATCH_RETRY_MS);
             continue;
         }
-        sync_offer(requester, pair_id, offer);
+        with_offer(handle_id, || sync_offer(requester, pair_id, offer));
         let Some(keys) = serving_keys(requester, pair_id) else {
             set_phase(handle_id, Phase::Cancelled);
             break;
@@ -867,11 +883,11 @@ fn reconnect(
                     end_revoked(handle_id, offer);
                     break;
                 }
-                Err(_) => sync_offer(requester, pair_id, offer),
+                Err(_) => with_offer(handle_id, || sync_offer(requester, pair_id, offer)),
             },
             Err(StreamError::Withdrawn) => {
                 requester.store_mut().drop_card_sighting(pair_id);
-                sync_offer(requester, pair_id, offer);
+                with_offer(handle_id, || sync_offer(requester, pair_id, offer));
             }
             Err(_) => {}
         }
@@ -883,7 +899,7 @@ fn reconnect(
 /// Only an authenticated peer revocation produces a revocation notice.
 fn end_revoked(handle_id: u64, offer: &mut Offer) {
     set_phase(handle_id, Phase::Revoked);
-    withdraw_offer(offer);
+    with_offer(handle_id, || withdraw_offer(offer));
 }
 
 fn revoked_failure() -> ApiFailure {
@@ -894,7 +910,7 @@ fn revoked_failure() -> ApiFailure {
 /// so the offer is withdrawn within a tick of it.
 fn wait_watching(handle_id: u64, milliseconds: u64) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
-    while !ended(handle_id) {
+    while watching(handle_id) {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return;
@@ -1002,7 +1018,7 @@ fn hold_offering_session(
 ) {
     let pair_id = session.pair_id();
     let mut store_checked = std::time::Instant::now();
-    while !ended(handle_id) && session.end().is_none() {
+    while watching(handle_id) && session.end().is_none() {
         let card = session.card_status();
         match card {
             Some(CardStatusMessage {
@@ -1016,7 +1032,7 @@ fn hold_offering_session(
                 offer.checked = Some(fingerprint);
                 // The session recorded the card it hears, so another card's
                 // offer goes before this one's certificate is read.
-                sync_offer(requester, pair_id, offer);
+                with_offer(handle_id, || sync_offer(requester, pair_id, offer));
                 if learns_confirmed_certificate(requester, session, fingerprint, offer) {
                     clear_watch_status(handle_id);
                 } else {
@@ -1037,7 +1053,7 @@ fn hold_offering_session(
             })
             | None => {}
         }
-        if session.end().is_some() {
+        if session.end().is_some() || !watching(handle_id) {
             break;
         }
         registry_entry_apply(handle_id, |shared| {
@@ -1049,10 +1065,13 @@ fn hold_offering_session(
         });
         if store_checked.elapsed() >= std::time::Duration::from_millis(STORE_CHECK_INTERVAL_MS) {
             store_checked = std::time::Instant::now();
-            close_if_forgotten(requester, session);
+            if let Some(phase) = close_if_forgotten(requester, session) {
+                set_phase(handle_id, phase);
+                return;
+            }
         }
-        sync_offer(requester, pair_id, offer);
-        if requester.keep_alive(session).is_err() {
+        with_offer(handle_id, || sync_offer(requester, pair_id, offer));
+        if !watching(handle_id) || requester.keep_alive(session).is_err() {
             break;
         }
     }
@@ -1100,18 +1119,30 @@ fn learns_confirmed_certificate(
 /// user gets a best-effort `pairing_revoked` close now (RAPP v26.11.8
 /// section 4.6); one already revoked by the phone is closed normally. A
 /// store that cannot be read changes nothing.
-fn close_if_forgotten(requester: &mut StreamRequester, session: &mut Session<TcpFrameTransport>) {
-    if requester.store_mut().refresh().is_err() {
-        return;
-    }
-    let record = requester.store().get(session.pair_id()).ok();
-    if record.is_some_and(PairingRecord::serves) {
-        return;
-    }
-    if record.is_none() {
-        let _ = requester.forget_pairing_in_session(session);
-    } else {
-        requester.disconnect(session, CloseReason::UserDisconnect);
+fn close_if_forgotten(
+    requester: &mut StreamRequester,
+    session: &mut Session<TcpFrameTransport>,
+) -> Option<Phase> {
+    requester.store_mut().refresh().ok()?;
+    match requester
+        .store()
+        .get(session.pair_id())
+        .ok()
+        .map(PairingRecord::state)
+    {
+        Some(PairingState::Serving) => None,
+        None => {
+            let _ = requester.forget_pairing_in_session(session);
+            Some(Phase::Cancelled)
+        }
+        Some(state) => {
+            requester.disconnect(session, CloseReason::UserDisconnect);
+            Some(if state == (PairingState::Revoked { by_peer: true }) {
+                Phase::Revoked
+            } else {
+                Phase::Cancelled
+            })
+        }
     }
 }
 
@@ -1180,13 +1211,47 @@ fn has_authentication_key_usage(certificate: &OwnedCert) -> bool {
         .is_some_and(|usage| usage.digital_signature && !usage.non_repudiation)
 }
 
-/// Clear the handle's watch flag on every exit.
-struct WatchMark(u64);
+/// Only the current watch may change the shared browser offer. An old
+/// thread can finish network I/O after the app has already opened a new card.
+struct Watch {
+    handle: u64,
+    finished: Receiver<()>,
+}
 
-impl Drop for WatchMark {
-    fn drop(&mut self) {
-        registry_entry_apply(self.0, |shared| shared.watching = false);
+static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+
+fn active_watch() -> MutexGuard<'static, Option<Watch>> {
+    WATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn owns_offer(watch: Option<&Watch>, handle: u64) -> bool {
+    watch.is_some_and(|current| current.handle == handle)
+}
+
+fn watching(handle: u64) -> bool {
+    owns_offer(active_watch().as_ref(), handle)
+}
+
+/// Forget releases any watch. Ending a handle releases only its own.
+fn release_watch(handle: Option<u64>) -> Option<Watch> {
+    let mut watch = active_watch();
+    if handle.is_some_and(|id| !owns_offer(watch.as_ref(), id)) {
+        return None;
     }
+    let previous = watch.take();
+    forget_browser_certificates();
+    drop(watch);
+    previous
+}
+
+fn with_offer(handle: u64, change: impl FnOnce()) {
+    let watch = active_watch();
+    if owns_offer(watch.as_ref(), handle) {
+        change();
+    }
+    drop(watch);
 }
 
 /// Whether `status` is a line the offering watch wrote, as opposed to one an
@@ -1604,6 +1669,20 @@ mod tests {
     }
 
     #[test]
+    fn only_the_current_handle_owns_the_browser_offer() {
+        let older = 1;
+        let newer = older + 1;
+        let (_, finished) = std::sync::mpsc::channel();
+        let current = super::Watch {
+            handle: newer,
+            finished,
+        };
+        assert!(!super::owns_offer(None, older));
+        assert!(!super::owns_offer(Some(&current), older));
+        assert!(super::owns_offer(Some(&current), newer));
+    }
+
+    #[test]
     fn closing_or_revoked_handles_never_return_a_cached_signing_offer() {
         let mut shared = super::Shared {
             phase: Phase::Paired { pair_id: PAIR },
@@ -1613,7 +1692,6 @@ mod tests {
             displayed: None,
             card: DisplayedCard::Signing,
             status: None,
-            watching: true,
         };
         assert_eq!(
             super::handle_state(&shared).displayed_card,

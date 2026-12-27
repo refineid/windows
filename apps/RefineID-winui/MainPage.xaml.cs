@@ -73,6 +73,7 @@ internal sealed partial class MainPage : Page
     private RemoteIdentity? remoteIdentity;
     private string? contactlessReaderWithoutCan;
     private bool hasPairing;
+    private bool readingPhone;
     private string? selectedReader;
     private bool started;
     private bool isLoaded;
@@ -322,12 +323,25 @@ internal sealed partial class MainPage : Page
 
     private async Task RunRemoteCardAsync(bool quiet)
     {
-        if (this.documentBusy || this.modalDialogOpen || !this.isLoaded)
+        if (this.readingPhone || this.documentBusy || this.modalDialogOpen || !this.isLoaded)
         {
             return;
         }
 
-        ulong generation = ++this.pairingGeneration;
+        this.readingPhone = true;
+        try
+        {
+            await this.OpenRemoteCardAsync(quiet).ConfigureAwait(true);
+        }
+        finally
+        {
+            this.readingPhone = false;
+        }
+    }
+
+    private async Task OpenRemoteCardAsync(bool quiet)
+    {
+        ulong generation = this.pairingGeneration;
         ulong handle;
         try
         {
