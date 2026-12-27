@@ -138,18 +138,6 @@
                             ItemTemplate="{StaticResource FactTemplate}"
                             ItemsSource="{x:Bind Evidence}"
                         />
-                        <Expander
-                            x:Uid="VerificationChecks"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch"
-                            Expanding="Details_Expanding"
-                            Visibility="{x:Bind HasChecks}"
-                        >
-                            <ItemsControl
-                                ItemTemplate="{StaticResource FactTemplate}"
-                                ItemsSource="{x:Bind Checks}"
-                            />
-                        </Expander>
                     </StackPanel>
                 </Expander>
             </StackPanel>

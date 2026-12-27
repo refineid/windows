@@ -439,10 +439,10 @@
     <value>Allekirjoituksen kryptografinen tarkastus epäonnistui.</value>
   </data>
   <data name="VerifyRevokedSummary" xml:space="preserve">
-    <value>Allekirjoitusvarmenne on suljettu.</value>
+    <value>Allekirjoittajan varmenne on peruutettu.</value>
   </data>
   <data name="VerifyStatusUnknown" xml:space="preserve">
-    <value>Varmenteen sulkutilaa ei voitu vahvistaa.</value>
+    <value>Ei voitu tarkistaa, onko varmenne peruutettu.</value>
   </data>
   <data name="VerifyComplete" xml:space="preserve">
     <value>Allekirjoitus on kelvollinen</value>
@@ -467,9 +467,6 @@
   </data>
   <data name="VerifyNotAllConfirmed" xml:space="preserve">
     <value>Kaikkia allekirjoituksia ei voitu varmistaa</value>
-  </data>
-  <data name="VerificationChecks.Header" xml:space="preserve">
-    <value>Tekniset tiedot</value>
   </data>
   <data name="VerificationTimes.Text" xml:space="preserve">
     <value>Aika ja arkistointi</value>
@@ -522,20 +519,14 @@
   <data name="VerifyUntrusted" xml:space="preserve">
     <value>Ei vahvistettu</value>
   </data>
-  <data name="VerifyRevocation" xml:space="preserve">
-    <value>Sulkutila</value>
-  </data>
-  <data name="VerifyGood" xml:space="preserve">
-    <value>Ei suljettu · {0}</value>
+  <data name="VerifySignerCertificate" xml:space="preserve">
+    <value>Allekirjoittajan varmenne</value>
   </data>
   <data name="VerifyRevoked" xml:space="preserve">
-    <value>Suljettu · {0}</value>
+    <value>Peruutettu {0}</value>
   </data>
   <data name="VerifyRevokedLater" xml:space="preserve">
-    <value>Suljettu vahvistetun aikaleiman jälkeen · {0}</value>
-  </data>
-  <data name="VerifyNoEvidence" xml:space="preserve">
-    <value>Ei vahvistettua tietoa</value>
+    <value>Peruutettu allekirjoittamisen jälkeen ({0})</value>
   </data>
   <data name="VerifyProven" xml:space="preserve">
     <value>Olemassa viimeistään</value>

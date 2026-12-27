@@ -76,9 +76,11 @@ Review all four languages at the default window size and at the capture
 size. Start with the file and its result. A failure or an inconclusive
 check must explain why before expansion. For one valid signature with
 no issues, expand the result to see the signer, trusted time, evidence
-level and any renewal deadline. **Technical details** reveals the issuer,
-certificate checks, document timestamps and trusted lists. Keep warnings,
-multiple signatures and counter-signatures in the first expansion.
+level and any renewal deadline. Keep one expander per file. Omit routine
+checks on success. Show the relevant checks in the same expansion for
+warnings, multiple signatures and counter-signatures. Omit a successful
+revocation check. Distinguish a revoked certificate, revocation after
+signing and an unavailable check in plain language.
 
 Check that an anchored signature timestamp at the exact proof instant
 appears once. Distinct times seconds apart must remain distinguishable.

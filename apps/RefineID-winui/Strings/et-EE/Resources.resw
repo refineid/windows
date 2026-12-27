@@ -439,10 +439,10 @@
     <value>Allkirja krüptograafiline kontroll ebaõnnestus.</value>
   </data>
   <data name="VerifyRevokedSummary" xml:space="preserve">
-    <value>Allkirjastamissertifikaat on tühistatud.</value>
+    <value>Allkirjastaja sertifikaat on tühistatud.</value>
   </data>
   <data name="VerifyStatusUnknown" xml:space="preserve">
-    <value>Sertifikaadi kehtivusolekut ei saanud kinnitada.</value>
+    <value>Ei saanud kontrollida, kas sertifikaat on tühistatud.</value>
   </data>
   <data name="VerifyComplete" xml:space="preserve">
     <value>Allkiri on kehtiv</value>
@@ -467,9 +467,6 @@
   </data>
   <data name="VerifyNotAllConfirmed" xml:space="preserve">
     <value>Kõigi allkirjade kehtivust ei saanud kinnitada</value>
-  </data>
-  <data name="VerificationChecks.Header" xml:space="preserve">
-    <value>Tehnilised andmed</value>
   </data>
   <data name="VerificationTimes.Text" xml:space="preserve">
     <value>Aeg ja arhiveerimine</value>
@@ -522,20 +519,14 @@
   <data name="VerifyUntrusted" xml:space="preserve">
     <value>Kinnitamata</value>
   </data>
-  <data name="VerifyRevocation" xml:space="preserve">
-    <value>Tühistamisolek</value>
-  </data>
-  <data name="VerifyGood" xml:space="preserve">
-    <value>Ei ole tühistatud · {0}</value>
+  <data name="VerifySignerCertificate" xml:space="preserve">
+    <value>Allkirjastaja sertifikaat</value>
   </data>
   <data name="VerifyRevoked" xml:space="preserve">
-    <value>Tühistatud · {0}</value>
+    <value>Tühistatud {0}</value>
   </data>
   <data name="VerifyRevokedLater" xml:space="preserve">
-    <value>Tühistatud pärast kinnitatud ajatemplit · {0}</value>
-  </data>
-  <data name="VerifyNoEvidence" xml:space="preserve">
-    <value>Kinnitatud andmed puuduvad</value>
+    <value>Tühistatud pärast allkirjastamist ({0})</value>
   </data>
   <data name="VerifyProven" xml:space="preserve">
     <value>Oli olemas hiljemalt</value>

@@ -91,7 +91,7 @@ internal sealed partial class VerificationPage : Page
         }
         else
         {
-            // The compact summary fit. Technical details can still need space.
+            // Another file in a batch can still need space.
             this.fittedDetails = false;
         }
     }

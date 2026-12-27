@@ -56,16 +56,14 @@ internal sealed class VerificationSummary
                 document.Verdict == VerificationVerdict.Valid
                     ? string.Join(" ", Notices(document))
                     : SummaryText(document.Lists, primary);
-            // Keep a single routine result short. Problems and relationships
-            // between signatures must be visible without a second disclosure.
+            // The verdict already covers routine checks. Show the facts that vary by signer.
             if (document.RoutineSigner is { } signer)
             {
                 var row = document.Signatures[0];
-                this.Signers =
-                [
+                this.Signers = new SignerSection[]
+                {
                     new(SignerName(row.Signer), string.Empty, TimeFacts(signer).ToArray(), []),
-                ];
-                this.Checks = [.. SignerFacts(row), .. DocumentFacts(document)];
+                };
                 return;
             }
 
@@ -93,9 +91,7 @@ internal sealed class VerificationSummary
     public string Explanation { get; } = string.Empty;
     public IReadOnlyList<SignerSection> Signers { get; } = [];
     public IReadOnlyList<VerificationFact> Evidence { get; } = [];
-    public IReadOnlyList<VerificationFact> Checks { get; } = [];
     public bool HasEvidence => this.Evidence.Count != 0;
-    public bool HasChecks => this.Checks.Count != 0;
     internal VerificationVerdict? Result { get; }
 
     public bool HasDetails => this.Result.HasValue;
@@ -183,8 +179,10 @@ internal sealed class VerificationSummary
         return signer.Chain switch
         {
             CertificatePath.SearchExhausted => Strings.Get("VerifyChainLimit"),
-            CertificatePath.Unverified => Strings.Get("VerifyChainSummary"),
-            _ => Strings.Get("VerifyStatusUnknown"),
+            CertificatePath.Anchored when signer.Revocation is UnavailableStatus => Strings.Get(
+                "VerifyStatusUnknown"
+            ),
+            _ => Strings.Get("VerifyChainSummary"),
         };
     }
 
@@ -265,16 +263,18 @@ internal sealed class VerificationSummary
                 _ => Strings.Get("VerifyUntrusted"),
             }
         );
-        yield return new(
-            Strings.Get("VerifyRevocation"),
-            signer.Revocation switch
-            {
-                GoodStatus good => Strings.Format("VerifyGood", Time(good.At)),
-                Revoked revoked => Strings.Format("VerifyRevoked", Time(revoked.At)),
-                RevokedAfterProof later => Strings.Format("VerifyRevokedLater", Time(later.At)),
-                _ => Strings.Get("VerifyNoEvidence"),
-            }
-        );
+        if (signer.Revocation is not GoodStatus)
+        {
+            yield return new(
+                Strings.Get("VerifySignerCertificate"),
+                signer.Revocation switch
+                {
+                    Revoked revoked => Strings.Format("VerifyRevoked", Time(revoked.At)),
+                    RevokedAfterProof later => Strings.Format("VerifyRevokedLater", Time(later.At)),
+                    _ => Strings.Get("VerifyStatusUnknown"),
+                }
+            );
+        }
         if (signer.ValidatedAt != signer.Proven)
         {
             yield return new(Strings.Get("VerifyValidation"), Time(signer.ValidatedAt));

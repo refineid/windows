@@ -439,10 +439,10 @@
     <value>The cryptographic signature check failed.</value>
   </data>
   <data name="VerifyRevokedSummary" xml:space="preserve">
-    <value>The signing certificate was revoked.</value>
+    <value>The signer’s certificate was revoked.</value>
   </data>
   <data name="VerifyStatusUnknown" xml:space="preserve">
-    <value>The certificate’s revocation status could not be confirmed.</value>
+    <value>Could not check whether the certificate was revoked.</value>
   </data>
   <data name="VerifyComplete" xml:space="preserve">
     <value>The signature is valid</value>
@@ -467,9 +467,6 @@
   </data>
   <data name="VerifyNotAllConfirmed" xml:space="preserve">
     <value>Some signatures could not be verified</value>
-  </data>
-  <data name="VerificationChecks.Header" xml:space="preserve">
-    <value>Technical details</value>
   </data>
   <data name="VerificationTimes.Text" xml:space="preserve">
     <value>Time and archiving</value>
@@ -522,20 +519,14 @@
   <data name="VerifyUntrusted" xml:space="preserve">
     <value>Unverified</value>
   </data>
-  <data name="VerifyRevocation" xml:space="preserve">
-    <value>Revocation status</value>
-  </data>
-  <data name="VerifyGood" xml:space="preserve">
-    <value>Not revoked · {0}</value>
+  <data name="VerifySignerCertificate" xml:space="preserve">
+    <value>Signer’s certificate</value>
   </data>
   <data name="VerifyRevoked" xml:space="preserve">
-    <value>Revoked · {0}</value>
+    <value>Revoked on {0}</value>
   </data>
   <data name="VerifyRevokedLater" xml:space="preserve">
-    <value>Revoked after the verified timestamp · {0}</value>
-  </data>
-  <data name="VerifyNoEvidence" xml:space="preserve">
-    <value>No verified evidence</value>
+    <value>Revoked after signing ({0})</value>
   </data>
   <data name="VerifyProven" xml:space="preserve">
     <value>Proven to exist by</value>

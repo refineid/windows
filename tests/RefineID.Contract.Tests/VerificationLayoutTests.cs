@@ -3,10 +3,18 @@
 
 namespace RefineID.Contract.Tests;
 
+using System.Xml.Linq;
 using Xunit;
 
 public sealed class VerificationLayoutTests
 {
+    [Fact]
+    public void Each_file_has_one_place_to_open_its_details()
+    {
+        var page = XDocument.Load(Path.Combine(Repository.App, "VerificationPage.xaml"));
+        Assert.Single(page.Descendants(), element => element.Name.LocalName == "Expander");
+    }
+
     [Theory]
     // Scale only the hidden content. Keep the top edge when it fits.
     [InlineData(50, 720, 0, 1440, 100, 1.5, 50, 870)]

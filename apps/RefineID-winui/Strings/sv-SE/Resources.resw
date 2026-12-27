@@ -439,10 +439,10 @@
     <value>Den kryptografiska kontrollen av underskriften misslyckades.</value>
   </data>
   <data name="VerifyRevokedSummary" xml:space="preserve">
-    <value>Signeringscertifikatet har spärrats.</value>
+    <value>Undertecknarens certifikat har spärrats.</value>
   </data>
   <data name="VerifyStatusUnknown" xml:space="preserve">
-    <value>Certifikatets spärrstatus kunde inte bekräftas.</value>
+    <value>Det gick inte att kontrollera om certifikatet har spärrats.</value>
   </data>
   <data name="VerifyComplete" xml:space="preserve">
     <value>Underskriften är giltig</value>
@@ -467,9 +467,6 @@
   </data>
   <data name="VerifyNotAllConfirmed" xml:space="preserve">
     <value>Alla underskrifter kunde inte verifieras</value>
-  </data>
-  <data name="VerificationChecks.Header" xml:space="preserve">
-    <value>Teknisk information</value>
   </data>
   <data name="VerificationTimes.Text" xml:space="preserve">
     <value>Tid och arkivering</value>
@@ -522,20 +519,14 @@
   <data name="VerifyUntrusted" xml:space="preserve">
     <value>Inte verifierad</value>
   </data>
-  <data name="VerifyRevocation" xml:space="preserve">
-    <value>Spärrstatus</value>
-  </data>
-  <data name="VerifyGood" xml:space="preserve">
-    <value>Inte spärrat · {0}</value>
+  <data name="VerifySignerCertificate" xml:space="preserve">
+    <value>Undertecknarens certifikat</value>
   </data>
   <data name="VerifyRevoked" xml:space="preserve">
-    <value>Spärrat · {0}</value>
+    <value>Spärrat {0}</value>
   </data>
   <data name="VerifyRevokedLater" xml:space="preserve">
-    <value>Spärrat efter den verifierade tidsstämpeln · {0}</value>
-  </data>
-  <data name="VerifyNoEvidence" xml:space="preserve">
-    <value>Inga verifierade uppgifter</value>
+    <value>Spärrat efter undertecknandet ({0})</value>
   </data>
   <data name="VerifyProven" xml:space="preserve">
     <value>Fanns senast</value>
