@@ -21,7 +21,9 @@
 //! containers gave a certificate. A card from which none came is unread, and
 //! keeps every entry.
 
-use crate::card_certificates::{CardCertificate, CardRead, ReaderName};
+#[cfg(windows)]
+use crate::card_certificates::ReaderName;
+use crate::card_certificates::{CardCertificate, CardRead};
 
 /// The Card Module's file name, as a card's registration names it
 /// (`refineid-minidriver` `card_registrations`).
