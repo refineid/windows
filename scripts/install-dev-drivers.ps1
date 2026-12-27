@@ -32,10 +32,6 @@ $install = Start-Process -FilePath "$([Environment]::SystemDirectory)\msiexec.ex
 $install.WaitForExit()
 if ($install.ExitCode -ne 0) { throw "MSI returned $($install.ExitCode). See $($driver.File).log" }
 Assert-DevDriverFiles $driver
-if (!$before.Count) {
-    Write-Host "Installed $($driver.Version). No watcher was running in this session."
-    return
-}
 
 # Post-commit is asynchronous. Wait up to the replacement's lock deadline
 # for an idle desktop. Never interrupt an in-flight browser signature.
@@ -43,20 +39,28 @@ $deadline = [TimeSpan]::FromSeconds(10)
 $elapsed = [Diagnostics.Stopwatch]::StartNew()
 do {
     $running = @(Get-SessionWatcher)
-    if ($running.Count -eq 1) {
+    if (!$before.Count -and !$running.Count) {
+        Write-Host "Installed $($driver.Version). The watcher remains stopped in this session."
+        return
+    }
+    if ($before.Count -and $running.Count -eq 1) {
         $watcher = $running[0]
+        $mapped = $false
         try {
             $image = $watcher.MainModule
-            if ($image.FileName -eq $agent -and
-                [RefineID.LoadedImage]::Matches($watcher.Id, $image.BaseAddress, $agent) -and !$watcher.HasExited) {
-                Assert-DevDriverFiles $driver
-                Write-Host "Verified installed files and watcher $($driver.Version) (PID $($watcher.Id)). Browser DLLs checked separately."
-                return
-            }
+            $mapped = $image -and $image.FileName -eq $agent -and
+                [RefineID.LoadedImage]::Matches($watcher.Id, $image.BaseAddress, $agent) -and !$watcher.HasExited
         } catch {
-            if (!$watcher.HasExited) { throw }
+            # The loader list or mapping can disappear before HasExited changes.
+            Write-Verbose "Watcher image unavailable: $($_.Exception.Message)"
+        }
+        if ($mapped) {
+            Assert-DevDriverFiles $driver
+            Write-Host "Verified installed files and watcher $($driver.Version) (PID $($watcher.Id)). Check browsers separately."
+            return
         }
     }
     Start-Sleep -Milliseconds 100
 } while ($elapsed.Elapsed -lt $deadline)
+if (!$before.Count) { throw 'A watcher started during installation. Check the session before testing.' }
 throw "MSI completed but the $($driver.Version) watcher is not confirmed. Wait for any active request and recheck before testing."
