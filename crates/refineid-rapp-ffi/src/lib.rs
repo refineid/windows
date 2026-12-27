@@ -37,7 +37,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
-use refineid_cms::x509::{OwnedCert, extract_key_usage};
+use refineid_cms::identity::holder_line;
+use refineid_cms::x509::{Name, OwnedCert, extract_key_usage};
 use refineid_rapp::PairingCode;
 use refineid_rapp::ProfileName;
 use refineid_rapp_core::clock::unix_time_ms;
@@ -218,9 +219,17 @@ struct IdentityDto {
 impl From<&IdentifiedCertificate> for IdentityDto {
     fn from(selected: &IdentifiedCertificate) -> Self {
         Self {
-            display_name: selected.certificate.view().subject.person_display_name(),
+            display_name: holder_label(selected.certificate.view().subject),
         }
     }
+}
+
+fn holder_label(subject: Name<'_>) -> Option<String> {
+    let person = subject.person_display_name()?;
+    let organization = subject
+        .organization_name()
+        .filter(|name| !name.trim().is_empty());
+    Some(holder_line(person, organization.as_ref()))
 }
 
 /// The phase of one pairing handle, shared between the background thread and
@@ -1861,6 +1870,32 @@ mod tests {
     /// A synthetic certificate for the same test holder whose key usage
     /// asserts both `digitalSignature` and `nonRepudiation`.
     const DUAL_USAGE_CERTIFICATE_DER: &[u8] = include_bytes!("mock_dual_usage_cert.der");
+
+    #[test]
+    fn the_holder_line_names_only_the_organization_on_the_selected_subject() {
+        use refineid_cms::oid::known;
+        use refineid_cms::testkit::{UTF8_STRING, name_of};
+        use refineid_cms::x509::Name;
+
+        let label = |organization| {
+            let mut attributes = vec![
+                (known::SURNAME, UTF8_STRING, "van MÄKI"),
+                (known::GIVEN_NAME, UTF8_STRING, "ÕIE  Liis-Anne"),
+            ];
+            if let Some(company) = organization {
+                attributes.push((known::ORGANIZATION_NAME, UTF8_STRING, company));
+            }
+            let subject = name_of(&attributes);
+            super::holder_label(Name::try_from(subject.as_slice()).expect("synthetic subject"))
+        };
+        assert_eq!(
+            label(Some("Esimerkki Oy")).as_deref(),
+            Some("van MÄKI ÕIE  Liis-Anne, Esimerkki Oy")
+        );
+        for absent in [None, Some("  ")] {
+            assert_eq!(label(absent).as_deref(), Some("van MÄKI ÕIE  Liis-Anne"));
+        }
+    }
 
     #[test]
     fn a_card_without_person_fields_does_not_send_a_common_name_or_identifier_to_winui() {
