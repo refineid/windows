@@ -689,7 +689,7 @@ fn remove_earlier_pairing_notice(directory: &Path) {
 }
 
 /// The user's local application data directory for `RefineID`.
-fn profile_directory() -> Result<PathBuf, CredentialStoreError> {
+pub fn profile_directory() -> Result<PathBuf, CredentialStoreError> {
     std::env::var_os("LOCALAPPDATA")
         .map(|local| PathBuf::from(local).join(PROFILE_DIRECTORY))
         .ok_or(CredentialStoreError::ProfileUnavailable)

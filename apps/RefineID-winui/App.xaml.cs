@@ -34,6 +34,7 @@ public partial class App : Application
     {
         MainWindow = new MainWindow();
         MainWindow.Activate();
+        _ = Task.Run(IssuerDirectory.RefreshAsync);
 #if DEBUG
         DevErrorWindow.Start(MainWindow.AppWindow);
 #endif

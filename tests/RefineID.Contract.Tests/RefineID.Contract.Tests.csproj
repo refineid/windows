@@ -27,6 +27,7 @@
       Link="VerificationLayout.cs"
     />
     <Compile Include="../../apps/RefineID-winui/DriverDownload.cs" Link="DriverDownload.cs" />
+    <Compile Include="../../apps/RefineID-winui/IssuerDirectory.cs" Link="IssuerDirectory.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />

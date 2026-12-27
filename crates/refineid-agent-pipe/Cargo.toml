@@ -1,6 +1,6 @@
 [package]
 name = "refineid-agent-pipe"
-description = "The named pipe between the RefineID key storage provider and the per-user agent that holds the phone's Bluetooth session"
+description = "The named pipe between the RefineID key storage provider and the per-user agent that holds the phone's RAPP session"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+refineid-digest.workspace = true
 refineid-dev-errors.workspace = true
 refineid-rapp.workspace = true
 refineid-rapp-core.workspace = true

@@ -433,6 +433,17 @@ The crate carries the stream transport
 `refineid-rapp-cli` is the development requester and mock custodian. The
 phone-side custodians live in their own platform repositories.
 
+For browser authentication the Windows agent looks for the paired phone
+on the local network first. Bluetooth is a discovery fallback. A signing
+request names both the pairing and the card selected by Windows. The key
+provider verifies the answer against the certificate it opened.
+
+On launch, WinUI refreshes [DVV's public CA directory](https://dvv.fineid.fi/api/v1/cas)
+if the local copy is at least a week old. This runs independently of card
+use. The agent and Firefox module can then build the authentication path
+offline when the phone supplies only the leaf. The directory grants no
+trust. RefineID never adds a test root to Trusted Root Certification Authorities.
+
 During pairing, Windows skips incompatible offers and keeps looking for
 a compatible phone. If the search ends with only incompatible offers,
 WinUI suggests updating RefineID on both devices. A discovery timeout
