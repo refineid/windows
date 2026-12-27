@@ -10,7 +10,7 @@
 
 #![expect(
     unsafe_code,
-    reason = "this crate is the deliberately narrow C ABI boundary used by the C# WinUI process"
+    reason = "this crate is the deliberately narrow C ABI boundary used by the C# `WinUI` process"
 )]
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -43,7 +43,9 @@ use refineid_windows_credential_store::{
     delete_can, read_can, read_can_for_serial, save_can_for_card,
 };
 use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, displayed_source};
-use refineid_windows_doc_sign::sign::{DocumentSignError, DocumentSignRequest, sign};
+use refineid_windows_doc_sign::sign::{
+    DocumentOutput, DocumentSignError, DocumentSignRequest, PdfStagingFolder, sign,
+};
 use refineid_windows_doc_sign::verify::verify_file;
 use refineid_windows_driver_probe::{self, LocalCardSupport};
 use serde::{Deserialize, Serialize};
@@ -501,7 +503,7 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
             sign_documents_inner(
                 vec![input],
                 SigningSource::Reader,
-                format,
+                DocumentOutput::BesideSource(format),
                 language,
                 pin,
                 pin_length,
@@ -513,16 +515,14 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
     })
 }
 
-/// Local requests carry paths and require a reader and serial. `WinUI` sends
-/// the selected phone with the batch, never in the reader or PIN fields.
+/// Only the `WinUI` PDF workflow needs a private staging folder. Reader
+/// credentials never travel with the displayed phone identity.
 #[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum SigningBatch {
-    Paths(Vec<String>),
-    Remote {
-        paths: Vec<String>,
-        target: PhoneSelection,
-    },
+#[serde(deny_unknown_fields)]
+struct SigningBatch {
+    paths: Vec<String>,
+    target: Option<PhoneSelection>,
+    pdf_folder: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -532,12 +532,16 @@ struct PhoneSelection {
     authentication: [u8; refineid_rapp::CERTIFICATE_FINGERPRINT_SIZE],
 }
 
-impl SigningBatch {
-    fn into_parts(self) -> (Vec<String>, Option<PhoneSelection>) {
-        match self {
-            Self::Paths(paths) => (paths, None),
-            Self::Remote { paths, target } => (paths, Some(target)),
+fn batch_output(format: Format, folder: Option<String>) -> Result<DocumentOutput, ApiFailure> {
+    let invalid = || ApiFailure::new("invalid_paths", "Invalid PDF staging folder.");
+    match (format, folder) {
+        (Format::Pades, Some(path)) if path.len() <= MAX_PATH_BYTES => {
+            PdfStagingFolder::new(PathBuf::from(path))
+                .map(DocumentOutput::StagedPdf)
+                .ok_or_else(invalid)
         }
+        (Format::AsicECades, None) => Ok(DocumentOutput::BesideSource(format)),
+        _ => Err(invalid()),
     }
 }
 
@@ -553,8 +557,8 @@ impl PhoneSelection {
 /// optionally binding the signing transaction to a specific reader and
 /// displayed card serial.
 ///
-/// `paths_json` carries a local path array or a batch with the selected
-/// phone identity. `FORMAT_PADES` requires exactly one PDF path.
+/// The batch carries the selected paths and optional phone identity.
+/// A PDF batch requires one input and the caller-owned staging folder.
 /// `FORMAT_ASICE` packages all paths into one `ASiC-E` container.
 ///
 /// # Safety
@@ -580,9 +584,14 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
         // SAFETY: Every pointer is validated and copied before use.
         let raw_paths =
             unsafe { copy_utf8(paths_json, paths_json_length, MAX_PATHS_JSON_BYTES, "paths") }?;
-        let (path_strings, phone) = serde_json::from_str::<SigningBatch>(&raw_paths)
-            .map_err(|_| ApiFailure::new("invalid_paths", "Invalid document selection."))?
-            .into_parts();
+        let SigningBatch {
+            paths: path_strings,
+            target: phone,
+            pdf_folder,
+        } = serde_json::from_str::<SigningBatch>(&raw_paths)
+            .map_err(|_| ApiFailure::new("invalid_paths", "Invalid document selection."))?;
+        let format = parse_format(format)?;
+        let output = batch_output(format, pdf_folder)?;
         if path_strings.is_empty() {
             return Err(ApiFailure::new(
                 "empty_input",
@@ -599,7 +608,6 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
             }
             paths.push(PathBuf::from(entry));
         }
-        let format = parse_format(format)?;
         let reason = if reason_length == 0 {
             None
         } else {
@@ -646,7 +654,7 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
             sign_documents_inner(
                 paths,
                 source,
-                format,
+                output,
                 language,
                 pin,
                 pin_length,
@@ -670,7 +678,7 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
 unsafe fn sign_documents_inner(
     mut paths: Vec<PathBuf>,
     source: SigningSource,
-    format: Format,
+    output: DocumentOutput,
     language: u16,
     pin: *const u8,
     pin_length: usize,
@@ -684,7 +692,7 @@ unsafe fn sign_documents_inner(
             "Choose at least one file first.",
         ));
     }
-    if format == Format::Pades && (paths.len() > 1 || !is_pdf(&paths[0])) {
+    if output.format() == Format::Pades && (paths.len() > 1 || !is_pdf(&paths[0])) {
         return Err(ApiFailure::new(
             "not_pdf",
             "A PDF signature needs a .pdf file; other files go into a container.",
@@ -718,8 +726,8 @@ unsafe fn sign_documents_inner(
     let input = paths.remove(0);
     let request = DocumentSignRequest {
         input,
+        output,
         additional_inputs: paths,
-        format,
         reason,
         stamp_language: StampLanguage::for_windows_language(language),
         reader_filter,
@@ -1531,6 +1539,16 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn only_a_pdf_can_request_staging_and_it_cannot_silently_save_beside_the_input() {
+        let folder = || Some(std::env::temp_dir().to_string_lossy().into_owned());
+        assert!(super::batch_output(Format::Pades, folder()).is_ok());
+        assert!(super::batch_output(Format::Pades, None).is_err());
+        assert!(super::batch_output(Format::Pades, Some("relative".into())).is_err());
+        assert!(super::batch_output(Format::AsicECades, folder()).is_err());
+        assert!(super::batch_output(Format::AsicECades, None).is_ok());
+    }
+
+    #[test]
     fn phone_batches_preserve_the_displayed_identity_and_reject_bad_widths() {
         let pair = [0_u8; refineid_rapp::PAIR_ID_SIZE];
         let card = refineid_rapp::CertificateFingerprint::of_certificate(b"test identity");
@@ -1538,11 +1556,10 @@ mod tests {
             "paths": ["sample.pdf"],
             "target": {"pair": pair, "authentication": card.as_bytes()}
         });
-        let (paths, target) = serde_json::from_value::<super::SigningBatch>(batch.clone())
-            .expect("displayed document")
-            .into_parts();
-        assert_eq!(paths, ["sample.pdf"]);
-        let selected = target.expect("phone");
+        let selection = serde_json::from_value::<super::SigningBatch>(batch.clone())
+            .expect("displayed document");
+        assert_eq!(selection.paths, ["sample.pdf"]);
+        let selected = selection.target.expect("phone");
         assert_eq!(selected.pair, pair);
         assert_eq!(&selected.authentication, card.as_bytes());
         batch["target"]["authentication"] = serde_json::json!([]);

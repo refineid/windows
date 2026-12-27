@@ -111,6 +111,12 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Signing document…</value>
   </data>
+  <data name="SignedPdfExists" xml:space="preserve">
+    <value>A file with this name already exists. Choose another name.</value>
+  </data>
+  <data name="SignedPdfSaveFailed" xml:space="preserve">
+    <value>Couldn’t save the PDF. Choose another name or folder.</value>
+  </data>
   <data name="DocumentSignedNamed" xml:space="preserve">
     <value>{0} signed</value>
   </data>

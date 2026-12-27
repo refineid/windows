@@ -111,6 +111,12 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Dokumendi allkirjastamine…</value>
   </data>
+  <data name="SignedPdfExists" xml:space="preserve">
+    <value>Selle nimega fail on juba olemas. Vali teine nimi.</value>
+  </data>
+  <data name="SignedPdfSaveFailed" xml:space="preserve">
+    <value>PDF-faili salvestamine nurjus. Vali teine nimi või kaust.</value>
+  </data>
   <data name="DocumentSignedNamed" xml:space="preserve">
     <value>{0} allkirjastatud</value>
   </data>
