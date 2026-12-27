@@ -1966,7 +1966,7 @@ internal sealed partial class MainPage : Page
         this.StatusOkButton.Visibility = Visibility.Collapsed;
     }
 
-    private void ShowStatusError(string message)
+    internal void ShowStatusError(string message)
     {
         this.CancelOutcomeAutoClear();
         this.pendingFailure = message;

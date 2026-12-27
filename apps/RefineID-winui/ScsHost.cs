@@ -224,15 +224,21 @@ internal sealed class ScsHost : IAsyncDisposable
                 await input
                     .WriteAsync(chunk.AsMemory(0, count), deadline.Token)
                     .ConfigureAwait(false);
+                long generation = this.core.ReaderGeneration;
                 byte[]? response = this.core.Dispatch(
                     input.GetBuffer(),
                     checked((int)input.Length),
+                    generation,
                     Ask,
                     deadline.Token
                 );
                 if (response is null)
                 {
                     continue;
+                }
+                if (generation != this.core.ReaderGeneration)
+                {
+                    return;
                 }
                 deadline.Token.ThrowIfCancellationRequested();
                 await tls.WriteAsync(response, deadline.Token).ConfigureAwait(false);

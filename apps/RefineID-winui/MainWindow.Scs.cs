@@ -342,7 +342,17 @@ internal sealed partial class MainWindow
                             or System.Runtime.InteropServices.COMException
                 )
             {
-                // Another dialog already owns this window.
+                // Preserve local feedback if another dialog owns this window.
+                string text = $"{warning.Title} · {warning.Content}";
+                if (this.RootFrame.Content is MainPage page)
+                {
+                    page.ShowStatusError(text);
+                }
+                else
+                {
+                    this.ScsError.Text = text;
+                    this.ScsError.Visibility = Visibility.Visible;
+                }
             }
         });
     }

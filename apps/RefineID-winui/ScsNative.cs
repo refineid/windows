@@ -39,6 +39,7 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
     private const string Library = "refineid_settings_ffi";
     private readonly Action<PinSlot, ScsFeedback, byte>? report;
     private readonly Func<long> readerGeneration;
+    internal long ReaderGeneration => this.readerGeneration();
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly struct Consent
@@ -149,6 +150,7 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
     internal byte[]? Dispatch(
         byte[] input,
         int length,
+        long generation,
         Func<ScsRequest, CancellationToken, Task<byte[]?>> requestPin,
         CancellationToken token
     )
@@ -159,12 +161,11 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
         PinSlot? slot = null;
         ScsFeedback feedback = ScsFeedback.None;
         byte remaining = 0;
-        long generation = this.readerGeneration();
         if (generation < 0)
         {
             throw new InvalidDataException();
         }
-        bool Active() => !token.IsCancellationRequested && generation == this.readerGeneration();
+        bool Active() => generation == this.ReaderGeneration && !token.IsCancellationRequested;
         var state = DispatchNative(
             this,
             (ulong)generation,
