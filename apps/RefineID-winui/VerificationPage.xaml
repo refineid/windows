@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Copyright 2026 Petri Koistinen
+     SPDX-License-Identifier: Apache-2.0 -->
+<Page
+    x:Class="RefineID.VerificationPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:RefineID"
+>
+    <Page.Resources>
+        <DataTemplate x:Key="FactTemplate" x:DataType="local:VerificationFact">
+            <Grid Padding="0,5" ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="3*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind Label}"
+                    TextWrapping="Wrap"
+                />
+                <TextBlock
+                    Grid.Column="1"
+                    HorizontalAlignment="Right"
+                    IsTextSelectionEnabled="True"
+                    Text="{x:Bind Value}"
+                    TextAlignment="Right"
+                    TextWrapping="Wrap"
+                />
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="SignerTemplate" x:DataType="local:SignerSection">
+            <Expander
+                Margin="0,4,0,0"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch"
+                AutomationProperties.Name="{x:Bind Name}"
+                IsExpanded="{x:Bind Expanded, Mode=OneTime}"
+            >
+                <Expander.Header>
+                    <Grid Padding="0,6" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <SymbolIcon Symbol="Contact" />
+                        <StackPanel Grid.Column="1">
+                            <TextBlock
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind Name}"
+                                TextWrapping="Wrap"
+                            />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind Verdict}"
+                                TextWrapping="Wrap"
+                            />
+                        </StackPanel>
+                    </Grid>
+                </Expander.Header>
+                <ItemsControl
+                    ItemTemplate="{StaticResource FactTemplate}"
+                    ItemsSource="{x:Bind Facts}"
+                />
+            </Expander>
+        </DataTemplate>
+        <DataTemplate x:Key="DocumentTemplate" x:DataType="local:VerificationSummary">
+            <StackPanel Margin="0,0,0,16">
+                <Grid Padding="0,2,0,6" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        AutomationProperties.HeadingLevel="Level2"
+                        IsTextSelectionEnabled="True"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="{x:Bind Name}"
+                        TextWrapping="Wrap"
+                    />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Symbol="Cancel"
+                            Visibility="{x:Bind local:VerificationPage.ErrorVisibility(Result)}"
+                        />
+                        <SymbolIcon
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            Symbol="Accept"
+                            Visibility="{x:Bind local:VerificationPage.SuccessVisibility(Result)}"
+                        />
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind Verdict}"
+                        />
+                    </StackPanel>
+                </Grid>
+                <TextBlock Margin="0,0,0,6" Text="{x:Bind Explanation}" TextWrapping="Wrap" />
+                <ItemsControl
+                    ItemTemplate="{StaticResource SignerTemplate}"
+                    ItemsSource="{x:Bind Signers}"
+                />
+                <ItemsControl
+                    Margin="0,3,0,0"
+                    ItemTemplate="{StaticResource FactTemplate}"
+                    ItemsSource="{x:Bind Evidence}"
+                />
+            </StackPanel>
+        </DataTemplate>
+    </Page.Resources>
+    <ScrollViewer
+        x:Name="Results"
+        MaxWidth="800"
+        HorizontalContentAlignment="Stretch"
+        AutomationProperties.AutomationId="VerificationResults"
+        VerticalScrollBarVisibility="Auto"
+    >
+        <Grid Padding="20,12,20,16" RowSpacing="16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock
+                x:Name="Heading"
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                TextWrapping="Wrap"
+            />
+            <ItemsControl
+                x:Name="Documents"
+                Grid.Row="1"
+                ItemTemplate="{StaticResource DocumentTemplate}"
+            />
+        </Grid>
+    </ScrollViewer>
+</Page>

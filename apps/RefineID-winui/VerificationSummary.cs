@@ -1,0 +1,260 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
+namespace RefineID;
+
+using System.Globalization;
+using System.Text;
+
+/// <summary>Localized facts, in display order. No trust decisions are made here.</summary>
+internal sealed record VerificationFact(string Label, string Value);
+
+internal sealed record SignerSection(
+    string Name,
+    string Verdict,
+    bool Expanded,
+    IReadOnlyList<VerificationFact> Facts
+);
+
+internal sealed class VerificationSummary
+{
+    internal VerificationSummary(VerifiedFile file, bool expand)
+    {
+        this.Name = DisplayName(file.Name);
+        if (file.Report is VerifiedDocument document)
+        {
+            this.Result = document.Verdict;
+            this.Verdict = VerdictText(document.Verdict);
+            this.Explanation = SummaryText(document);
+            this.Signers = document.Signatures.Select(row => Section(row, expand)).ToArray();
+            this.Evidence = DocumentFacts(document).ToArray();
+        }
+        else
+        {
+            this.Verdict = file.Report switch
+            {
+                UnsignedDocument => Strings.Get("VerifyNoSignature"),
+                UnsupportedDocument => Strings.Get("VerifyUnsupported"),
+                ReadFailure => Strings.Get("VerifyReadFailed"),
+                UnreadableDocument => Strings.Get("VerifyUnreadable"),
+                _ => Strings.Get("VerificationUnavailable"),
+            };
+        }
+    }
+
+    public string Name { get; }
+    public string Verdict { get; }
+    public string Explanation { get; } = string.Empty;
+    public IReadOnlyList<SignerSection> Signers { get; } = [];
+    public IReadOnlyList<VerificationFact> Evidence { get; } = [];
+    internal VerificationVerdict? Result { get; }
+
+    private static string VerdictText(VerificationVerdict verdict) =>
+        verdict switch
+        {
+            VerificationVerdict.Valid => Strings.Get("SignatureValid"),
+            VerificationVerdict.NotValid => Strings.Get("SignatureInvalid"),
+            _ => Strings.Get("SignatureIndeterminate"),
+        };
+
+    // Isolate names supplied by a file or certificate from trusted status text.
+    private static string DisplayName(string value)
+    {
+        var name = new StringBuilder();
+        foreach (Rune rune in value.EnumerateRunes())
+        {
+            if (
+                Rune.GetUnicodeCategory(rune)
+                is UnicodeCategory.Control
+                    or UnicodeCategory.LineSeparator
+                    or UnicodeCategory.ParagraphSeparator
+                    or UnicodeCategory.Format
+            )
+            {
+                _ = name.Append(' ');
+            }
+            else
+            {
+                _ = name.Append(rune.ToString());
+            }
+        }
+        return name.ToString().Trim();
+    }
+
+    private static string SignerName(string? value) =>
+        value is not null && DisplayName(value) is { Length: > 0 } name
+            ? name
+            : Strings.Get("VerifyUnknownSigner");
+
+    // Only the primary signatures decide the document verdict. The summary
+    // selects an explanation for that verdict, never a new aggregate result.
+    private static string SummaryText(VerifiedDocument document)
+    {
+        var primary = document
+            .Signatures.Where(row => row.Countersigns is null)
+            .Select(row => row.Assessment)
+            .ToArray();
+        if (document.Verdict == VerificationVerdict.Valid)
+        {
+            return Strings.Get("VerifyComplete");
+        }
+
+        if (primary.Any(row => row is JudgedSignature { Content: not SignedContent.Intact }))
+        {
+            return Strings.Get("VerifyChangedSummary");
+        }
+        if (primary.Any(row => row is JudgedSignature { SignatureValid: false }))
+        {
+            return Strings.Get("VerifyBadSignature");
+        }
+        if (primary.Any(row => row is JudgedSignature { Revocation: Revoked }))
+        {
+            return Strings.Get("VerifyRevokedSummary");
+        }
+        if (primary.Any(row => row is UnsupportedSignature))
+        {
+            return Strings.Get("VerifyUnsupportedSignature");
+        }
+        if (document.Lists is StaleLists)
+        {
+            return Strings.Get("TrustedListsStaleWarning");
+        }
+        if (document.Lists is UnavailableLists)
+        {
+            return Strings.Get("VerifyMissingLists");
+        }
+        if (primary is not [JudgedSignature signer])
+        {
+            return Strings.Get("VerifyMultiple");
+        }
+        return signer.Chain switch
+        {
+            CertificatePath.SearchExhausted => Strings.Get("VerifyChainLimit"),
+            CertificatePath.Unverified => Strings.Get("VerifyChainSummary"),
+            _ => Strings.Get("VerifyStatusUnknown"),
+        };
+    }
+
+    private static SignerSection Section(SignatureEvidence row, bool expand) =>
+        new(
+            SignerName(row.Signer),
+            row.Assessment is JudgedSignature judged
+                ? VerdictText(judged.Verdict)
+                : Strings.Get("VerifyUnsupported"),
+            expand,
+            SignerFacts(row).ToArray()
+        );
+
+    private static IEnumerable<VerificationFact> SignerFacts(SignatureEvidence row)
+    {
+        if (row.Countersigns is { } target)
+        {
+            yield return new(Strings.Get("VerifyCountersigns"), SignerName(target.Signer));
+        }
+        if (row.Assessment is not JudgedSignature signer)
+        {
+            yield return new(
+                Strings.Get("VerifySigner"),
+                Strings.Get("VerifyUnsupportedSignature")
+            );
+            yield break;
+        }
+        if (signer.Issuer is { } issuer)
+        {
+            yield return new(Strings.Get("VerifyIssuer"), DisplayName(issuer));
+        }
+        yield return new(
+            Strings.Get("VerifyIntegrity"),
+            signer.Content switch
+            {
+                SignedContent.Intact => Strings.Get("VerifyIntact"),
+                SignedContent.LaterChange => Strings.Get("VerifyLaterChange"),
+                _ => Strings.Get("VerifyChanged"),
+            }
+        );
+        yield return new(
+            Strings.Get("VerifyCrypto"),
+            signer.SignatureValid ? Strings.Get("VerifyMatches") : Strings.Get("VerifyMismatch")
+        );
+        yield return new(
+            Strings.Get("VerifyChain"),
+            signer.Chain switch
+            {
+                CertificatePath.Anchored => Strings.Get("VerifyTrusted"),
+                CertificatePath.SearchExhausted => Strings.Get("VerifyChainLimit"),
+                _ => Strings.Get("VerifyUntrusted"),
+            }
+        );
+        yield return new(
+            Strings.Get("VerifyRevocation"),
+            signer.Revocation switch
+            {
+                GoodStatus good => Strings.Format("VerifyGood", Time(good.At)),
+                Revoked revoked => Strings.Format("VerifyRevoked", Time(revoked.At)),
+                RevokedAfterProof later => Strings.Format("VerifyRevokedLater", Time(later.At)),
+                _ => Strings.Get("VerifyNoEvidence"),
+            }
+        );
+
+        if (signer.Proven is { } proven)
+        {
+            yield return new(Strings.Get("VerifyProven"), Time(proven));
+        }
+        if (signer.Claimed is { } claimed)
+        {
+            yield return new(
+                Strings.Get("VerifyClaimed"),
+                Strings.Format("VerifyUnproven", Time(claimed))
+            );
+        }
+        if (signer.Timestamps.IsEmpty && signer.Proven is null && signer.Claimed is null)
+        {
+            yield return new(Strings.Get("VerifyTime"), Strings.Get("VerifyNoTime"));
+        }
+        foreach (TimeEvidence stamp in signer.Timestamps)
+        {
+            yield return new(Strings.Get("VerifyTime"), Stamp(stamp));
+        }
+        foreach (TimeEvidence stamp in signer.Archives)
+        {
+            yield return new(Strings.Get("VerifyArchive"), Stamp(stamp));
+        }
+        // A live revocation answer alone says nothing about embedded archival material.
+        yield return new(
+            Strings.Get("VerifyLongTerm"),
+            signer.Archives.Any(time => time is AnchoredTime) ? Strings.Get("VerifyArchiveProof")
+                : signer.Proven.HasValue ? Strings.Get("VerifyNoArchive")
+                : Strings.Get("VerifyNoProof")
+        );
+        yield return new(Strings.Get("VerifyValidation"), Time(signer.ValidatedAt));
+    }
+
+    private static IEnumerable<VerificationFact> DocumentFacts(VerifiedDocument document)
+    {
+        foreach (TimeEvidence stamp in document.DocumentTimestamps)
+        {
+            yield return new(Strings.Get("VerifyDocumentTime"), Stamp(stamp));
+        }
+        yield return new(
+            Strings.Get("VerifyTrustedLists"),
+            document.Lists switch
+            {
+                CurrentLists current => Strings.Format("VerifyFetched", Time(current.Fetched)),
+                StaleLists stale => Strings.Format("VerifyExpired", Time(stale.Fetched)),
+                _ => Strings.Get("VerifyUnavailable"),
+            }
+        );
+    }
+
+    private static string Time(DateTimeOffset value) =>
+        value.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+
+    private static string Stamp(TimeEvidence stamp) =>
+        stamp switch
+        {
+            AnchoredTime anchored => Strings.Format("VerifyAnchored", Time(anchored.Time)),
+            ClaimedTime claimed => Strings.Format("VerifyUnproven", Time(claimed.Time)),
+            InvalidTime => Strings.Get("SignatureInvalid"),
+            _ => Strings.Get("VerifyUnsupported"),
+        };
+}

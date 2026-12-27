@@ -75,11 +75,20 @@ internal sealed partial class CaptureApp : RefineID.App
     private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly TimeSpan LayoutTimeout = TimeSpan.FromSeconds(10);
     private Window? window;
+    private static string[] samples = [];
 
     [STAThread]
     public static void Main(string[] args)
     {
-        string language = args.Single();
+        string language = args.First();
+        samples = args.Skip(1).SingleOrDefault() switch
+        {
+            null or "Queue" => [],
+            "Original" => ["RefineID-original.pdf"],
+            "Modified" => ["RefineID-modified.pdf"],
+            "Batch" => ["RefineID-original.pdf", "RefineID-modified.pdf"],
+            _ => throw new ArgumentException("Unknown example."),
+        };
         Example.For(language);
         WinRT.ComWrappersSupport.InitializeComWrappers();
         CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(
@@ -105,6 +114,12 @@ internal sealed partial class CaptureApp : RefineID.App
             var root = (Grid)window.Content;
             var page = (Page)((Frame)root.FindName("RootFrame")).Content;
             root.IsHitTestVisible = false;
+            if (samples.Length != 0)
+            {
+                await CaptureVerificationAsync(window, (Frame)root.FindName("RootFrame"), language);
+                window.Close();
+                return;
+            }
             var content = Prepare(page, example);
             window.Activate();
             await WindowCapture.SizeAsync(window).WaitAsync(LayoutTimeout);
@@ -127,6 +142,75 @@ internal sealed partial class CaptureApp : RefineID.App
             Console.Error.WriteLine($"Capture stopped: {error.GetType().Name}");
             Environment.Exit(1);
         }
+    }
+
+    // Use the application's actual native verification and page. The only possible
+    // inputs are the two checked-in sample files, never a user's document queue.
+    private static async Task CaptureVerificationAsync(Window window, Frame frame, string language)
+    {
+        var verify = Gui.GetType("RefineID.LocalCardService", true)!
+            .GetMethod("VerifyContainer", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Array files = Array.CreateInstance(verify.ReturnType, samples.Length);
+        foreach (var (index, sample) in samples.Index())
+        {
+            files.SetValue(
+                verify.Invoke(null, [Path.Combine(AppContext.BaseDirectory, sample)]),
+                index
+            );
+        }
+        if (
+            !frame.Navigate(
+                Gui.GetType("RefineID.VerificationPage", true)!,
+                files,
+                new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo()
+            )
+        )
+        {
+            throw new InvalidOperationException("No verification page.");
+        }
+        window.Activate();
+        await WindowCapture.SizeAsync(window).WaitAsync(LayoutTimeout);
+        var page = (Page)frame.Content;
+        var documents = (ItemsControl)page.FindName("Documents");
+        var expectedHeading = language switch
+        {
+            "en-US" => "Signature verification",
+            "fi-FI" => "Allekirjoitusten tarkastus",
+            "sv-SE" => "Kontroll av underskrifter",
+            "et-EE" => "Allkirjade kontroll",
+            _ => throw new ArgumentException("Unsupported language."),
+        };
+        var bounds = documents
+            .TransformToVisual(window.Content)
+            .TransformBounds(
+                new Windows.Foundation.Rect(0, 0, documents.ActualWidth, documents.ActualHeight)
+            );
+        if (
+            bounds.Width <= 0
+            || bounds.Left < 0
+            || bounds.Right > window.Content.XamlRoot.Size.Width
+        )
+        {
+            throw new InvalidOperationException("Results extend outside the window.");
+        }
+        if (
+            ((TextBlock)page.FindName("Heading")).Text != expectedHeading
+            || documents.Items.Count != samples.Length
+        )
+        {
+            throw new InvalidOperationException("Unexpected verification language or file count.");
+        }
+        foreach (var (index, sample) in samples.Index())
+        {
+            var item = documents.Items[index];
+            var expected = sample == "RefineID-original.pdf" ? "Indeterminate" : "NotValid";
+            var result = item.GetType().GetProperty("Result", Members)?.GetValue(item);
+            if (result?.ToString() != expected)
+            {
+                throw new InvalidOperationException("Unexpected verification verdict.");
+            }
+        }
+        await WindowCapture.SaveAsync(window, language + ".png");
     }
 
     private static bool VisibleButton(Page page, string id, string label) =>

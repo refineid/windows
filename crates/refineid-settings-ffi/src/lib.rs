@@ -14,6 +14,8 @@
 )]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod verification;
+
 use core::ffi::c_char;
 use std::ffi::CString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -42,7 +44,7 @@ use refineid_windows_credential_store::{
 };
 use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, current_source};
 use refineid_windows_doc_sign::sign::{DocumentSignError, DocumentSignRequest, sign};
-use refineid_windows_doc_sign::verify::{DocumentVerdict, VerifiedDocument, render, verify_file};
+use refineid_windows_doc_sign::verify::verify_file;
 use refineid_windows_driver_probe::{self, LocalCardSupport};
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -392,38 +394,9 @@ fn detect_local_card_support() -> LocalCardSupportReport {
     }
 }
 
-/// A verified document: its verdict and the report as rendered, one
-/// record per signature.
-#[derive(Serialize)]
-struct ContainerVerifyJson {
-    container: String,
-    /// `valid`, `indeterminate` or `not_valid`: only `valid` may show as
-    /// valid.
-    verdict: &'static str,
-    /// `true` when any consulted EU trusted list was past its `NextUpdate`.
-    trusted_lists_stale: bool,
-    report: String,
-}
-
-impl ContainerVerifyJson {
-    /// The report of `file`, named by its file name.
-    fn of(file: &std::path::Path, document: &VerifiedDocument) -> Self {
-        let container = file.file_name().map_or_else(
-            || file.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        Self {
-            report: render(&container, document),
-            verdict: DocumentVerdict::of_document(document).as_str(),
-            trusted_lists_stale: document.lists_stale(),
-            container,
-        }
-    }
-}
-
-/// Verify a signed container (`.asice`, `.bdoc`) or a signed PDF: no
-/// card, no PIN; the network is asked only about a signer's revocation
-/// the file does not answer.
+/// Verify a signed container or PDF without a card or PIN. The local
+/// verifier may refresh EU trusted lists and query missing revocation
+/// evidence. Return structured findings or a typed per-file failure.
 ///
 /// # Safety
 ///
@@ -438,9 +411,8 @@ pub unsafe extern "C" fn refineid_settings_verify_container(
         // SAFETY: The pointer and bound are validated before the read.
         let path = unsafe { copy_utf8(path, path_length, MAX_PATH_BYTES, "path") }?;
         let file = std::path::Path::new(&path);
-        verify_file(file, refineid_doc_sign::now_date_time())
-            .map(|report| ContainerVerifyJson::of(file, &report))
-            .map_err(|error| ApiFailure::new("verify_failed", error.to_string()))
+        let outcome = verify_file(file, refineid_doc_sign::now_date_time());
+        Ok(verification::project(outcome.as_ref()))
     })
 }
 

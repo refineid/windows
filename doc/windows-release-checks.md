@@ -12,11 +12,17 @@ Keep cardholder data and credentials out of the evidence.
    [original PDF](verification/RefineID-original.pdf) with **Choose…**,
    then press **Verify…**. Expect **Not confirmed**. The quantity is 12.
    The signature covers the content, but its self-signed sample certificate has no trusted issuer.
-2. Clear the selection and verify the
+2. Go back, clear the selection and verify the
    [modified PDF](verification/RefineID-modified.pdf). Expect **Invalid**.
    One signed digit changed the quantity from 12 to 17.
-   The report identifies the change. Leave the trust stores untouched.
-3. For submission, provide direct links to both files at the candidate
+   The report flags changed content. The signature value itself still
+   matches the signer’s key. Leave the trust stores untouched.
+3. Go back, add the original and verify the batch. Both results should be
+   visible in the compact window. Expand each signer. The two content
+   checks differ even though both certificate paths are unverified.
+   Back restores the queue. Remove one file and verify again to check
+   that no previous result remains.
+4. For submission, provide direct links to both files at the candidate
    commit. Include a redistributable, trusted positive sample and its
    expected result separately. Check the trusted-list refresh service
    during review and explain how to reproduce an offline result.
@@ -28,6 +34,33 @@ phone with the reviewer. Explain which steps require the holder to
 authorize locally. If any feature requires a service account, provide a
 working demo account privately in Partner Center. See
 [Store policies §10.3](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies#103-product-is-testable).
+
+## Verification screen
+
+Run the desktop build on a matching Windows architecture. The capture
+host runs the app’s actual verification bridge on the checked-in sample
+PDFs and checks the expected verdicts, language and horizontal bounds.
+It does not require a card. Each command needs a new output directory.
+
+```powershell
+foreach ($screen in 'Original', 'Modified', 'Batch') {
+    ./scripts/capture-store.ps1 -AppDirectory $desktop -Screen $screen -Destination "$captures/$screen"
+}
+```
+
+The test host is separate from the app. Review all four languages at
+the default window size and at the capture size, including date formats,
+wrapping and the expanded signer details. The certificate’s actual
+signer and issuer names remain in their original language.
+
+### Safety checks
+
+| Misleading display | Control | Evidence |
+| --- | --- | --- |
+| A matching signature value hides changed content | Show Core’s document verdict above the separate content and key checks. Only primary signatures determine it. | Both PDF fixtures, alone and in a mixed queue |
+| Unavailable or stale evidence appears trusted | Rust applies trusted-list freshness to document and signer verdicts. The managed boundary rejects unknown tags, incomplete findings and contradictory positive verdicts. | Native projection and managed contract tests |
+| A claimed date looks like proof | Keep claimed times, anchored proof, timestamp outcomes and later revocation separate. Only show the long-term evidence Core supplies. | Managed evidence tests |
+| A failed file hides another result | Keep typed file failures in the queue. Never format a native error or file path as a signer finding. | Native failure test and mixed batch check |
 
 ## Acceptance by feature
 

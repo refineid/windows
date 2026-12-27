@@ -190,6 +190,14 @@ internal sealed partial class MainPage : Page
     protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs args)
     {
         base.OnNavigatedTo(args);
+        // Reports include signer names and are snapshots, not navigable history.
+        if (
+            args.NavigationMode == Microsoft.UI.Xaml.Navigation.NavigationMode.Back
+            && this.Frame.ForwardStack.FirstOrDefault()?.SourcePageType == typeof(VerificationPage)
+        )
+        {
+            this.Frame.ForwardStack.Clear();
+        }
         if (this.started)
         {
             this.ContentRoot.Visibility = Visibility.Visible;
@@ -1365,61 +1373,25 @@ internal sealed partial class MainPage : Page
         this.ShowStatusProgress(Strings.Get("VerifyingDocuments"));
         this.RefreshUi();
 
-        StringBuilder reportBuilder = new();
-        bool allValid = true;
         try
         {
+            var results = new List<VerifiedFile>(targets.Length);
             foreach (string path in targets)
             {
-                ContainerVerifyReport report = await Task.Run(() =>
-                        LocalCardService.VerifyContainer(path)
-                    )
+                VerifiedFile result = await Task.Run(() => LocalCardService.VerifyContainer(path))
                     .ConfigureAwait(true);
-                string effectiveVerdict =
-                    report.TrustedListsStale
-                    && string.Equals(report.Verdict, "valid", StringComparison.Ordinal)
-                        ? "indeterminate"
-                        : report.Verdict;
-                string verdictLabel = effectiveVerdict switch
+                if (!this.isLoaded || !ReferenceEquals(this.Frame.Content, this))
                 {
-                    "valid" => Strings.Get("SignatureValid"),
-                    "indeterminate" => Strings.Get("SignatureIndeterminate"),
-                    _ => Strings.Get("SignatureInvalid"),
-                };
-                if (
-                    report.TrustedListsStale
-                    || !string.Equals(effectiveVerdict, "valid", StringComparison.Ordinal)
-                )
-                {
-                    allValid = false;
+                    return;
                 }
-
-                if (reportBuilder.Length > 0)
-                {
-                    _ = reportBuilder.Append("\n\n");
-                }
-
-                _ = reportBuilder.Append(report.Container);
-                _ = reportBuilder.Append(" — ");
-                _ = reportBuilder.AppendLine(verdictLabel);
-                if (report.TrustedListsStale)
-                {
-                    _ = reportBuilder.AppendLine(Strings.Get("TrustedListsStaleWarning"));
-                }
-
-                _ = reportBuilder.Append(report.Report);
+                results.Add(result);
             }
 
-            await this.ShowVerificationDialogAsync(reportBuilder.ToString(), allValid)
-                .ConfigureAwait(true);
+            _ = this.Frame.Navigate(typeof(VerificationPage), results.ToArray());
         }
-        catch (NativeRappException error)
+        catch (Exception error) when (error is JsonException or NativeRappException)
         {
-            this.ShowStatusError(error.Message);
-        }
-        catch (JsonException)
-        {
-            this.ShowStatusError(Strings.Get("CardServiceResponseUnreadable"));
+            this.ShowStatusError(Strings.Get("VerificationUnavailable"));
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
         {
@@ -1433,48 +1405,6 @@ internal sealed partial class MainPage : Page
         {
             this.documentBusy = false;
             this.RefreshUi();
-        }
-    }
-
-    private async Task ShowVerificationDialogAsync(string reportText, bool allValid)
-    {
-        if (
-            this.modalDialogOpen
-            || !this.isLoaded
-            || this.XamlRoot is null
-            || !ReferenceEquals(this.Frame.Content, this)
-        )
-        {
-            return;
-        }
-
-        ScrollViewer viewer = new()
-        {
-            MaxHeight = 360,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = new TextBlock
-            {
-                Text = reportText,
-                FontFamily = new FontFamily("Consolas"),
-                IsTextSelectionEnabled = true,
-                TextWrapping = TextWrapping.Wrap,
-            },
-        };
-        ContentDialog dialog = new()
-        {
-            Title = allValid ? Strings.Get("SignatureValid") : Strings.Get("DocumentVerifyTitle"),
-            Content = viewer,
-            CloseButtonText = Strings.Get("OkAction"),
-            XamlRoot = this.XamlRoot,
-        };
-        this.modalDialogOpen = true;
-        try
-        {
-            _ = await dialog.ShowAsync();
-        }
-        finally
-        {
-            this.modalDialogOpen = false;
         }
     }
 

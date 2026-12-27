@@ -11,8 +11,8 @@
 //! network that does not answer leaves the row as it was. The verdict
 //! has three answers, and [`DocumentVerdict`] carries all three to the
 //! screen: nothing shows valid unless core's verdict is valid. [`render`]
-//! prints one record per signature, `key: value` lines, the everyday
-//! view: who signed, when, and whether it holds.
+//! prints one record per signature for the Win32 text view. The `WinUI`
+//! bridge reads the typed findings directly from [`VerifiedDocument`].
 
 use core::fmt::{self, Display, Write as _};
 use std::path::{Path, PathBuf};
@@ -72,11 +72,7 @@ impl DocumentVerdict {
     /// The verdict of `report`.
     #[must_use]
     pub fn of(report: &DocumentReport) -> Self {
-        match report.verdict() {
-            CoreVerdict::Valid => Self::Valid,
-            CoreVerdict::Indeterminate(_) => Self::Indeterminate,
-            CoreVerdict::NotValid => Self::NotValid,
-        }
+        Self::from_core(report.verdict(), false)
     }
 
     /// The verdict of `document`, degrading `Valid` to `Indeterminate` when
@@ -84,19 +80,21 @@ impl DocumentVerdict {
     /// `NextUpdate`.
     #[must_use]
     pub fn of_document(document: &VerifiedDocument) -> Self {
-        match Self::of(&document.report) {
-            Self::Valid if document.lists_stale() => Self::Indeterminate,
-            other => other,
-        }
+        Self::from_core(document.report.verdict(), document.lists_stale())
     }
 
-    /// The name the settings bridge reports to the `WinUI` app.
+    /// Apply the same freshness rule to a signer as to the document.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Valid => "valid",
-            Self::Indeterminate => "indeterminate",
-            Self::NotValid => "not_valid",
+    pub fn of_signature(signature: &SignatureReport, stale: bool) -> Self {
+        Self::from_core(signature.verdict(), stale)
+    }
+
+    const fn from_core(verdict: CoreVerdict, stale: bool) -> Self {
+        match verdict {
+            CoreVerdict::Valid if stale => Self::Indeterminate,
+            CoreVerdict::Valid => Self::Valid,
+            CoreVerdict::Indeterminate(_) => Self::Indeterminate,
+            CoreVerdict::NotValid => Self::NotValid,
         }
     }
 }
@@ -458,11 +456,10 @@ fn verdict(signature: &SignatureReport, lists_stale: bool) -> Verdict {
     {
         return Verdict::Revoked;
     }
-    match signature.verdict() {
-        CoreVerdict::Valid if lists_stale => Verdict::Indeterminate,
-        CoreVerdict::Valid => Verdict::Valid,
-        CoreVerdict::Indeterminate(_) => Verdict::Indeterminate,
-        CoreVerdict::NotValid => Verdict::NotValid,
+    match DocumentVerdict::of_signature(signature, lists_stale) {
+        DocumentVerdict::Valid => Verdict::Valid,
+        DocumentVerdict::Indeterminate => Verdict::Indeterminate,
+        DocumentVerdict::NotValid => Verdict::NotValid,
     }
 }
 

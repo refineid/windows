@@ -19,24 +19,6 @@ internal enum DocumentFormat : byte
     AsicE = 2,
 }
 
-/// <summary>A verified container: its verdict and the report as text.</summary>
-internal sealed class ContainerVerifyReport
-{
-    [JsonPropertyName("container")]
-    public string Container { get; init; } = string.Empty;
-
-    /// <summary>valid, indeterminate or not_valid; only valid shows as valid.</summary>
-    [JsonPropertyName("verdict")]
-    public string Verdict { get; init; } = string.Empty;
-
-    /// <summary>true when any consulted EU trusted list was past its NextUpdate.</summary>
-    [JsonPropertyName("trusted_lists_stale")]
-    public bool TrustedListsStale { get; init; }
-
-    [JsonPropertyName("report")]
-    public string Report { get; init; } = string.Empty;
-}
-
 /// <summary>A signed document: where it was written and what signed it.</summary>
 internal sealed class DocumentSignReport
 {
@@ -338,7 +320,6 @@ internal sealed class MutationResult
 [JsonSerializable(typeof(NativeEnvelope<LocalCardSupport>))]
 [JsonSerializable(typeof(NativeEnvelope<ContactlessSnapshot>))]
 [JsonSerializable(typeof(NativeEnvelope<MutationResult>))]
-[JsonSerializable(typeof(NativeEnvelope<ContainerVerifyReport>))]
 [JsonSerializable(typeof(NativeEnvelope<DocumentSignReport>))]
 [JsonSerializable(typeof(string[]))]
 internal sealed partial class LocalCardJsonContext : JsonSerializerContext;
