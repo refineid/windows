@@ -72,13 +72,20 @@ internal static partial class NativeRappService
     /// Starts pairing with the code the phone shows and returns its handle.
     /// The native layer names this computer to the phone itself.
     /// </summary>
-    internal static BeginPairingResult BeginPairing(string code)
+    internal static BeginPairingResult BeginPairing(PairingEntry.Complete code)
     {
-        byte[] codeBytes = Encoding.UTF8.GetBytes(code);
-        return Invoke(
-            () => BeginPairingNative(codeBytes, (nuint)codeBytes.Length),
-            RappJsonContext.Default.NativeEnvelopeBeginPairingResult
-        );
+        byte[] codeBytes = Encoding.UTF8.GetBytes(code.Symbols);
+        try
+        {
+            return Invoke(
+                () => BeginPairingNative(codeBytes, (nuint)codeBytes.Length),
+                RappJsonContext.Default.NativeEnvelopeBeginPairingResult
+            );
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(codeBytes);
+        }
     }
 
     /// <summary>
@@ -169,13 +176,10 @@ internal static partial class NativeRappService
                     "The remote-card response carried no data."
                 );
         }
-#if DEBUG
-        catch (JsonException error)
+        catch (JsonException)
         {
-            DevErrorLog.Report("requester answer refused", error);
-            throw;
+            throw Refused("native_response_invalid", "The remote-card response was invalid.");
         }
-#endif
         finally
         {
             StringFree(response);

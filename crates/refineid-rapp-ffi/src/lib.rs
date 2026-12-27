@@ -43,6 +43,7 @@ use std::thread::JoinHandle;
 
 use refineid_cms::identity::holder_line;
 use refineid_cms::x509::{OwnedCert, extract_key_usage};
+use refineid_rapp::PairingCode;
 use refineid_rapp::ProfileName;
 use refineid_rapp_core::clock::unix_time_ms;
 use refineid_rapp_core::engine::{
@@ -54,7 +55,6 @@ use refineid_rapp_core::message::{
     CardPresence, CardReader, CardStatusMessage, CertificateFingerprint, CloseReason,
     ProgressEvent, ResultError,
 };
-use refineid_rapp_core::offer::normalize_pairing_code;
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult, CertificateKind};
 use refineid_rapp_core::store::{PairingRecord, PairingStore, fingerprint_offer_stands};
 use refineid_rapp_core::stream::{DialCause, PairingServices, StreamError, dial_session};
@@ -63,6 +63,7 @@ use refineid_windows_credential_store::{ProtectedPairingStore, delete_pairing_se
 #[cfg(windows)]
 use refineid_windows_credential_store::{install_browser_certificate, remove_browser_certificates};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 /// Frame receive deadline on a dialed pairing connection.
 const RECEIVE_DEADLINE_MS: u64 = 60_000;
@@ -344,7 +345,7 @@ pub extern "C" fn refineid_rapp_open_pairing() -> *mut c_char {
 /// Begin a pairing with the code the phone shows.
 ///
 /// Returns `{ handle }` immediately, or `invalid_code` when the input is not
-/// a six-character pairing code (RAPP v26.11.2 section 3.1). The background
+/// a six-character pairing code (RAPP v26.12.26 section 3.1). The background
 /// thread finds the phone in pairing mode, dials it, reads its offer, and
 /// runs the pairing handshake; the caller drives confirmation through
 /// [`refineid_rapp_poll_pairing`] and [`refineid_rapp_confirm_pairing`].
@@ -359,12 +360,22 @@ pub unsafe extern "C" fn refineid_rapp_begin_pairing(
     code_length: usize,
 ) -> *mut c_char {
     reply_json(|| {
+        const ASCII_VERTICAL_TAB: u8 = b'\x0b';
         // SAFETY: The input is pointer- and bound-checked before the slice
         // is formed, then copied into owned Rust before use.
-        let code = unsafe { copy_utf8(code, code_length, MAX_CODE_BYTES, "code") }?;
-        let Some(code) = normalize_pairing_code(&code) else {
-            return Err(ApiFailure::new("invalid_code", INVALID_CODE_STATUS));
-        };
+        let mut input =
+            Zeroizing::new(unsafe { copy_bytes(code, code_length, MAX_CODE_BYTES, "code") }?);
+        // Section 3.1 also permits ASCII whitespace between groups.
+        for symbol in input.iter_mut() {
+            if symbol.is_ascii_whitespace() || *symbol == ASCII_VERTICAL_TAB {
+                *symbol = b' ';
+            }
+        }
+        let entered = core::str::from_utf8(&input)
+            .map_err(|_| ApiFailure::new("invalid_utf8", "The code must be UTF-8."))?;
+        let code = PairingCode::parse(entered)
+            .map_err(|_| ApiFailure::new("invalid_code", INVALID_CODE_STATUS))?;
+        drop(input);
         begin_pairing(code)
     })
 }
@@ -519,7 +530,7 @@ pub extern "C" fn refineid_rapp_end_pairing(handle: u64) -> *mut c_char {
     })
 }
 
-fn begin_pairing(code: String) -> Result<BeginPairingDto, ApiFailure> {
+fn begin_pairing(code: PairingCode) -> Result<BeginPairingDto, ApiFailure> {
     let pairing_store = ProtectedPairingStore::load()
         .map_err(|error| ApiFailure::new("pairing_store_unavailable", format!("{error}")))?;
     let requester = Requester::new(RequesterConfig::this_computer(), pairing_store);
@@ -585,7 +596,7 @@ fn register_handle(shared: Shared) -> Result<u64, ApiFailure> {
 /// each with the pairing preamble (RAPP v26.11.2 section 4.2, "Trying Each
 /// Custodian in Pairing Mode"), until one pairs, every one tried refuses
 /// the code, the search time passes, or the handle ends.
-fn pairing_thread(handle_id: u64, mut requester: StreamRequester, code: &str) {
+fn pairing_thread(handle_id: u64, mut requester: StreamRequester, code: &PairingCode) {
     let mut services = PairingServices::new(
         std::time::Duration::from_millis(PAIRING_SEARCH_MS),
         browse_window(),
@@ -607,7 +618,7 @@ fn pairing_thread(handle_id: u64, mut requester: StreamRequester, code: &str) {
             Ok(None) | Err(_) => None,
         }
     };
-    match requester.pair_with_code(code, &mut services, confirm) {
+    match requester.pair_with_entry(code, &mut services, confirm) {
         Ok((pair_id, _)) => finish_pairing(handle_id, requester, pair_id),
         Err(error) => {
             registry_entry_apply(handle_id, |shared| {

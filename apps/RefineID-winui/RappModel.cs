@@ -36,13 +36,21 @@ internal sealed class BeginPairingResult
 }
 
 /// <summary>The current pairing state, plus the peer once it connects.</summary>
-internal sealed class PairingState
+internal sealed class PairingState : IJsonOnDeserialized
 {
     [JsonPropertyName("signing_available")]
     public bool SigningAvailable { get; init; }
 
     [JsonPropertyName("state")]
-    public string State { get; init; } = string.Empty;
+    public required PairingPhase State { get; init; }
+
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        if ((this.State == PairingPhase.AwaitingConfirmation) != (this.Peer is not null))
+        {
+            throw new System.Text.Json.JsonException();
+        }
+    }
 
     [JsonPropertyName("peer")]
     public PairingPeer? Peer { get; init; }

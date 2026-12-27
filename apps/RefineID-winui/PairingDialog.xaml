@@ -26,6 +26,11 @@
     mc:Ignorable="d"
 >
     <StackPanel MinWidth="320" Spacing="16">
+        <TextBlock
+            x:Uid="PairingInstruction"
+            MaxWidth="320"
+            TextWrapping="Wrap"
+        />
         <!--  The code as the phone shows it, three groups of two, each
               empty until typed, and the group being typed carries the
               accent line. One text box, kept invisible over the groups,
@@ -95,10 +100,8 @@
                 VerticalAlignment="Stretch"
                 AutomationProperties.AutomationId="CodeBox"
                 AutomationProperties.Name="Pairing code"
-                CharacterCasing="Upper"
                 IsSpellCheckEnabled="False"
                 IsTextPredictionEnabled="False"
-                MaxLength="8"
                 Opacity="0"
                 TextChanged="CodeBox_TextChanged"
             />

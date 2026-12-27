@@ -141,6 +141,12 @@
   <data name="DriverDownloadFailed" xml:space="preserve">
     <value>Det gick inte att hämta eller spara drivrutinen.</value>
   </data>
+  <data name="PairingInstruction.Text" xml:space="preserve">
+    <value>Ange de sex tecknen som visas på telefonen.</value>
+  </data>
+  <data name="PairingInputError" xml:space="preserve">
+    <value>Kontrollera koden och ange den igen.</value>
+  </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Fjärrkort</value>
   </data>
