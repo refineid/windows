@@ -111,6 +111,12 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Allekirjoitetaan asiakirjaa…</value>
   </data>
+  <data name="SignedPdfExists" xml:space="preserve">
+    <value>Samanniminen tiedosto on jo olemassa. Valitse toinen nimi.</value>
+  </data>
+  <data name="SignedPdfSaveFailed" xml:space="preserve">
+    <value>PDF-tiedoston tallennus epäonnistui. Valitse toinen nimi tai kansio.</value>
+  </data>
   <data name="DocumentSignedNamed" xml:space="preserve">
     <value>{0} allekirjoitettu</value>
   </data>

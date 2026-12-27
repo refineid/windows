@@ -145,7 +145,8 @@ internal static partial class LocalCardService
         string reason,
         string? reader,
         string? expectedSerial,
-        PhoneSelection? phone
+        PhoneSelection? phone,
+        string? pdfFolder = null
     )
     {
         byte[] pathsBytes = [];
@@ -155,15 +156,10 @@ internal static partial class LocalCardService
         byte[] serialBytes = [];
         try
         {
-            pathsBytes = phone is null
-                ? JsonSerializer.SerializeToUtf8Bytes(
-                    paths,
-                    LocalCardJsonContext.Default.StringArray
-                )
-                : JsonSerializer.SerializeToUtf8Bytes(
-                    new RemoteSigningBatch(paths, phone),
-                    RappJsonContext.Default.RemoteSigningBatch
-                );
+            pathsBytes = JsonSerializer.SerializeToUtf8Bytes(
+                new SigningBatch(paths, phone, pdfFolder),
+                RappJsonContext.Default.SigningBatch
+            );
             pinCopy = pinBytes is { Length: > 0 } ? [.. pinBytes] : [];
             reasonBytes = Encoding.UTF8.GetBytes(reason);
             readerBytes = string.IsNullOrEmpty(reader) ? [] : Encoding.UTF8.GetBytes(reader);

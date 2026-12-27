@@ -1492,50 +1492,90 @@ internal sealed partial class MainPage : Page
             }
             else
             {
-                foreach (string pdf in targets)
+                using PdfStagingFolder folder = new();
+                List<(PendingPdf Pdf, bool Development)> pending = [];
+                try
                 {
-                    try
+                    foreach (string pdf in targets)
                     {
-                        DocumentSignReport report = await Task.Run(() =>
-                                LocalCardService.SignDocuments(
-                                    [pdf],
-                                    DocumentFormat.Pades,
-                                    enteredPinBytes,
-                                    string.Empty,
-                                    boundReader,
-                                    boundSerial,
-                                    phone
+                        try
+                        {
+                            DocumentSignReport report = await Task.Run(() =>
+                                    LocalCardService.SignDocuments(
+                                        [pdf],
+                                        DocumentFormat.Pades,
+                                        enteredPinBytes,
+                                        string.Empty,
+                                        boundReader,
+                                        boundSerial,
+                                        phone,
+                                        folder.Location
+                                    )
+                                )
+                                .ConfigureAwait(true);
+                            if (report.Verified)
+                            {
+                                pending.Add(
+                                    (
+                                        new PendingPdf(
+                                            folder,
+                                            pdf,
+                                            report.OutputPath,
+                                            report.OutputLength
+                                        ),
+                                        !string.IsNullOrEmpty(report.DevelopmentBuild)
+                                    )
+                                );
+                            }
+                            else
+                            {
+                                failures.Add(
+                                    Strings.Format("SignatureDidNotVerify", Path.GetFileName(pdf))
+                                );
+                            }
+                        }
+                        catch (NativeRappException error)
+                        {
+                            if (
+                                string.Equals(
+                                    error.Code,
+                                    "pin2_change_required",
+                                    StringComparison.Ordinal
                                 )
                             )
-                            .ConfigureAwait(true);
-                        if (report.Verified)
-                        {
-                            signedPaths.Add(pdf);
-                            signedOutputs.Add(report.OutputPath);
-                            anyDevelopmentBuild |= !string.IsNullOrEmpty(report.DevelopmentBuild);
-                        }
-                        else
-                        {
-                            failures.Add(
-                                Strings.Format("SignatureDidNotVerify", report.OutputPath)
-                            );
+                            {
+                                needPin2Change = true;
+                            }
+
+                            failures.Add($"{Path.GetFileName(pdf)}: {error.Message}");
+                            break;
                         }
                     }
-                    catch (NativeRappException error)
-                    {
-                        if (
-                            string.Equals(
-                                error.Code,
-                                "pin2_change_required",
-                                StringComparison.Ordinal
-                            )
-                        )
-                        {
-                            needPin2Change = true;
-                        }
 
-                        failures.Add($"{Path.GetFileName(pdf)}: {error.Message}");
-                        break;
+                    // No card session or PIN is needed while choosing a destination.
+                    if (enteredPinBytes is not null)
+                    {
+                        CryptographicOperations.ZeroMemory(enteredPinBytes);
+                        enteredPinBytes = null;
+                    }
+                    foreach ((PendingPdf completed, bool development) in pending)
+                    {
+                        string? saved = await completed
+                            .SaveAsAsync(this.ChoosePdfAsync, this.ExplainPdfSaveAsync)
+                            .ConfigureAwait(true);
+                        if (saved is not null)
+                        {
+                            signedPaths.Add(completed.Source);
+                            signedOutputs.Add(saved);
+                            anyDevelopmentBuild |= development;
+                        }
+                    }
+                }
+                finally
+                {
+                    foreach (var item in pending)
+                    {
+                        item.Pdf.Dispose();
                     }
                 }
             }
@@ -1653,6 +1693,41 @@ internal sealed partial class MainPage : Page
 #endif
             }
         }
+    }
+
+    private async Task<string?> ChoosePdfAsync(string suggested)
+    {
+        if (!this.isLoaded || App.MainWindow is not Window window)
+        {
+            return null;
+        }
+
+        AppPickers.FileSavePicker picker = new(window.AppWindow.Id)
+        {
+            SuggestedStartFolder = Path.GetDirectoryName(suggested)!,
+            SuggestedFileName = Path.GetFileName(suggested),
+            DefaultFileExtension = ".pdf",
+            // The writer only creates new files. Never ask to confirm an impossible overwrite.
+            ShowOverwritePrompt = false,
+        };
+        picker.FileTypeChoices.Add("PDF", new List<string> { ".pdf" });
+        AppPickers.PickFileResult? file = await picker.PickSaveFileAsync();
+        return file?.Path;
+    }
+
+    private async Task ExplainPdfSaveAsync(bool exists)
+    {
+        if (!this.isLoaded)
+        {
+            return;
+        }
+        ContentDialog dialog = new()
+        {
+            XamlRoot = this.XamlRoot,
+            Content = Strings.Get(exists ? "SignedPdfExists" : "SignedPdfSaveFailed"),
+            CloseButtonText = Strings.Get("OkAction"),
+        };
+        _ = await dialog.ShowAsync();
     }
 
     /// <summary>

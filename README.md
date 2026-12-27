@@ -418,6 +418,13 @@ invalidates the selection even if the original card returns.
 Browser identity grace never authorizes signing. A required PIN 2 change
 leaves PIN 1 authentication and document verification available.
 
+After signing and verifying each PDF, WinUI opens Save As with the source
+folder and Core's timestamped filename suggested. The completed PDFs wait
+in a temporary folder until you choose where to save them. Existing files
+are preserved. Choosing another name after a write error uses the same
+signature. Cancelling discards that signed copy and keeps the original
+in the queue. ASiC-E output is unchanged.
+
 ## Accessibility and UI Automation (UIA)
 
 The RefineID application (`apps/RefineID-winui`) implements first-class

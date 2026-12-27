@@ -9,7 +9,8 @@
 //! and both finish the document the same way: a signature timestamp
 //! from the default authority, the chain and revocation material, an
 //! archive timestamp, and for a PDF the round verification seal in the
-//! user's interface language. The output is created beside the input
+//! user's interface language. The output is created in the PDF staging
+//! directory when `WinUI` will ask for a destination, otherwise beside the input,
 //! under core's signed-document name, which carries the signature's
 //! best signature time; an existing file is never replaced.
 
@@ -89,12 +90,32 @@ fn record_tsa_completion() {
     state.record_completed(Instant::now());
 }
 
+/// A folder reserved for a `WinUI` PDF save. It changes only the directory of
+/// Core's suggested name. Both readers still sign the original file.
+#[derive(Debug)]
+pub struct PdfStagingFolder(PathBuf);
+
+impl PdfStagingFolder {
+    /// A relative folder could redirect output if a file dialog changes the
+    /// working directory.
+    #[must_use]
+    pub fn new(folder: PathBuf) -> Option<Self> {
+        (folder.is_absolute() && folder.is_dir()).then_some(Self(folder))
+    }
+
+    fn location(&self, input: &std::path::Path) -> PathBuf {
+        self.0.join(input.file_name().unwrap_or_default())
+    }
+}
+
 /// One signing request, as the user asked for it: a single document or an
 /// `ASiC-E` container holding `input` plus `additional_inputs`.
 #[derive(Debug)]
 pub struct DocumentSignRequest {
     /// The primary file to sign.
     pub input: PathBuf,
+    /// A pending PDF that awaits the platform's Save As dialog.
+    pub pdf_staging: Option<PdfStagingFolder>,
     /// Additional files packaged into the same `ASiC-E` container (`PAdES`
     /// signs one PDF per request).
     pub additional_inputs: Vec<PathBuf>,
@@ -252,7 +273,10 @@ fn sign_unreported(
 
     let (now, anchors) = prepare(source);
     let mut all_inputs = Vec::with_capacity(1 + request.additional_inputs.len());
-    all_inputs.push(request.input.clone());
+    all_inputs.push(request.pdf_staging.as_ref().map_or_else(
+        || request.input.clone(),
+        |folder| folder.location(&request.input),
+    ));
     all_inputs.extend(request.additional_inputs.iter().cloned());
     let output = SignOutput::SignedName(PendingSignedName::new(all_inputs, request.format, now));
     let mut document = document_request(
@@ -431,6 +455,19 @@ mod tests {
     }
 
     #[test]
+    fn staging_preserves_core_name_and_only_changes_the_parent() {
+        let folder = std::env::temp_dir();
+        assert!(PdfStagingFolder::new(PathBuf::from(".")).is_none());
+        let stage = PdfStagingFolder::new(folder.clone()).expect("temporary folder");
+        let input = PathBuf::from("source/Two words.PDF");
+        let now = refineid_doc_sign::now_date_time();
+        let name = |input| PendingSignedName::new(vec![input], Format::Pades, now).path(None);
+        let staged = name(stage.location(&input));
+        assert_eq!(staged.parent(), Some(folder.as_path()));
+        assert_eq!(staged.file_name(), name(input).file_name());
+    }
+
+    #[test]
     fn phone_signing_rejects_local_card_binding() {
         const SYNTHETIC_PAIR_BYTE: u8 = 0x11;
         const PAIR_ID_LEN: usize = 16;
@@ -443,6 +480,7 @@ mod tests {
         {
             let request = DocumentSignRequest {
                 input: PathBuf::from("sample.pdf"),
+                pdf_staging: None,
                 additional_inputs: Vec::new(),
                 format: Format::Pades,
                 reason: None,

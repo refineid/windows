@@ -318,7 +318,6 @@ internal sealed class MutationResult
 [JsonSerializable(typeof(NativeEnvelope<ContactlessSnapshot>))]
 [JsonSerializable(typeof(NativeEnvelope<MutationResult>))]
 [JsonSerializable(typeof(NativeEnvelope<DocumentSignReport>))]
-[JsonSerializable(typeof(string[]))]
 internal sealed partial class LocalCardJsonContext : JsonSerializerContext;
 
 /// Mirror of the settings-ffi JSON for the local-card lane probe.

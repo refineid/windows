@@ -19,11 +19,12 @@ public sealed class PairingTests
         var type = RappJsonContext.Default.NativeEnvelopeCardReading;
         var reading = JsonSerializer.Deserialize(reply, type)!.Data!;
         Assert.Equal("van MÄKI ÕIE  Liis-Anne", reading.Identity.DisplayName);
-        var request = new RemoteSigningBatch(["sample.pdf"], reading.Target);
+        var request = new SigningBatch(["sample.pdf"], reading.Target, "stage");
         var message = JsonSerializer.SerializeToElement(
             request,
-            RappJsonContext.Default.RemoteSigningBatch
+            RappJsonContext.Default.SigningBatch
         );
+        Assert.Equal("stage", message.GetProperty("pdf_folder").GetString());
         using var original = JsonDocument.Parse(reply);
         Assert.True(
             JsonElement.DeepEquals(

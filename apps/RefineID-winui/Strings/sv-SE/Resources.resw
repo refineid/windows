@@ -111,6 +111,12 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Undertecknar dokumentet…</value>
   </data>
+  <data name="SignedPdfExists" xml:space="preserve">
+    <value>Det finns redan en fil med det namnet. Välj ett annat namn.</value>
+  </data>
+  <data name="SignedPdfSaveFailed" xml:space="preserve">
+    <value>Det gick inte att spara PDF-filen. Välj ett annat namn eller en annan mapp.</value>
+  </data>
   <data name="DocumentSignedNamed" xml:space="preserve">
     <value>{0} undertecknat</value>
   </data>

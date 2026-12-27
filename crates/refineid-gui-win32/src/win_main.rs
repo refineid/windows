@@ -1986,6 +1986,7 @@ fn run_signing_batch(
     };
     let request = DocumentSignRequest {
         input: first,
+        pdf_staging: None,
         additional_inputs: additional,
         format,
         reason: None,
