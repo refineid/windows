@@ -331,7 +331,7 @@ pub unsafe extern "C" fn refineid_rapp_string_free(json: *mut c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_rapp_forget_pairings() -> *mut c_char {
     reply_json(|| {
-        forget_every_pairing()?;
+        let forgotten = forget_every_pairing();
         // Off the UI thread, give the open session its bounded chance to
         // send pairing_revoked before the user can quit or pair again.
         if let Some(watch) = release_watch(None) {
@@ -341,7 +341,7 @@ pub extern "C" fn refineid_rapp_forget_pairings() -> *mut c_char {
                     refineid_rapp::QUIT_WITHDRAWAL_BOUND_MS,
                 ));
         }
-        Ok(AckDto { ok: true })
+        forgotten.map(|()| AckDto { ok: true })
     })
 }
 
@@ -513,11 +513,14 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
             if shared.end_requested {
                 return false;
             }
-            *active_watch() = Some(Watch {
-                handle,
-                finished: receiver,
-            });
-            true
+            claim_watch(
+                &mut active_watch(),
+                Watch {
+                    handle,
+                    finished: receiver,
+                },
+                forget_browser_certificates,
+            )
         });
         if started != Some(true) {
             paired
@@ -689,7 +692,7 @@ fn finish_pairing(handle_id: u64, mut requester: StreamRequester, pair_id: PairI
         .filter(|stored| *stored != pair_id)
         .collect();
     if !stale.is_empty() {
-        forget_browser_certificates();
+        clear_older_offer(handle_id);
         for stored in stale {
             let _ = requester.forget_pairing(stored);
         }
@@ -744,6 +747,9 @@ struct IdentityRead {
 fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead, ApiFailure> {
     let mut outcome = Err(StreamError::Unreachable);
     for _ in 0..MAX_SESSION_BROWSE_ROUNDS {
+        if ended(handle_id) {
+            return Err(no_remote_card());
+        }
         let Some(keys) = serving_keys(&paired.requester, paired.pair_id) else {
             return Err(no_remote_card());
         };
@@ -763,7 +769,7 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         Err(SessionError::ClosedByPeer(CloseReason::PairingRevoked)) => {
             // The engine revoked the pairing in the store (section 4.6
             // item 4); what it offered goes with it.
-            forget_browser_certificates();
+            clear_older_offer(handle_id);
             return Err(revoked_failure());
         }
         Err(error) => return Err(ApiFailure::new("session_failed", format!("{error}"))),
@@ -776,7 +782,7 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         &CardOperation::ReadIdentity,
     );
     if session.treatment() == Some(refineid_rapp::RequesterSessionEnd::Revoked) {
-        forget_browser_certificates();
+        clear_older_offer(handle_id);
         return Err(revoked_failure());
     }
     let CardOperationResult::Identity(identity) = result? else {
@@ -1226,6 +1232,29 @@ fn active_watch() -> MutexGuard<'static, Option<Watch>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Handles increase at allocation. A late read cannot displace a newer one.
+fn claim_watch(current: &mut Option<Watch>, next: Watch, clear: impl FnOnce()) -> bool {
+    if current
+        .as_ref()
+        .is_some_and(|watch| watch.handle >= next.handle)
+    {
+        return false;
+    }
+    if current.replace(next).is_some() {
+        clear();
+    }
+    true
+}
+
+fn clear_older_offer(handle: u64) {
+    let mut watch = active_watch();
+    if watch.as_ref().is_none_or(|current| current.handle < handle) {
+        *watch = None;
+        forget_browser_certificates();
+    }
+    drop(watch);
+}
+
 fn owns_offer(watch: Option<&Watch>, handle: u64) -> bool {
     watch.is_some_and(|current| current.handle == handle)
 }
@@ -1670,16 +1699,32 @@ mod tests {
 
     #[test]
     fn only_the_current_handle_owns_the_browser_offer() {
-        let older = 1;
-        let newer = older + 1;
-        let (_, finished) = std::sync::mpsc::channel();
-        let current = super::Watch {
-            handle: newer,
-            finished,
+        let candidate = |handle| {
+            let (_, finished) = std::sync::mpsc::channel();
+            super::Watch { handle, finished }
         };
-        assert!(!super::owns_offer(None, older));
-        assert!(!super::owns_offer(Some(&current), older));
-        assert!(super::owns_offer(Some(&current), newer));
+        let earlier = 1;
+        let later = earlier + 1;
+        let mut current = None;
+        let mut withdrawals = 0;
+        assert!(super::claim_watch(&mut current, candidate(earlier), || {
+            withdrawals += 1;
+        }));
+        assert_eq!(withdrawals, 0);
+        assert!(super::claim_watch(&mut current, candidate(later), || {
+            withdrawals += 1;
+        }));
+        assert_eq!(withdrawals, 1);
+        assert!(!super::claim_watch(
+            &mut current,
+            candidate(earlier),
+            || {
+                withdrawals += 1;
+            }
+        ));
+        assert_eq!(withdrawals, 1);
+        assert!(!super::owns_offer(current.as_ref(), earlier));
+        assert!(super::owns_offer(current.as_ref(), later));
     }
 
     #[test]

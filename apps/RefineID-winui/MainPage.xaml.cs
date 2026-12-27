@@ -73,7 +73,7 @@ internal sealed partial class MainPage : Page
     private RemoteIdentity? remoteIdentity;
     private string? contactlessReaderWithoutCan;
     private bool hasPairing;
-    private bool readingPhone;
+    private ulong? readingGeneration;
     private string? selectedReader;
     private bool started;
     private bool isLoaded;
@@ -323,25 +323,33 @@ internal sealed partial class MainPage : Page
 
     private async Task RunRemoteCardAsync(bool quiet)
     {
-        if (this.readingPhone || this.documentBusy || this.modalDialogOpen || !this.isLoaded)
+        if (
+            this.readingGeneration == this.pairingGeneration
+            || this.documentBusy
+            || this.modalDialogOpen
+            || !this.isLoaded
+        )
         {
             return;
         }
 
-        this.readingPhone = true;
+        ulong generation = ++this.pairingGeneration;
+        this.readingGeneration = generation;
         try
         {
-            await this.OpenRemoteCardAsync(quiet).ConfigureAwait(true);
+            await this.OpenRemoteCardAsync(quiet, generation).ConfigureAwait(true);
         }
         finally
         {
-            this.readingPhone = false;
+            if (this.readingGeneration == generation)
+            {
+                this.readingGeneration = null;
+            }
         }
     }
 
-    private async Task OpenRemoteCardAsync(bool quiet)
+    private async Task OpenRemoteCardAsync(bool quiet, ulong generation)
     {
-        ulong generation = this.pairingGeneration;
         ulong handle;
         try
         {
@@ -357,7 +365,7 @@ internal sealed partial class MainPage : Page
             this.ClearRemotePairing();
             if (!quiet)
             {
-                await this.PairAndReadAsync().ConfigureAwait(true);
+                await this.PairAndReadAsync(generation).ConfigureAwait(true);
             }
 
             return;
@@ -393,7 +401,7 @@ internal sealed partial class MainPage : Page
         await this.ReadPairedCardAsync(handle, quiet, generation).ConfigureAwait(true);
     }
 
-    private async Task PairAndReadAsync()
+    private async Task PairAndReadAsync(ulong generation)
     {
         if (
             this.modalDialogOpen
@@ -419,7 +427,12 @@ internal sealed partial class MainPage : Page
 
         if (dialog.PairedHandle is ulong pairedHandle)
         {
-            ulong generation = ++this.pairingGeneration;
+            if (generation != this.pairingGeneration)
+            {
+                NativeRappService.EndPairing(pairedHandle);
+                return;
+            }
+
             this.ReleaseRemoteIdentity();
             this.hasPairing = true;
             this.RefreshUi();
