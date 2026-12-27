@@ -23,7 +23,7 @@ national electronic identity cards.
   [release policy](SECURITY.md#release-policy). Label them clearly as
   unsigned test builds. Never publish unsigned or test-signed binaries
   as production releases.
-- **No gate bypass:** `.githooks/pre-commit` and `.githooks/pre-push`
+- **No gate bypass:** `git/hook/pre-commit` and `git/hook/pre-push`
   are mandatory; never `--no-verify` or weaken checks.
 
 ## Product and engineering
@@ -55,10 +55,19 @@ national electronic identity cards.
   issues first; discuss ambiguous findings with the owner or file clear
   out-of-scope defects directly). Independent review uses a distinct
   training organization via [.agents/skills/deep-code-review/SKILL.md](.agents/skills/deep-code-review/SKILL.md).
-- **Local WinUI tests:** deploy trusted unpackaged builds with
-  `scripts/install-dev-app.ps1 -Source <build-folder>` and launch the returned
-  executable. Reuse this location across worktrees. Keep documents outside
-  it and clean up your own temporary build copies after testing.
+- **Live Windows tests:** follow [Windows development](doc/windows-development.md).
+  Build the desktop and MSI together with `scripts/build-dev.ps1`. Before
+  asking for card or phone interaction, run `scripts/install-dev-app.ps1
+  -Source <desktop> -VerifyOnly` in the test desktop session with the app
+  and browser open. Add `-RequireFirefoxModule` on the PKCS#11 path.
+  Driver-only tests use `scripts/check-dev-drivers.ps1 -Package <msi>`.
+  Stop on mismatch. Record the verified version and path used in the test
+  report. Repeat after any upgrade or restart. Never infer the loaded
+  version from the file on disk.
+- **UI only:** use `scripts/install-dev-app.ps1 -Source <desktop> -AppOnly`
+  for trusted standalone builds without live acceptance. Launch the
+  returned executable. Keep documents outside the managed deployment.
+  Clean up your own temporary build copies after testing.
 - **Signing:** SSH-sign each local commit, including merges. Check
   `git config --get gpg.format` (ssh), `user.signingkey` and
   `commit.gpgsign` (true) in this clone. Use `git commit -S` and verify

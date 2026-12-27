@@ -14,6 +14,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Exercise mapped-image replacement on each native Windows runner.
+& "$PSScriptRoot/test-loaded-image.ps1"
 $arch = $Architecture.ToLowerInvariant()
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'apps\RefineID-winui\RefineID.csproj'

@@ -6,6 +6,9 @@ the [README](../README.md).
 
 ## Windows
 
+See [Windows development](windows-development.md) for per-VM GitHub
+credentials, commit signing and the matching desktop and driver check.
+
 Set up a Windows 11 development machine from nothing, with no Git, no Rust and
 no Visual Studio. Run every step at the machine's desktop in a normal
 (non-elevated) PowerShell, with someone there to answer the prompts:
@@ -43,7 +46,7 @@ installs what is missing and updates what is already installed, so rerun it
 whenever you start on a machine that has been idle. It uses `winget` and the
 Visual Studio Installer for:
 
-- Git (with Git Bash, which runs the `.githooks` and
+- Git (with Git Bash, which runs the `git/hook` and
   `scripts/agent-housekeeping.sh`) and the GitHub CLI;
 - the latest Visual Studio Build Tools (2026 or later) with the C++ build
   tools workload, the MSVC x64 and ARM64 tools, and the Windows 11 SDK it
