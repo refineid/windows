@@ -53,8 +53,9 @@ national electronic identity cards.
   (keep byte-identical across the 5 active repos). Only the front agent
   writes to the issue tracker (judgment call, not a reflex; search open
   issues first; discuss ambiguous findings with the owner or file clear
-  out-of-scope defects directly). Independent review uses a distinct
-  training organization via [.agents/skills/deep-code-review/SKILL.md](.agents/skills/deep-code-review/SKILL.md).
+  out-of-scope defects directly).
+  Choose either review path described there and follow
+  [Core's review procedure](https://github.com/refineid/core/blob/main/.agents/skills/deep-code-review/SKILL.md).
 - **Live Windows tests:** follow [Windows development](doc/windows-development.md).
   Build the desktop and MSI together with `scripts/build-dev.ps1`. Before
   asking for card or phone interaction, run `scripts/install-dev-app.ps1
