@@ -25,7 +25,7 @@ use refineid_pcsc::{
 };
 use refineid_windows_credential_store::card_certificates::{
     AnswerToReset, CardCertificate, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName,
-    ReaderReading, ReadersReading, remove_entries_of_absent_cards,
+    ReaderReading, ReadersReading, SigningRead, remove_entries_of_absent_cards,
 };
 use refineid_windows_credential_store::card_reading::served_by_card_module;
 use refineid_windows_credential_store::card_service::Reconnect;
@@ -172,13 +172,20 @@ struct Interrupted;
 /// provider binding, even if the reader name, ATR and count all recur.
 fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Interrupted> {
     let mut presentations = crate::card_cas::Presentations::default();
+    let mut signers = Vec::new();
     let mut retry = Retry::default();
     let mut empty_checks = EmptyChecks::default();
     loop {
         context.is_valid().map_err(|_| Interrupted)?;
         mark(Stage::Scan);
-        let Some(mut readers) = PcscReaders::discover(context) else {
+        let Some(snapshot) = inventory(context) else {
+            signers.clear();
             sleep(RETRY_PAUSE);
+            continue;
+        };
+        signers.retain(|proof: &VerifiedSigner| snapshot.readers().contains(&proof.insertion));
+        let Some(mut readers) = PcscReaders::discover(context, &snapshot, &mut signers) else {
+            wait_for_change_or(context, &snapshot, RETRY_PAUSE)?;
             continue;
         };
         let judged = pass(&mut readers);
@@ -221,7 +228,9 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
                 readers: Some(seen),
                 ..
             }) => wait_for_change_or(context, &seen, retry.pause(&seen))?,
-            Some(Pass::Deferred { readers: None, .. }) | None => sleep(RETRY_PAUSE),
+            Some(Pass::Deferred { readers: None, .. }) | None => {
+                wait_for_change_or(context, &snapshot, RETRY_PAUSE)?;
+            }
         }
     }
 }
@@ -382,17 +391,28 @@ fn arrival_uses_the_new_inventory_even_for_an_already_occupied_usb_reader() {
     assert_eq!(newly_occupied(&attached, &replacement), None);
 }
 
+/// Public evidence for cleanup alone. Discard on insertion change or PC/SC loss.
+struct VerifiedSigner {
+    insertion: ReaderReading,
+    authentication: CardCertificate,
+    signing: CardCertificate,
+}
+
 /// One Core publication snapshot, bound to the PC/SC inventory used to
 /// admit its sources. Never reuse it across insertion events.
 struct PcscReaders<'a> {
     context: &'a Context,
-    snapshot: ReadersReading,
+    snapshot: &'a ReadersReading,
+    signers: &'a mut Vec<VerifiedSigner>,
     discovery: LocalDocumentReader<PcscBackend>,
 }
 
 impl<'a> PcscReaders<'a> {
-    fn discover(context: &'a Context) -> Option<Self> {
-        let snapshot = inventory(context)?;
+    fn discover(
+        context: &'a Context,
+        snapshot: &'a ReadersReading,
+        signers: &'a mut Vec<VerifiedSigner>,
+    ) -> Option<Self> {
         let mut discovery = LocalDocumentReader::new(PcscBackend);
         let mut registered = Vec::new();
         for reader in snapshot.readers() {
@@ -420,6 +440,7 @@ impl<'a> PcscReaders<'a> {
         Some(Self {
             context,
             snapshot,
+            signers,
             discovery,
         })
     }
@@ -476,7 +497,7 @@ fn inventory(context: &Context) -> Option<ReadersReading> {
 
 impl CardReaders for PcscReaders<'_> {
     fn reading(&mut self) -> Option<ReadersReading> {
-        inventory(self.context).filter(|live| live == &self.snapshot)
+        inventory(self.context).filter(|live| live == self.snapshot)
     }
 
     fn certificates(&mut self, reader: &ReaderName, card: &AnswerToReset) -> CardRead {
@@ -509,20 +530,36 @@ impl CardReaders for PcscReaders<'_> {
         CardRead::Unread
     }
 
-    fn signing_for_cleanup(
-        &mut self,
-        reader: &ReaderName,
-        auth: &CardCertificate,
-    ) -> Option<CardCertificate> {
-        read_local(reader, |local, channel| {
+    fn signing_for_cleanup(&mut self, reader: &ReaderName, auth: &CardCertificate) -> SigningRead {
+        let Some(insertion) = self.snapshot.readers().iter().find(|r| &r.name == reader) else {
+            return SigningRead::Unread;
+        };
+        if let Some(proof) = self
+            .signers
+            .iter()
+            .find(|proof| &proof.insertion == insertion && &proof.authentication == auth)
+        {
+            return SigningRead::Present(proof.signing.clone());
+        }
+        self.signers.retain(|proof| proof.insertion.name != *reader);
+        let result = read_local(reader, |local, channel| {
             if local.certificate() != auth || local.readiness() != AuthenticationReadiness::Ready {
                 return None;
             }
             mark(Stage::QualifiedRead);
-            let signing = local.read_qualified(channel).ok()??;
+            let signing = local.read_qualified(channel).ok()?;
             mark(Stage::QualifiedReady);
-            Some(signing)
+            Some(signing.map_or(SigningRead::Absent, SigningRead::Present))
         })
+        .unwrap_or(SigningRead::Unread);
+        if let SigningRead::Present(signing) = &result {
+            self.signers.push(VerifiedSigner {
+                insertion: insertion.clone(),
+                authentication: auth.clone(),
+                signing: signing.clone(),
+            });
+        }
+        result
     }
 }
 

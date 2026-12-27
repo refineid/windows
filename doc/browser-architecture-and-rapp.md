@@ -139,7 +139,7 @@ request a complete container map.
 
 | Request | Evidence needed |
 |---|---|
-| Resolve conflicting signing entries during cleanup | Confirm the same authentication leaf on a read-only session before requesting the qualified leaf. A failed read defers deletion and preserves any authentication recovery request. |
+| Check existing signing entries during cleanup | Confirm the same authentication leaf on a read-only session before requesting the qualified leaf. Reuse only on the same insertion with the same authentication leaf. A failed read defers deletion and preserves any authentication recovery request. |
 | Offer authentication (`ksc00`, PIN1) | Eligible authentication certificate, its own key profile and current activation evidence |
 | Enumerate the complete `cmapfile` | Accurate metadata for every offered container, including the signing key when present |
 | Read `ksc01` or use the qualified key (PIN2) | The signing certificate and its own key profile. Each qualified signature requires a fresh card read. |

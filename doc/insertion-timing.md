@@ -89,10 +89,12 @@ Distinguish timeout (42), rejected message (43) and lost insertion (46).
 A first encounter or a different document can require full discovery.
 
 Include the first scheduled reconciliation after the browser pause in the
-trace. In a consistent Personal store the watcher should show a single
-Core discovery (10 to 11), no KSP query (5) and no qualified read (40).
-Deleting an existing signing entry after a conflicting swap can require
-a qualified read. A missing signing entry alone never triggers one.
+trace. With only authentication linked, expect one Core discovery
+(10 to 11), no KSP query (5) and no qualified read (40). An existing
+signing entry needs its own proof, even when both entry counts match.
+Check for one read on first reconciliation and reuse while the reader,
+insertion count and authentication leaf match. A missing signing entry
+alone never triggers a read.
 Keep the Windows propagation service and watcher process IDs separate.
 During an isolated recovery test a named authentication query (5) may
 itself trigger a Windows request for complete container metadata.
@@ -126,7 +128,7 @@ present throughout. With just one contact card, verify listener creation
 reader attached. A second physical card must prevent the single-card
 shortcut. Report Windows store timing separately from Firefox PKCS#11.
 
-## ARM64 contact measurement
+## ARM64 contact measurement before the equal-count swap fix
 
 With an activated organizational test card and USB kept attached, an
 independent PC/SC observer saw the linked authentication entry after

@@ -25,7 +25,7 @@
 //!
 //! A card is in a reader when the reader reports it present, and the
 //! watcher matches the authentication leaf from Core's publication snapshot.
-//! Only a conflicting signing entry requires a qualified read. A pass judges by one
+//! Only an unconfirmed signing entry requires a qualified read. A pass judges by one
 //! reading of the readers, reads every card in them, and removes only when
 //! a second reading of the readers, taken after the store was read, is the
 //! same: a card that arrived or left in between makes it judge again. A card
@@ -230,6 +230,17 @@ pub enum CardRead {
     Unread,
 }
 
+/// Evidence for deciding the fate of an existing Personal signing entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SigningRead {
+    /// The leaf on the same insertion as the observed authentication leaf.
+    Present(CardCertificate),
+    /// The document reader confirmed there is no publishable signing leaf.
+    Absent,
+    /// Reader failure, changed document or unresolved qualification.
+    Unread,
+}
+
 /// The readers of this computer and the cards in them.
 pub trait CardReaders {
     /// Reads every reader's state now, touching no card; `None` when the
@@ -239,14 +250,13 @@ pub trait CardReaders {
     /// Observe authentication readiness on this insertion.
     fn certificates(&mut self, reader: &ReaderName, card: &AnswerToReset) -> CardRead;
 
-    /// Only resolve an existing signing entry when conflicting store evidence
-    /// makes its removal ambiguous. Failure never proves absence.
+    /// Resolve only existing signing entries. Failure never proves absence.
     fn signing_for_cleanup(
         &mut self,
         _reader: &ReaderName,
         _auth: &CardCertificate,
-    ) -> Option<CardCertificate> {
-        None
+    ) -> SigningRead {
+        SigningRead::Unread
     }
 }
 
@@ -431,28 +441,24 @@ where
         }
         let gaps = PropagationGap::identify(&on_cards, &stored);
 
-        // Never request a missing signing credential. With no publishable
-        // cards all entries can go. Otherwise a stale link, a signing-only
-        // store or excess signers may require disambiguating a swap.
-        if on_cards.is_empty() {
-            absent.extend(signing);
-        } else if !signing.is_empty()
-            && (!absent.is_empty() || !gaps.is_empty() || signing.len() > on_cards.len())
-        {
-            for (reader, auth) in &on_cards {
-                let Some(live) = readers.signing_for_cleanup(&reader.name, auth) else {
+        // Counts cannot distinguish B authentication + A signing after a swap.
+        // Never request or repair a missing signing credential.
+        for (reader, auth) in &on_cards {
+            if signing.is_empty() {
+                break;
+            }
+            match readers.signing_for_cleanup(&reader.name, auth) {
+                SigningRead::Present(live) => signing.retain(|entry| !entry.matches(&live)),
+                SigningRead::Absent => {}
+                SigningRead::Unread => {
                     return Ok(Pass::Deferred {
                         readers: Some(before),
                         gaps,
                     });
-                };
-                signing.retain(|entry| !entry.matches(&live));
-                if signing.is_empty() {
-                    break;
                 }
             }
-            absent.extend(signing);
         }
+        absent.extend(signing);
         if absent.is_empty() {
             return Ok(Pass::Judged {
                 removed: 0,
@@ -663,7 +669,7 @@ mod tests {
     struct FakeReaders {
         readings: VecDeque<Option<ReadersReading>>,
         cards: Vec<(AnswerToReset, CardRead)>,
-        signing: Option<CardCertificate>,
+        signing: SigningRead,
         signing_reads: usize,
     }
 
@@ -673,7 +679,7 @@ mod tests {
             cards: Vec<(&str, CardRead)>,
         ) -> Self {
             Self {
-                signing: None,
+                signing: SigningRead::Unread,
                 signing_reads: 0,
                 readings: readings.into_iter().map(Into::into).collect(),
                 cards: cards
@@ -697,7 +703,7 @@ mod tests {
             &mut self,
             _reader: &ReaderName,
             _auth: &CardCertificate,
-        ) -> Option<CardCertificate> {
+        ) -> SigningRead {
             self.signing_reads += 1;
             self.signing.clone()
         }
@@ -1036,15 +1042,33 @@ mod tests {
             vec![("active", CardRead::Authentication(auth.clone()))],
         );
         let authentication = StoredEntry::Authentication(auth);
-        for expected in [
-            vec![authentication.clone()],
-            vec![authentication, StoredEntry::Signing(certificate("sign"))],
+        let mut entries = vec![authentication.clone()];
+        let pass = remove_entries_of_absent_cards(&mut cards, &mut entries).expect("store");
+        assert!(matches!(pass, Pass::Judged {removed: 0, gaps, ..} if gaps.is_empty()));
+        assert_eq!(entries, [authentication]);
+        assert_eq!(cards.signing_reads, 0);
+    }
+
+    #[test]
+    fn one_departed_signer_is_not_proof_of_a_complete_store() {
+        let auth = certificate("new");
+        let current = StoredEntry::Authentication(auth.clone());
+        for resolved in [
+            SigningRead::Absent,
+            SigningRead::Present(certificate("new signing")),
         ] {
-            let mut entries = expected.clone();
+            let mut cards = FakeReaders::new(
+                vec![readers(vec![reader(READER, EVENTS, Some("active"))])],
+                vec![("active", CardRead::Authentication(auth.clone()))],
+            );
+            cards.signing = resolved;
+            let mut entries = vec![
+                current.clone(),
+                StoredEntry::Signing(certificate("old signing")),
+            ];
             let pass = remove_entries_of_absent_cards(&mut cards, &mut entries).expect("store");
-            assert!(matches!(pass, Pass::Judged {removed: 0, gaps, ..} if gaps.is_empty()));
-            assert_eq!(entries, expected);
-            assert_eq!(cards.signing_reads, 0);
+            assert!(matches!(pass, Pass::Judged {removed: 1, gaps, ..} if gaps.is_empty()));
+            assert_eq!(entries, core::slice::from_ref(&current));
         }
     }
 
@@ -1068,7 +1092,7 @@ mod tests {
             matches!(pass, Pass::Deferred {gaps, ..} if gaps.len() == 1 && gaps[0].authentication == auth)
         );
         assert_eq!(entries, before);
-        cards.signing = Some(signing.clone());
+        cards.signing = SigningRead::Present(signing.clone());
         let pass = remove_entries_of_absent_cards(&mut cards, &mut entries).expect("store");
         assert_eq!(removed(&pass), Some(departed.len()));
         assert_eq!(entries, [StoredEntry::Signing(signing)]);
