@@ -7,8 +7,10 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
-use refineid_apdu::CardTransport;
-use refineid_auth::{Pin1, Pin2, PinOps as _, UnvalidatedSecret, VerifyOutcome};
+use refineid_apdu::{CardTransport, PinRetries};
+use refineid_auth::{
+    AuthError, Pin1, Pin2, PinOps as _, RetryFloorRefusal, UnvalidatedSecret, VerifyOutcome,
+};
 use refineid_card_ops::document::{
     AuthenticationFile, DocumentKind, IssuerPath, LeafSlot, LocalAuthentication,
     LocalDocumentReader, PublishedSource,
@@ -22,7 +24,43 @@ use refineid_scs::{
     VerifiedReply, http,
 };
 use refineid_sign::dispatch::{Padding, PrehashedRequest, SigningKeyProfile};
-use refineid_sign::{SignOps as _, SignScheme};
+use refineid_sign::{QualifiedUnlockError, SignOps as _, SignScheme};
+
+/// Local feedback only. Never return retry counters to the HTTP caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinFailure {
+    /// PIN syntax rejected before contacting the card.
+    Invalid,
+    /// Card rejected the credential and reported attempts left.
+    Wrong(PinRetries),
+    /// Card reported a blocked or exhausted credential.
+    Blocked,
+    /// Core protected the last attempt without submitting a PIN.
+    Protected(PinRetries),
+    /// Verification status is unknown. Never retry automatically.
+    Unavailable,
+}
+
+impl PinFailure {
+    fn card(outcome: VerifyOutcome) -> Self {
+        match outcome {
+            VerifyOutcome::WrongPin { retries_left } if !retries_left.is_exhausted() => {
+                Self::Wrong(retries_left)
+            }
+            VerifyOutcome::WrongPin { .. } | VerifyOutcome::Locked => Self::Blocked,
+            _ => Self::Unavailable,
+        }
+    }
+
+    fn verification<E>(error: AuthError<E>) -> Self {
+        match error {
+            AuthError::RetryFloor(RetryFloorRefusal::TriesBelowFloor { remaining, .. }) => {
+                Self::Protected(remaining)
+            }
+            _ => Self::Unavailable,
+        }
+    }
+}
 
 /// Only the selected insertion can supply either key. The authentication
 /// leaf identifies the document even on a qualified signing request.
@@ -111,7 +149,7 @@ fn operation(request: &SignRequest<'_>) -> Option<PrehashedRequest> {
         PublicKeyAlgorithm::Ec(EcCurve::Secp384r1) => SigningKeyProfile::EcP384,
         _ => return None,
     };
-    // For CMS, consent shows the document digest but the card signs the attributes.
+    // For CMS the card signs the attributes, which bind the document digest.
     let digest = match request.hash().digest(request.message().as_bytes()) {
         Digest::Sha256(hash) => hash.into(),
         Digest::Sha384(hash) => hash.into(),
@@ -153,7 +191,7 @@ impl LocalService {
         exchange: &http::Exchange,
         prompt: impl Fn(&SignRequest<'_>) -> Option<UnvalidatedSecret> + Send + Sync,
         active: impl Fn() -> bool + Send + Sync,
-    ) -> Vec<u8> {
+    ) -> (Vec<u8>, Option<PinFailure>) {
         let direct = exchange
             .request
             .content_type
@@ -164,16 +202,18 @@ impl LocalService {
             service: self,
             direct,
             selected: OnceLock::new(),
+            failure: OnceLock::new(),
             prompt,
             active,
         };
-        refineid_scs::dispatch(
+        let response = refineid_scs::dispatch(
             &exchange.request,
             &exchange.body,
             SystemTime::now(),
             &backend,
             &self.transactions,
-        )
+        );
+        (response, backend.failure.into_inner())
     }
 
     fn resume(&self, selected: &Selection) -> bool {
@@ -210,6 +250,7 @@ struct LocalSigner<'s, P, C> {
     service: &'s LocalService,
     direct: bool,
     selected: OnceLock<Selection>,
+    failure: OnceLock<PinFailure>,
     prompt: P,
     active: C,
 }
@@ -274,21 +315,35 @@ where
                 if !(self.active)() {
                     return Err(refused());
                 }
+                let decline = |reason| {
+                    let _ = self.failure.set(reason);
+                    refused()
+                };
                 let key = match selected.purpose {
                     SignPurpose::Authentication => {
-                        let pin = Pin1::reconstruct(secret).map_err(|_| refused())?;
-                        if !matches!(
-                            tx.verify_pin1_with_scheme(scheme, pin),
-                            Ok(VerifyOutcome::Ok)
-                        ) {
-                            return Err(refused());
+                        let pin =
+                            Pin1::reconstruct(secret).map_err(|_| decline(PinFailure::Invalid))?;
+                        match tx.verify_pin1_with_scheme(scheme, pin) {
+                            Ok(VerifyOutcome::Ok) => {}
+                            Ok(other) => return Err(decline(PinFailure::card(other))),
+                            Err(error) => return Err(decline(PinFailure::verification(error))),
                         }
                         tx.authentication_key(profile)
                     }
                     SignPurpose::Qualified => {
-                        let pin = Pin2::reconstruct(secret).map_err(|_| refused())?;
-                        tx.unlock_qualified_key(profile, pin)
-                            .map_err(|_| refused())?
+                        let pin =
+                            Pin2::reconstruct(secret).map_err(|_| decline(PinFailure::Invalid))?;
+                        tx.unlock_qualified_key(profile, pin).map_err(|error| {
+                            decline(match error {
+                                QualifiedUnlockError::PinRefused(outcome) => {
+                                    PinFailure::card(outcome)
+                                }
+                                QualifiedUnlockError::Verify(error) => {
+                                    PinFailure::verification(error)
+                                }
+                                _ => PinFailure::Unavailable,
+                            })
+                        })?
                     }
                 };
                 if !(self.active)() {
@@ -311,12 +366,33 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::take_pending;
+    use super::{PinFailure, take_pending};
+    use refineid_apdu::PinRetries;
+    use refineid_auth::VerifyOutcome;
     use refineid_pcsc::{ReaderId, ReaderInfo, SmartCardAdapter};
     use std::sync::Mutex;
 
     #[test]
-    fn a_handshake_cannot_be_replayed_or_follow_a_reinserted_card() -> Result<(), &'static str> {
+    fn rejected_pin_and_blocked_pin_are_distinct() -> Result<(), &'static str> {
+        for value in 0..=PinRetries::MAX {
+            let retries_left = PinRetries::from_nibble(value).ok_or("retry count")?;
+            let expected = if value == 0 {
+                PinFailure::Blocked
+            } else {
+                PinFailure::Wrong(retries_left)
+            };
+            assert_eq!(
+                PinFailure::card(VerifyOutcome::WrongPin { retries_left }),
+                expected
+            );
+        }
+        assert_eq!(PinFailure::card(VerifyOutcome::Locked), PinFailure::Blocked);
+        Ok(())
+    }
+
+    #[test]
+    fn pending_selection_is_single_use_and_reinsertion_changes_identity() -> Result<(), &'static str>
+    {
         let pending = Mutex::new(None);
         let mut slots = SmartCardAdapter::default();
         let card = ReaderInfo {

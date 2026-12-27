@@ -63,7 +63,8 @@ internal sealed class ScsHost : IAsyncDisposable
 
     internal static ScsHost Start(
         Func<X509Certificate2> identity,
-        Func<ScsRequest, CancellationToken, Task<byte[]?>> requestPin
+        Func<ScsRequest, CancellationToken, Task<byte[]?>> requestPin,
+        Action<PinSlot, ScsFeedback, byte>? report = null
     )
     {
         var server = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
@@ -77,7 +78,7 @@ internal sealed class ScsHost : IAsyncDisposable
         {
             server.Bind(new IPEndPoint(IPAddress.Loopback, ScsNative.Port()));
             lease = ClaimIdentity();
-            core = new ScsNative();
+            core = new ScsNative(report);
             server.Listen(ClientLimit);
             certificate = identity();
             return new ScsHost(server, lease, certificate, core, requestPin);
@@ -173,12 +174,13 @@ internal sealed class ScsHost : IAsyncDisposable
     {
         using (client)
         using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping))
+        using (var connection = new NetworkStream(client))
+        using (var tls = new SslStream(connection))
         {
+            Task? watching = null;
             try
             {
                 deadline.CancelAfter(RequestTimeout);
-                using var connection = new NetworkStream(client);
-                using var tls = new SslStream(connection);
                 await tls.AuthenticateAsServerAsync(
                         new SslServerAuthenticationOptions
                         {
@@ -227,12 +229,39 @@ internal sealed class ScsHost : IAsyncDisposable
             {
                 // Incomplete, malformed or abandoned requests get no further response.
             }
+            finally
+            {
+                if (watching is not null)
+                {
+                    await deadline.CancelAsync().ConfigureAwait(false);
+                    await watching.ConfigureAwait(false);
+                }
+            }
 
             Task<byte[]?> Ask(ScsRequest request, CancellationToken token)
             {
                 deadline.CancelAfter(ConsentTimeout);
+                watching ??= WatchClientAsync(tls, deadline);
                 return this.requestPin(request, token);
             }
         }
+    }
+
+    // Consent starts only after Core has assembled the entire request. There
+    // is no second request on this connection. EOF, an error or more input
+    // invalidates consent and the active check before the credential operation.
+    internal static async Task WatchClientAsync(Stream stream, CancellationTokenSource deadline)
+    {
+        try
+        {
+            _ = await stream.ReadAsync(new byte[1], deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception error)
+            when (error is IOException or SocketException or AuthenticationException) { }
+        await deadline.CancelAsync().ConfigureAwait(false);
     }
 }

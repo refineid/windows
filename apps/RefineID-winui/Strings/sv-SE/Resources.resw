@@ -616,13 +616,34 @@
     <value>En annan tjänst använder SCS-porten.</value>
   </data>
   <data name="ScsRemoveFailed" xml:space="preserve">
-    <value>SCS stoppades. Det lokala certifikatet eller nyckeln kunde inte tas bort.</value>
+    <value>Det lokala certifikatet eller nyckeln kunde inte tas bort.</value>
   </data>
   <data name="ScsStartFailed" xml:space="preserve">
     <value>SCS kunde inte starta. Kontrollera det lokala certifikatet.</value>
   </data>
   <data name="ScsHandshake" xml:space="preserve">
-    <value>Godkänn en signeringssession</value>
+    <value>Godkänn session</value>
+  </data>
+  <data name="ScsReportedSite" xml:space="preserve">
+    <value>Angiven webbplats · {site}</value>
+  </data>
+  <data name="ScsApprove" xml:space="preserve">
+    <value>Godkänn</value>
+  </data>
+  <data name="ScsInvalidPin" xml:space="preserve">
+    <value>Kontrollera PIN-kodens format.</value>
+  </data>
+  <data name="ScsWrongPin" xml:space="preserve">
+    <value>Fel PIN-kod. Försök kvar · {count}</value>
+  </data>
+  <data name="ScsBlockedPin" xml:space="preserve">
+    <value>PIN-koden är spärrad.</value>
+  </data>
+  <data name="ScsProtectedPin" xml:space="preserve">
+    <value>PIN-koden skickades inte. Försök kvar · {count}</value>
+  </data>
+  <data name="ScsPinUnavailable" xml:space="preserve">
+    <value>PIN-koden kunde inte verifieras. Kontrollera kortet.</value>
   </data>
   <data name="ScsCmsSignature" xml:space="preserve">
     <value>Dokumentunderskrift (CMS/PAdES)</value>

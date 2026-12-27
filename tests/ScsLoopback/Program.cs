@@ -30,6 +30,22 @@ using CngKey key = ScsIdentity.CreateKey(keyName, out var issuerCertificate);
 try
 {
     using var authority = issuerCertificate;
+    string expected = authority.GetCertHashString(HashAlgorithmName.SHA256);
+    if (
+        ScsIdentity.RemovalFingerprint(key, null) != expected
+        || ScsIdentity.RemovalFingerprint(null, expected) != expected
+    )
+    {
+        throw new InvalidDataException("Lost removal identity");
+    }
+    using (var abandoned = new CancellationTokenSource())
+    {
+        await ScsHost.WatchClientAsync(Stream.Null, abandoned);
+        if (!abandoned.IsCancellationRequested)
+        {
+            throw new InvalidDataException("Consent survived connection close");
+        }
+    }
     var endPoint = new IPEndPoint(IPAddress.Loopback, ScsNative.Port());
     var prompts = 0;
     var handler = new SocketsHttpHandler { UseProxy = false };

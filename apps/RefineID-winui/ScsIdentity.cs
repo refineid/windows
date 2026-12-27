@@ -114,6 +114,16 @@ internal static class ScsIdentity
 
     internal static X509Certificate2 Authority(CngKey key) => Read(key, Root);
 
+    internal static string? RemovalFingerprint(CngKey? key, string? saved)
+    {
+        if (key is null || !key.HasProperty(Root, CngPropertyOptions.CustomProperty))
+        {
+            return saved;
+        }
+        using var authority = Authority(key);
+        return authority.GetCertHashString(HashAlgorithmName.SHA256);
+    }
+
     internal static X509Certificate2 ServerCertificate(CngKey key, X509Certificate2 authority)
     {
         using var signer = new ECDsaCng(key);
@@ -154,7 +164,8 @@ internal static class ScsIdentity
     internal static void Disable()
     {
         Configured = false;
-        if (IssuerFingerprint is string fingerprint)
+        using var key = CngKey.Exists(KeyName) ? CngKey.Open(KeyName) : null;
+        if (RemovalFingerprint(key, IssuerFingerprint) is string fingerprint)
         {
             using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
             store.Open(OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
@@ -187,10 +198,6 @@ internal static class ScsIdentity
             );
             settings?.DeleteValue(IssuerId, throwOnMissingValue: false);
         }
-        if (CngKey.Exists(KeyName))
-        {
-            using var key = CngKey.Open(KeyName);
-            key.Delete();
-        }
+        key?.Delete();
     }
 }

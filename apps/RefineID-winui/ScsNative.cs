@@ -16,6 +16,16 @@ internal enum ScsOperation : byte
     Cms,
 }
 
+internal enum ScsFeedback : byte
+{
+    None,
+    Invalid,
+    Wrong,
+    Blocked,
+    Protected,
+    Unavailable,
+}
+
 internal sealed record ScsRequest(
     string Origin,
     PinSlot PinSlot,
@@ -27,6 +37,7 @@ internal sealed record ScsRequest(
 internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
 {
     private const string Library = "refineid_settings_ffi";
+    private readonly Action<PinSlot, ScsFeedback, byte>? report;
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly struct Consent
@@ -44,6 +55,7 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
     }
 
     private delegate void Output(nint source, nuint length);
+    private delegate void Reply(nint source, nuint length, ScsFeedback status, byte remaining);
     private delegate nuint Prompt(in Consent consent, nint target, nuint capacity);
     private delegate int CheckActive();
 
@@ -71,12 +83,13 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
         nuint length,
         Prompt prompt,
         CheckActive active,
-        Output output
+        Reply output
     );
 
-    internal ScsNative()
+    internal ScsNative(Action<PinSlot, ScsFeedback, byte>? report)
         : base(true)
     {
+        this.report = report;
         this.SetHandle(Open());
         if (this.IsInvalid)
         {
@@ -140,14 +153,26 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(length, input.Length);
         byte[]? response = null;
+        PinSlot? slot = null;
+        ScsFeedback feedback = ScsFeedback.None;
+        byte remaining = 0;
         var state = DispatchNative(
             this,
             input,
             (nuint)length,
             Ask,
             () => token.IsCancellationRequested ? 0 : 1,
-            (p, n) => response = Copy(p, n)
+            (p, n, status, retries) =>
+            {
+                response = Copy(p, n);
+                feedback = status;
+                remaining = retries;
+            }
         );
+        if (slot is PinSlot used && feedback != ScsFeedback.None)
+        {
+            this.report?.Invoke(used, feedback, remaining);
+        }
         return state switch
         {
             Assembly.Incomplete => null,
@@ -183,6 +208,7 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
                     return 0;
                 }
                 Marshal.Copy(pin, 0, target, pin.Length);
+                slot = data.Slot;
                 return (nuint)pin.Length;
             }
             catch (Exception)

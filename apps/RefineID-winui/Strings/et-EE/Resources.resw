@@ -616,13 +616,34 @@
     <value>Teine teenus kasutab SCS-i porti.</value>
   </data>
   <data name="ScsRemoveFailed" xml:space="preserve">
-    <value>SCS peatati. Kohaliku sertifikaadi või võtme eemaldamine nurjus.</value>
+    <value>Kohaliku sertifikaadi või võtme eemaldamine nurjus.</value>
   </data>
   <data name="ScsStartFailed" xml:space="preserve">
     <value>SCS-i käivitamine nurjus. Kontrolli kohalikku sertifikaati.</value>
   </data>
   <data name="ScsHandshake" xml:space="preserve">
-    <value>Kinnita allkirjastamise seanss</value>
+    <value>Kinnita seanss</value>
+  </data>
+  <data name="ScsReportedSite" xml:space="preserve">
+    <value>Teatatud veebisait · {site}</value>
+  </data>
+  <data name="ScsApprove" xml:space="preserve">
+    <value>Kinnita</value>
+  </data>
+  <data name="ScsInvalidPin" xml:space="preserve">
+    <value>Kontrolli PIN-koodi vormingut.</value>
+  </data>
+  <data name="ScsWrongPin" xml:space="preserve">
+    <value>Vale PIN-kood. Katseid jäänud · {count}</value>
+  </data>
+  <data name="ScsBlockedPin" xml:space="preserve">
+    <value>PIN-kood on lukustatud.</value>
+  </data>
+  <data name="ScsProtectedPin" xml:space="preserve">
+    <value>PIN-koodi ei saadetud. Katseid jäänud · {count}</value>
+  </data>
+  <data name="ScsPinUnavailable" xml:space="preserve">
+    <value>PIN-koodi kontrollimine nurjus. Kontrolli kaarti.</value>
   </data>
   <data name="ScsCmsSignature" xml:space="preserve">
     <value>Dokumendi allkirjastamine (CMS/PAdES)</value>

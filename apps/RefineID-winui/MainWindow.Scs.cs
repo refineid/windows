@@ -55,7 +55,7 @@ internal sealed partial class MainWindow
         this.RetryScsButton.Visibility = Visibility.Collapsed;
         this.ScsError.Visibility = Visibility.Collapsed;
         this.retryEnable = action != ScsAction.Disable;
-        bool configured = false;
+        bool configured = action == ScsAction.Disable;
         try
         {
             if (action == ScsAction.Disable)
@@ -63,6 +63,7 @@ internal sealed partial class MainWindow
                 var host = this.scs;
                 this.scs = null;
                 await ScsHost.DisableAsync(host).ConfigureAwait(true);
+                configured = false;
                 return;
             }
             configured = await Task.Run(() => ScsIdentity.Configured).ConfigureAwait(true);
@@ -102,7 +103,8 @@ internal sealed partial class MainWindow
                 ScsHost host = await Task.Run(() =>
                         ScsHost.Start(
                             configured ? ScsIdentity.Restore : ScsIdentity.Enable,
-                            this.RequestPinAsync
+                            this.RequestPinAsync,
+                            this.ReportPinFailure
                         )
                     )
                     .ConfigureAwait(true);
@@ -118,6 +120,17 @@ internal sealed partial class MainWindow
         }
         catch (Exception error)
         {
+            if (action == ScsAction.Disable)
+            {
+                try
+                {
+                    configured = ScsIdentity.Configured;
+                }
+                catch (Exception)
+                {
+                    // Keep the switch on if we cannot confirm the service is disabled.
+                }
+            }
             this.ScsFailure(
                 error is SocketException ? "ScsPortBusy"
                 : action == ScsAction.Disable ? "ScsRemoveFailed"
@@ -245,6 +258,50 @@ internal sealed partial class MainWindow
         return await result.Task.ConfigureAwait(false);
     }
 
+    private void ReportPinFailure(PinSlot slot, ScsFeedback status, byte remaining)
+    {
+        this.DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (this.closing)
+            {
+                return;
+            }
+            string message = status switch
+            {
+                ScsFeedback.Invalid => "ScsInvalidPin",
+                ScsFeedback.Wrong => "ScsWrongPin",
+                ScsFeedback.Blocked => "ScsBlockedPin",
+                ScsFeedback.Protected => "ScsProtectedPin",
+                _ => "ScsPinUnavailable",
+            };
+            var warning = new ContentDialog
+            {
+                XamlRoot = this.RootFrame.XamlRoot,
+                Title = slot == PinSlot.Pin1 ? "PIN1" : "PIN2",
+                Content = Strings
+                    .Get(message)
+                    .Replace(
+                        "{count}",
+                        remaining.ToString(System.Globalization.CultureInfo.CurrentCulture),
+                        StringComparison.Ordinal
+                    ),
+                CloseButtonText = Strings.Get("OkAction"),
+            };
+            try
+            {
+                await warning.ShowAsync();
+            }
+            catch (Exception error)
+                when (error
+                        is InvalidOperationException
+                            or System.Runtime.InteropServices.COMException
+                )
+            {
+                // Another dialog already owns this window.
+            }
+        });
+    }
+
     private async Task<byte[]?> ConsentAsync(ScsRequest request, CancellationToken token)
     {
         var pin = new PasswordBox
@@ -257,7 +314,9 @@ internal sealed partial class MainWindow
         body.Children.Add(
             new TextBlock
             {
-                Text = request.Origin,
+                Text = Strings
+                    .Get("ScsReportedSite")
+                    .Replace("{site}", request.Origin, StringComparison.Ordinal),
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
             }
@@ -269,8 +328,6 @@ internal sealed partial class MainWindow
             Title = Strings.Get(
                 request.Operation switch
                 {
-                    ScsOperation.Handshake when request.PinSlot == PinSlot.Pin1 =>
-                        "ScsAuthenticate",
                     ScsOperation.Handshake => "ScsHandshake",
                     ScsOperation.Authenticate => "ScsAuthenticate",
                     ScsOperation.Cms => "ScsCmsSignature",
@@ -279,7 +336,9 @@ internal sealed partial class MainWindow
             ),
             Content = body,
             PrimaryButtonText = Strings.Get(
-                request.PinSlot == PinSlot.Pin1 ? "ScsAuthenticate" : "ScsSign"
+                request.Operation == ScsOperation.Handshake ? "ScsApprove"
+                : request.PinSlot == PinSlot.Pin1 ? "ScsAuthenticate"
+                : "ScsSign"
             ),
             CloseButtonText = Strings.Get("CancelAction"),
             DefaultButton = ContentDialogButton.Close,

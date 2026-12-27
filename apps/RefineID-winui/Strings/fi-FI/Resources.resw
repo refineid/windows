@@ -616,13 +616,34 @@
     <value>Toinen palvelu käyttää SCS-porttia.</value>
   </data>
   <data name="ScsRemoveFailed" xml:space="preserve">
-    <value>SCS pysähtyi. Paikallisen varmenteen tai avaimen poisto epäonnistui.</value>
+    <value>Paikallisen varmenteen tai avaimen poisto epäonnistui.</value>
   </data>
   <data name="ScsStartFailed" xml:space="preserve">
     <value>SCS ei käynnistynyt. Tarkista paikallinen varmenne.</value>
   </data>
   <data name="ScsHandshake" xml:space="preserve">
-    <value>Hyväksy allekirjoitusistunto</value>
+    <value>Hyväksy istunto</value>
+  </data>
+  <data name="ScsReportedSite" xml:space="preserve">
+    <value>Ilmoitettu sivusto · {site}</value>
+  </data>
+  <data name="ScsApprove" xml:space="preserve">
+    <value>Hyväksy</value>
+  </data>
+  <data name="ScsInvalidPin" xml:space="preserve">
+    <value>Tarkista PIN-koodin muoto.</value>
+  </data>
+  <data name="ScsWrongPin" xml:space="preserve">
+    <value>Väärä PIN-koodi. Yrityksiä jäljellä · {count}</value>
+  </data>
+  <data name="ScsBlockedPin" xml:space="preserve">
+    <value>PIN-koodi on lukittu.</value>
+  </data>
+  <data name="ScsProtectedPin" xml:space="preserve">
+    <value>PIN-koodia ei lähetetty. Yrityksiä jäljellä · {count}</value>
+  </data>
+  <data name="ScsPinUnavailable" xml:space="preserve">
+    <value>PIN-koodia ei voitu tarkistaa. Tarkista kortti.</value>
   </data>
   <data name="ScsCmsSignature" xml:space="preserve">
     <value>Asiakirjan allekirjoitus (CMS/PAdES)</value>

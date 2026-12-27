@@ -7,11 +7,23 @@
 use std::{ffi::CString, panic::catch_unwind, time::SystemTime};
 
 use refineid_auth::{UnvalidatedSecret, credentials::PIN_MAX_LENGTH};
-use refineid_card_manager_core::scs::LocalService;
+use refineid_card_manager_core::scs::{LocalService, PinFailure};
 use refineid_scs::{SignOperation, SignPurpose, SignRequest, http, localhost, values};
 use zeroize::Zeroizing;
 
 type Output = extern "C" fn(*const u8, usize);
+type Reply = extern "C" fn(*const u8, usize, Feedback, u8);
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub enum Feedback {
+    None,
+    Invalid,
+    Wrong,
+    Blocked,
+    Protected,
+    Unavailable,
+}
 type Active = extern "C" fn() -> i32;
 type Prompt = extern "C" fn(*const Consent, *mut u8, usize) -> usize;
 const HEADER_END: &[u8] = b"\r\n\r\n";
@@ -125,7 +137,7 @@ fn process(
     bytes: &[u8],
     prompt: Prompt,
     active: Active,
-    output: Output,
+    output: Reply,
 ) -> Status {
     // The final TLS read can contain both the end of the header and body bytes.
     // Enforce the head limit even when the separator arrived in that read.
@@ -145,7 +157,7 @@ fn process(
     if exchange.request.host.is_none() || active() == 0 {
         return Status::Invalid;
     }
-    let response = manager.dispatch(
+    let (response, failure) = manager.dispatch(
         &exchange,
         |request: &SignRequest<'_>| consent(request, prompt),
         || active() != 0,
@@ -153,7 +165,15 @@ fn process(
     if active() == 0 {
         return Status::Invalid;
     }
-    emit(output, &response);
+    let (notice, remaining) = match failure {
+        None => (Feedback::None, 0),
+        Some(PinFailure::Invalid) => (Feedback::Invalid, 0),
+        Some(PinFailure::Wrong(n)) => (Feedback::Wrong, n.get()),
+        Some(PinFailure::Blocked) => (Feedback::Blocked, 0),
+        Some(PinFailure::Protected(n)) => (Feedback::Protected, n.get()),
+        Some(PinFailure::Unavailable) => (Feedback::Unavailable, 0),
+    };
+    output(response.as_ptr(), response.len(), notice, remaining);
     Status::Complete
 }
 
@@ -168,7 +188,7 @@ pub unsafe extern "C" fn refineid_scs_dispatch(
     length: usize,
     prompt: Option<Prompt>,
     active: Option<Active>,
-    output: Option<Output>,
+    output: Option<Reply>,
 ) -> Status {
     let (Some(prompt), Some(active), Some(output)) = (prompt, active, output) else {
         return Status::Invalid;
@@ -202,7 +222,7 @@ mod tests {
         0
     }
 
-    extern "C" fn record(_: *const u8, _: usize) {
+    extern "C" fn record(_: *const u8, _: usize, _: super::Feedback, _: u8) {
         CALLED.store(true, Ordering::Relaxed);
     }
 

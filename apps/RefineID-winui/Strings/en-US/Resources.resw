@@ -616,13 +616,34 @@
     <value>Another service is using the SCS port.</value>
   </data>
   <data name="ScsRemoveFailed" xml:space="preserve">
-    <value>SCS stopped. Couldn’t remove the local certificate or key.</value>
+    <value>Couldn’t remove the local certificate or key.</value>
   </data>
   <data name="ScsStartFailed" xml:space="preserve">
     <value>Couldn’t start SCS. Check the local certificate.</value>
   </data>
   <data name="ScsHandshake" xml:space="preserve">
-    <value>Approve a signing session</value>
+    <value>Approve session</value>
+  </data>
+  <data name="ScsReportedSite" xml:space="preserve">
+    <value>Reported site · {site}</value>
+  </data>
+  <data name="ScsApprove" xml:space="preserve">
+    <value>Approve</value>
+  </data>
+  <data name="ScsInvalidPin" xml:space="preserve">
+    <value>Check the PIN format.</value>
+  </data>
+  <data name="ScsWrongPin" xml:space="preserve">
+    <value>Incorrect PIN. Attempts left · {count}</value>
+  </data>
+  <data name="ScsBlockedPin" xml:space="preserve">
+    <value>PIN blocked.</value>
+  </data>
+  <data name="ScsProtectedPin" xml:space="preserve">
+    <value>PIN withheld. Attempts left · {count}</value>
+  </data>
+  <data name="ScsPinUnavailable" xml:space="preserve">
+    <value>Couldn’t verify the PIN. Check the card.</value>
   </data>
   <data name="ScsCmsSignature" xml:space="preserve">
     <value>Document signature (CMS/PAdES)</value>
