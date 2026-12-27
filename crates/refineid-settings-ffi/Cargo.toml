@@ -25,6 +25,7 @@ refineid-pkcs15.workspace = true
 refineid-windows-credential-store.workspace = true
 refineid-windows-driver-probe.workspace = true
 refineid-doc-sign.workspace = true
+refineid-rapp.workspace = true
 refineid-windows-doc-sign.workspace = true
 serde.workspace = true
 serde_json.workspace = true

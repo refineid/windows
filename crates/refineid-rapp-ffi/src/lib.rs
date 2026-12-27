@@ -205,6 +205,13 @@ struct AckDto {
 #[derive(Serialize)]
 struct CardReadDto {
     identity: IdentityDto,
+    target: PhoneSelectionDto,
+}
+
+#[derive(Serialize)]
+struct PhoneSelectionDto {
+    pair: [u8; refineid_rapp::PAIR_ID_SIZE],
+    authentication: [u8; refineid_rapp::CERTIFICATE_FINGERPRINT_SIZE],
 }
 
 #[derive(Serialize)]
@@ -341,7 +348,7 @@ pub extern "C" fn refineid_rapp_open_pairing() -> *mut c_char {
 /// Begin a pairing with the code the phone shows.
 ///
 /// Returns `{ handle }` immediately, or `invalid_code` when the input is not
-/// a six-character pairing code (RAPP v26.12.26 section 3.1). The background
+/// a six-character pairing code (RAPP v26.12.27 section 3.1). The background
 /// thread finds the phone in pairing mode, dials it, reads its offer, and
 /// runs the pairing handshake; the caller drives confirmation through
 /// [`refineid_rapp_poll_pairing`] and [`refineid_rapp_confirm_pairing`].
@@ -753,7 +760,13 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         person_id: identity.card_id,
     };
     Ok(IdentityRead {
-        card: CardReadDto { identity },
+        card: CardReadDto {
+            identity,
+            target: PhoneSelectionDto {
+                pair: *session.pair_id().as_bytes(),
+                authentication: *certificate.fingerprint.as_bytes(),
+            },
+        },
         session,
         certificate,
     })
@@ -1018,7 +1031,7 @@ fn hold_offering_session(
         }
         registry_entry_apply(handle_id, |shared| {
             shared.card = session.card_status();
-            shared.signing.live = session.signing_card();
+            shared.signing.live = session.document_candidate();
         });
         if store_checked.elapsed() >= std::time::Duration::from_millis(STORE_CHECK_INTERVAL_MS) {
             store_checked = std::time::Instant::now();

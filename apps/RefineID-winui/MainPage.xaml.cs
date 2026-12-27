@@ -437,7 +437,11 @@ internal sealed partial class MainPage : Page
             }
 
             this.ReleaseRemoteIdentity();
-            this.remoteIdentity = new RemoteIdentity(handle, reading.Identity.DisplayName);
+            this.remoteIdentity = new RemoteIdentity(
+                handle,
+                reading.Identity.DisplayName,
+                reading.Target
+            );
             this.StatusInfoBar.IsOpen = false;
             this.RefreshUi();
         }
@@ -1368,6 +1372,11 @@ internal sealed partial class MainPage : Page
         bool useLocalCard = signingCard is not null;
         string? boundReader = signingCard?.Reader;
         string? boundSerial = signingCard?.Serial;
+        PhoneSelection? phone = useLocalCard ? null : this.remoteIdentity?.Target;
+        if (!useLocalCard && phone is null)
+        {
+            return;
+        }
         ulong capturedRevision = this.batchRevision;
         DocumentFormat format = this.AllQueuedArePdfs()
             ? this.selectedFormat
@@ -1465,7 +1474,8 @@ internal sealed partial class MainPage : Page
                             enteredPinBytes,
                             string.Empty,
                             boundReader,
-                            boundSerial
+                            boundSerial,
+                            phone
                         )
                     )
                     .ConfigureAwait(true);
@@ -1493,7 +1503,8 @@ internal sealed partial class MainPage : Page
                                     enteredPinBytes,
                                     string.Empty,
                                     boundReader,
-                                    boundSerial
+                                    boundSerial,
+                                    phone
                                 )
                             )
                             .ConfigureAwait(true);
@@ -2128,6 +2139,7 @@ internal sealed partial class MainPage : Page
     private sealed record RemoteIdentity(
         ulong Handle,
         string DisplayName,
+        PhoneSelection Target,
         bool SigningAvailable = false
     );
 }

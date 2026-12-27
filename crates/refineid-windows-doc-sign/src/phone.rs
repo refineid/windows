@@ -45,7 +45,17 @@ pub enum SigningSource {
     /// all: the reader path reports what is missing.
     Reader,
     /// The card on the paired phone.
-    Phone(PairId),
+    Phone(PhoneTarget),
+}
+
+/// Selection captured before a signing request. The legacy desktop client
+/// selects a pairing only and cannot initiate a deferred presentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhoneTarget {
+    /// The requester must connect with this particular stored pairing.
+    pub pair_id: PairId,
+    /// The authentication leaf actually shown before choosing the document.
+    pub displayed: Option<refineid_rapp::CertificateFingerprint>,
 }
 
 /// Whether `record` is a pairing that signs documents: it serves and is
@@ -64,7 +74,10 @@ pub fn signs_documents(record: &PairingRecord) -> bool {
 #[must_use]
 pub const fn choose_source(card_in_reader: bool, signing_phone: Option<PairId>) -> SigningSource {
     match (card_in_reader, signing_phone) {
-        (false, Some(pair_id)) => SigningSource::Phone(pair_id),
+        (false, Some(pair_id)) => SigningSource::Phone(PhoneTarget {
+            pair_id,
+            displayed: None,
+        }),
         (true, _) | (false, None) => SigningSource::Reader,
     }
 }
@@ -132,8 +145,8 @@ impl core::error::Error for PhoneLinkError {}
 pub struct PairedPhoneLink {
     /// The requester over this computer's pairing store.
     requester: Requester<ProtectedPairingStore>,
-    /// The pairing the session serves.
-    pair_id: PairId,
+    /// The pairing and displayed identity the session serves.
+    target: PhoneTarget,
     /// The session, once opened.
     session: Option<Session<TcpFrameTransport>>,
 }
@@ -141,22 +154,22 @@ pub struct PairedPhoneLink {
 impl fmt::Debug for PairedPhoneLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PairedPhoneLink")
-            .field("pair_id", &self.pair_id)
+            .field("pair_id", &self.target.pair_id)
             .field("session_open", &self.session.is_some())
             .finish_non_exhaustive()
     }
 }
 
 impl PairedPhoneLink {
-    /// The link to the phone of `pair_id`.
+    /// The link to the selected phone.
     ///
     /// # Errors
     /// [`PhoneLinkError::Store`] when the pairing store cannot be opened.
-    pub fn open(pair_id: PairId) -> Result<Self, PhoneLinkError> {
+    pub fn open(target: PhoneTarget) -> Result<Self, PhoneLinkError> {
         let store = ProtectedPairingStore::load().map_err(PhoneLinkError::Store)?;
         Ok(Self {
             requester: Requester::new(RequesterConfig::this_computer(), store),
-            pair_id,
+            target,
             session: None,
         })
     }
@@ -167,7 +180,7 @@ impl PairedPhoneLink {
             let keys = self
                 .requester
                 .store()
-                .get(self.pair_id)
+                .get(self.target.pair_id)
                 .ok()
                 .and_then(PairingRecord::pair_record)
                 .ok_or(PhoneLinkError::NotPaired)?;
@@ -176,7 +189,7 @@ impl PairedPhoneLink {
                     .map_err(PhoneLinkError::Dial)?;
             let session = self
                 .requester
-                .connect(self.pair_id, transport)
+                .connect(self.target.pair_id, transport)
                 .map_err(PhoneLinkError::Session)?;
             self.session = Some(session);
         }
@@ -198,15 +211,19 @@ impl PhoneLink for PairedPhoneLink {
         let Some(session) = self.session.as_mut() else {
             return Err(PhoneLinkError::Session(SessionError::EngineFault));
         };
-        match self
-            .requester
-            .execute(
-                session,
-                operation,
-                refineid_rapp::DEFAULT_OPERATION_LIFETIME_MS,
-            )
-            .map_err(PhoneLinkError::Admission)?
-        {
+        let lifetime = refineid_rapp::DEFAULT_OPERATION_LIFETIME_MS;
+        let outcome = match (operation, self.target.displayed) {
+            (
+                CardOperation::ReadCertificate {
+                    kind: refineid_rapp::CertificateKind::Signature,
+                },
+                Some(expected),
+            ) => self
+                .requester
+                .read_document_certificate(session, lifetime, expected),
+            _ => self.requester.execute(session, operation, lifetime),
+        };
+        match outcome.map_err(PhoneLinkError::Admission)? {
             OperationOutcome::Completed(result) => Ok(result),
             ended => Err(PhoneLinkError::Ended(Box::new(ended))),
         }
@@ -324,11 +341,11 @@ const fn refusal_text(refusal: PhoneRefusal) -> &'static str {
     reason = "core's sign error carries its cause; a failed signing is rare and short-lived"
 )]
 pub fn sign(
-    pair_id: PairId,
+    target: PhoneTarget,
     documents: Vec<PhoneSignOptions>,
 ) -> Result<Vec<PhoneDocumentOutcome>, PhoneSignFailure> {
     crate::http::install();
-    let link = PairedPhoneLink::open(pair_id).map_err(|error| PhoneSignFailure {
+    let link = PairedPhoneLink::open(target).map_err(|error| PhoneSignFailure {
         kind: SignErrorKind::Phone(refusal_of(&error)),
         cause: Some(error),
     })?;
@@ -807,7 +824,13 @@ mod tests {
     #[test]
     fn a_card_in_a_reader_outranks_the_phone() {
         assert_eq!(choose_source(true, Some(PAIR)), SigningSource::Reader);
-        assert_eq!(choose_source(false, Some(PAIR)), SigningSource::Phone(PAIR));
+        assert_eq!(
+            choose_source(false, Some(PAIR)),
+            SigningSource::Phone(PhoneTarget {
+                pair_id: PAIR,
+                displayed: None
+            })
+        );
         assert_eq!(choose_source(false, None), SigningSource::Reader);
         assert_eq!(choose_source(true, None), SigningSource::Reader);
     }

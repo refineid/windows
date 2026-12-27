@@ -87,6 +87,9 @@ internal sealed class CardReading
 {
     [JsonPropertyName("identity")]
     public CardIdentity Identity { get; init; } = new();
+
+    [JsonPropertyName("target")]
+    public required PhoneSelection Target { get; init; }
 }
 
 /// <summary>The public identity fields from the card.</summary>

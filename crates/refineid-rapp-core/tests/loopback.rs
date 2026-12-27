@@ -667,6 +667,13 @@ fn signing_restrictions_reject_the_read_before_it_reaches_the_phone() {
             OperationOutcome::Rejected(ResultError::CardError)
         );
         assert_eq!(session.signing_card(), None);
+        assert_eq!(session.document_candidate(), None);
+        assert_eq!(
+            requester
+                .read_document_certificate(&mut session, OPERATION_LIFETIME_MS, card_fingerprint())
+                .unwrap(),
+            OperationOutcome::Rejected(ResultError::CardError)
+        );
         requester.disconnect(&mut session, CloseReason::UserDisconnect);
         assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
     }
@@ -696,6 +703,50 @@ fn a_queued_withdrawal_is_observed_before_sending_a_qualified_read() {
         OperationOutcome::Rejected(ResultError::CardError)
     );
     assert_eq!(session.signing_card(), None);
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+}
+
+#[test]
+fn deferred_read_needs_an_explicit_document_and_a_continuous_offer() {
+    let ready = signing_report(refineid_rapp::RappSigningAvailability::OnDemand);
+    let mut requester = test_requester();
+    let (pair_id, proxy_pairing) = paired(&mut requester, &[ProfileName::DocumentSigning]);
+    let (requester_transport, proxy_transport) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let proxy = std::thread::spawn(move || {
+        let mut session = proxy_accept_session_with_card(&proxy_pairing, proxy_transport, ready);
+        let request = session.receive_request();
+        session.send(&TypedMessage::OperationResult(
+            OperationResultMessage::completed(
+                request.operation_id,
+                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
+            ),
+        ));
+        session.receive_close()
+    });
+    let mut session = requester.connect(pair_id, requester_transport).unwrap();
+    assert_eq!(
+        requester
+            .execute(&mut session, &QUALIFIED_READ, OPERATION_LIFETIME_MS)
+            .unwrap(),
+        OperationOutcome::Rejected(ResultError::CardError)
+    );
+    assert_eq!(session.document_candidate(), Some(card_fingerprint()));
+    let other = CertificateFingerprint::of_certificate(b"other document");
+    assert_eq!(
+        requester
+            .read_document_certificate(&mut session, OPERATION_LIFETIME_MS, other)
+            .unwrap(),
+        OperationOutcome::Rejected(ResultError::CardError)
+    );
+    assert_eq!(session.signing_card(), None);
+    assert!(matches!(
+        requester
+            .read_document_certificate(&mut session, OPERATION_LIFETIME_MS, card_fingerprint())
+            .unwrap(),
+        OperationOutcome::Completed(_)
+    ));
+    assert_eq!(session.signing_card(), Some(card_fingerprint()));
     requester.disconnect(&mut session, CloseReason::UserDisconnect);
     assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
 }

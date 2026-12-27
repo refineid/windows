@@ -55,7 +55,10 @@ internal sealed class VerificationSummary
                 document.Verdict == VerificationVerdict.Valid
                     ? string.Join(" ", Notices(document))
                     : SummaryText(document.Lists, primary);
-            this.Signers = document.Signatures.Select(Section).ToArray();
+            bool numbered = document.Signatures.Any(row => row.Countersigns is not null);
+            this.Signers = document
+                .Signatures.Select((row, index) => Section(row, numbered ? index : null))
+                .ToArray();
             this.Evidence = DocumentFacts(document).ToArray();
         }
         else
@@ -107,18 +110,19 @@ internal sealed class VerificationSummary
                     or UnicodeCategory.Format
             )
             {
-                _ = name.Append(' ');
+                // A backslash cannot occur in a Windows file name.
+                _ = name.Append(CultureInfo.InvariantCulture, $"\\u{{{rune.Value:X}}}");
             }
             else
             {
                 _ = name.Append(rune.ToString());
             }
         }
-        return name.ToString().Trim();
+        return name.ToString();
     }
 
     private static string SignerName(string? value) =>
-        value is not null && DisplayName(value) is { Length: > 0 } name
+        value is not null && DisplayName(value).Trim() is { Length: > 0 } name
             ? name
             : Strings.Get("VerifyUnknownSigner");
 
@@ -188,9 +192,12 @@ internal sealed class VerificationSummary
         }
     }
 
-    private static SignerSection Section(SignatureEvidence row) =>
+    private static string NumberedSigner(int index, string? name) =>
+        string.Create(CultureInfo.CurrentCulture, $"#{index + 1} {SignerName(name)}");
+
+    private static SignerSection Section(SignatureEvidence row, int? number) =>
         new(
-            SignerName(row.Signer),
+            number is int index ? NumberedSigner(index, row.Signer) : SignerName(row.Signer),
             row.Assessment is JudgedSignature judged
                 ? VerdictText(judged.Verdict)
                 : Strings.Get("VerifyUnsupported"),
@@ -202,7 +209,10 @@ internal sealed class VerificationSummary
     {
         if (row.Countersigns is { } target)
         {
-            yield return new(Strings.Get("VerifyCountersigns"), SignerName(target.Signer));
+            yield return new(
+                Strings.Get("VerifyCountersigns"),
+                NumberedSigner(target.Index, target.Signer)
+            );
         }
         if (row.Assessment is not JudgedSignature signer)
         {

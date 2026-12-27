@@ -42,11 +42,13 @@ use refineid_pkcs15::ChipSerial;
 use refineid_windows_credential_store::{
     delete_can, read_can, read_can_for_serial, save_can_for_card,
 };
-use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, current_source};
+use refineid_windows_doc_sign::phone::{
+    PhoneTarget, SigningSource, card_in_a_reader, current_source,
+};
 use refineid_windows_doc_sign::sign::{DocumentSignError, DocumentSignRequest, sign};
 use refineid_windows_doc_sign::verify::verify_file;
 use refineid_windows_driver_probe::{self, LocalCardSupport};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// JSON-view of the probe result exposed to the `WinUI` apps.
@@ -498,6 +500,7 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
         unsafe {
             sign_documents_inner(
                 vec![input],
+                None,
                 format,
                 language,
                 pin,
@@ -508,6 +511,42 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
             )
         }
     })
+}
+
+/// Keep the original array ABI for local and legacy callers. `WinUI` sends
+/// the selected phone with the batch, never in the reader or PIN fields.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum SigningBatch {
+    Paths(Vec<String>),
+    Remote {
+        paths: Vec<String>,
+        target: PhoneSelection,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneSelection {
+    pair: [u8; refineid_rapp::PAIR_ID_SIZE],
+    authentication: [u8; refineid_rapp::CERTIFICATE_FINGERPRINT_SIZE],
+}
+
+impl SigningBatch {
+    fn into_parts(self) -> (Vec<String>, Option<PhoneTarget>) {
+        match self {
+            Self::Paths(paths) => (paths, None),
+            Self::Remote { paths, target } => (
+                paths,
+                Some(PhoneTarget {
+                    pair_id: refineid_rapp::PairId::from_array(target.pair),
+                    displayed: Some(refineid_rapp::CertificateFingerprint::from_array(
+                        target.authentication,
+                    )),
+                }),
+            ),
+        }
+    }
 }
 
 /// Sign one or more documents with the card's qualified signature key,
@@ -541,9 +580,9 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
         // SAFETY: Every pointer is validated and copied before use.
         let raw_paths =
             unsafe { copy_utf8(paths_json, paths_json_length, MAX_PATHS_JSON_BYTES, "paths") }?;
-        let path_strings: Vec<String> = serde_json::from_str(&raw_paths).map_err(|_| {
-            ApiFailure::new("invalid_paths", "Document paths must be a JSON array.")
-        })?;
+        let (path_strings, phone) = serde_json::from_str::<SigningBatch>(&raw_paths)
+            .map_err(|_| ApiFailure::new("invalid_paths", "Invalid document selection."))?
+            .into_parts();
         if path_strings.is_empty() {
             return Err(ApiFailure::new(
                 "empty_input",
@@ -590,6 +629,7 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
         unsafe {
             sign_documents_inner(
                 paths,
+                phone,
                 format,
                 language,
                 pin,
@@ -613,6 +653,7 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
 )]
 unsafe fn sign_documents_inner(
     mut paths: Vec<PathBuf>,
+    phone: Option<PhoneTarget>,
     format: Format,
     language: u16,
     pin: *const u8,
@@ -633,10 +674,19 @@ unsafe fn sign_documents_inner(
             "A PDF signature needs a .pdf file; other files go into a container.",
         ));
     }
-    let source = if reader_filter.is_some() || expected_serial.is_some() {
-        SigningSource::Reader
-    } else {
-        current_source()
+    let source = match (
+        phone,
+        reader_filter.is_some() || expected_serial.is_some() || pin_length != 0,
+    ) {
+        (Some(_), true) => {
+            return Err(ApiFailure::new(
+                "invalid_source",
+                "Conflicting card selections.",
+            ));
+        }
+        (Some(target), false) => SigningSource::Phone(target),
+        (None, true) => SigningSource::Reader,
+        (None, false) => current_source(),
     };
     let pin = match source {
         SigningSource::Reader if pin_length > 0 => {
@@ -1477,6 +1527,25 @@ mod tests {
     use refineid_card_manager_core::card_pin::PinManageSlot;
     use refineid_doc_sign::document::Format;
     use std::path::Path;
+
+    #[test]
+    fn phone_batches_preserve_the_displayed_identity_and_reject_bad_widths() {
+        let pair = [0_u8; refineid_rapp::PAIR_ID_SIZE];
+        let card = refineid_rapp::CertificateFingerprint::of_certificate(b"test identity");
+        let mut batch = serde_json::json!({
+            "paths": ["sample.pdf"],
+            "target": {"pair": pair, "authentication": card.as_bytes()}
+        });
+        let (paths, target) = serde_json::from_value::<super::SigningBatch>(batch.clone())
+            .expect("displayed document")
+            .into_parts();
+        assert_eq!(paths, ["sample.pdf"]);
+        let selected = target.expect("phone");
+        assert_eq!(selected.pair_id.as_bytes(), &pair);
+        assert_eq!(selected.displayed, Some(card));
+        batch["target"]["authentication"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<super::SigningBatch>(batch).is_err());
+    }
 
     /// Wire value outside the defined PIN slot range (`1..=2`).
     const INVALID_SLOT: u8 = 3;

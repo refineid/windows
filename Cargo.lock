@@ -980,6 +980,7 @@ dependencies = [
  "refineid-doc-sign",
  "refineid-pace",
  "refineid-pkcs15",
+ "refineid-rapp",
  "refineid-windows-credential-store",
  "refineid-windows-doc-sign",
  "refineid-windows-driver-probe",

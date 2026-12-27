@@ -265,13 +265,13 @@ fn sign_unreported(
     );
     document.additional_inputs = request.additional_inputs;
     let outcome = match source {
-        SigningSource::Phone(pair_id) => {
+        SigningSource::Phone(target) => {
             // The phone takes PIN 2 itself; a PIN typed here is dropped
             // unused and zeroized.
             drop(pin);
             drop(request.can);
             let mut outcomes = crate::phone::sign(
-                pair_id,
+                target,
                 vec![PhoneSignOptions {
                     input: request.input,
                     output,
@@ -451,9 +451,15 @@ mod tests {
                 can: None,
                 expected_serial,
             };
-            let error = sign_unreported(SigningSource::Phone(pair_id), request, None, |_| {
-                panic!("a locally bound phone request reached signing setup")
-            })
+            let error = sign_unreported(
+                SigningSource::Phone(crate::phone::PhoneTarget {
+                    pair_id,
+                    displayed: None,
+                }),
+                request,
+                None,
+                |_| panic!("a locally bound phone request reached signing setup"),
+            )
             .expect_err("local binding must not fall through to phone signing");
             assert!(matches!(error, DocumentSignError::LocalBindingOnPhone));
         }

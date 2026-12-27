@@ -59,8 +59,26 @@ internal sealed record VerifiedDocument(
         }
 
         bool hasDocumentSignature = false;
-        foreach (SignatureEvidence row in Signatures)
+        for (int index = 0; index < Signatures.Length; index++)
         {
+            SignatureEvidence row = Signatures[index];
+            if (
+                row.Countersigns is { } target
+                && (
+                    target.Index < 0
+                    || target.Index >= Signatures.Length
+                    || target.Index == index
+                    || !string.Equals(
+                        Signatures[target.Index].Signer,
+                        target.Signer,
+                        StringComparison.Ordinal
+                    )
+                )
+            )
+            {
+                throw new JsonException();
+            }
+
             if (
                 row.Assessment is JudgedSignature signer
                 && signer.Verdict == VerificationVerdict.Valid
@@ -110,7 +128,7 @@ internal sealed record SignatureEvidence(
     SignatureAssessment Assessment
 );
 
-internal sealed record CounterTarget(string? Signer);
+internal sealed record CounterTarget(int Index, string? Signer);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(UnsupportedSignature), "Unsupported")]

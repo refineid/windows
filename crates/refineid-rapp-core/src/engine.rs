@@ -565,6 +565,24 @@ impl<Transport: FrameTransport> Session<Transport> {
         self.card.status()
     }
 
+    /// A phone that can serve a user-selected document. This never reads
+    /// the qualified leaf or permits signing before the read succeeds.
+    #[must_use]
+    pub fn document_candidate(&self) -> Option<refineid_rapp::CertificateFingerprint> {
+        use refineid_rapp::RappSigningAvailability::{Available, OnDemand};
+        if self.end.is_some()
+            || !self
+                .granted_profiles
+                .contains(&ProfileName::DocumentSigning)
+        {
+            return None;
+        }
+        match self.card_status()?.card {
+            CardPresence::Present(id, Available | OnDemand) => Some(id),
+            CardPresence::Present(..) | CardPresence::Absent => None,
+        }
+    }
+
     /// The current phone signing offer, independent of any retained browser
     /// identity. The session must also have the document-signing grant.
     #[must_use]
@@ -1585,7 +1603,7 @@ impl<Store: PairingStore> Requester<Store> {
         expires_after_ms: u64,
         observe: &mut dyn FnMut(ProgressEvent),
     ) -> Result<OperationOutcome, AdmissionError> {
-        let outcome = self.run_operation(session, operation, expires_after_ms, observe);
+        let outcome = self.run_operation(session, operation, expires_after_ms, observe, None);
         match &outcome {
             Ok(OperationOutcome::Completed(_)) => {}
             Ok(ended) => {
@@ -1608,13 +1626,36 @@ impl<Store: PairingStore> Requester<Store> {
         outcome
     }
 
-    /// [`Self::execute_observed`], unreported.
+    /// Fetch the signing leaf after the user has chosen a document.
+    /// The phone may ask the user to present the card on this path only.
+    ///
+    /// # Errors
+    /// Returns an admission error under the same conditions as [`Self::execute`].
+    pub fn read_document_certificate<Transport: FrameTransport>(
+        &mut self,
+        session: &mut Session<Transport>,
+        expires_after_ms: u64,
+        expected: refineid_rapp::CertificateFingerprint,
+    ) -> Result<OperationOutcome, AdmissionError> {
+        self.run_operation(
+            session,
+            &CardOperation::ReadCertificate {
+                kind: refineid_rapp::CertificateKind::Signature,
+            },
+            expires_after_ms,
+            &mut |_| {},
+            Some(expected),
+        )
+    }
+
+    /// Admit after draining queued card reports, then bind the reply to that offer.
     fn run_operation<Transport: FrameTransport>(
         &mut self,
         session: &mut Session<Transport>,
         operation: &CardOperation,
         expires_after_ms: u64,
         observe: &mut dyn FnMut(ProgressEvent),
+        document: Option<refineid_rapp::CertificateFingerprint>,
     ) -> Result<OperationOutcome, AdmissionError> {
         self.close_if_withdrawn(session);
         if session.end.is_some() {
@@ -1636,7 +1677,14 @@ impl<Store: PairingStore> Requester<Store> {
             operation.clone(),
         )
         .map_err(AdmissionError::Operation)?;
-        let Some(binding) = session.card.begin(&request) else {
+        let binding = match document {
+            Some(expected) if session.document_candidate() == Some(expected) => {
+                session.card.begin_document_read(&request)
+            }
+            Some(_) => None,
+            None => session.card.begin(&request),
+        };
+        let Some(binding) = binding else {
             return Ok(OperationOutcome::Rejected(ResultError::CardError));
         };
         let message = session

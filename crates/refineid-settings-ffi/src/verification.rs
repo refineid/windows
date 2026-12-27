@@ -171,6 +171,7 @@ struct Signature {
 
 #[derive(Serialize)]
 struct CounterTarget {
+    index: usize,
     signer: Option<String>,
 }
 
@@ -186,6 +187,7 @@ impl Signature {
         Self {
             signer: name(row),
             countersigns: row.counter_signs().map(|index| CounterTarget {
+                index,
                 signer: rows.get(index).and_then(name),
             }),
             assessment: match row.outcome() {
