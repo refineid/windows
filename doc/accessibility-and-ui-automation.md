@@ -60,7 +60,7 @@ a task passed from a screenshot or a successful Store validation.
 | --- | --- |
 | Pair a phone | Hear the label and automatic start instruction on entry. Type, paste, select and correct a code. Check the error is announced once. Reach Cancel, dismiss with Escape and check focus returns to the opener. Exercise discovery failure and success. |
 | Use a card | Identify the active document and reader. Check insertion, removal, retry warnings, secure PIN and CAN entry, reveal controls and cancellation. Never record secrets. |
-| Verify files | Add one file and a batch. Read the verdict, signer, level and renewal date independently of color. Expand each signer and return to the queue. |
+| Verify files | Add one file and a batch. Check the file, verdict and any reason before opening details. Use the keyboard to expand and collapse each file independently. Read the signer, level and renewal date and return to the queue. |
 | Sign a sample | Identify the exact document and intended operation. Check approval, refusal, cancellation and output status. |
 | Manage drivers | Reach setup, download status, error and retry without a mouse. Repeat with notifications disabled. |
 

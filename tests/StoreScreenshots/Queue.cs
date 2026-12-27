@@ -18,7 +18,7 @@ internal sealed partial class CaptureApp
         var list = (ItemsControl)page.FindName("DocumentPileList");
         var names = example.Documents;
         const int chosen = 1;
-        var remove = RowButton(list.ContainerFromIndex(chosen));
+        var remove = RowControl<Button>(list.ContainerFromIndex(chosen));
         var peer = FrameworkElementAutomationPeer.CreatePeerForElement(remove);
         if (
             !peer.GetName().Contains(names[chosen], StringComparison.Ordinal)
@@ -40,7 +40,7 @@ internal sealed partial class CaptureApp
         }
         foreach (var (index, name) in remaining.Index())
         {
-            var button = RowButton(list.ContainerFromIndex(index));
+            var button = RowControl<Button>(list.ContainerFromIndex(index));
             if (
                 !FrameworkElementAutomationPeer
                     .CreatePeerForElement(button)
@@ -53,12 +53,13 @@ internal sealed partial class CaptureApp
         }
     }
 
-    private static Button RowButton(DependencyObject row)
+    private static T RowControl<T>(DependencyObject row)
+        where T : Control
     {
-        static Button? Find(DependencyObject element)
+        static T? Find(DependencyObject element)
         {
-            if (element is Button button)
-                return button;
+            if (element is T control)
+                return control;
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
             {
                 if (Find(VisualTreeHelper.GetChild(element, i)) is { } child)
@@ -66,6 +67,6 @@ internal sealed partial class CaptureApp
             }
             return null;
         }
-        return Find(row) ?? throw new InvalidDataException("Missing remove button");
+        return Find(row) ?? throw new InvalidDataException("Missing row control");
     }
 }

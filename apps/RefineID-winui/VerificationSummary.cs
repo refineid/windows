@@ -12,21 +12,50 @@ internal sealed record VerificationFact(string Label, string Value);
 internal sealed record SignerSection(
     string Name,
     string Verdict,
-    bool Expanded,
-    IReadOnlyList<VerificationFact> Facts
-);
+    IReadOnlyList<VerificationFact> Facts,
+    IReadOnlyList<VerificationFact> Times
+)
+{
+    public bool HasTimes => this.Times.Count != 0;
+}
 
 internal sealed class VerificationSummary
 {
-    internal VerificationSummary(VerifiedFile file, bool expand)
+    internal VerificationSummary(VerifiedFile file)
     {
         this.Name = DisplayName(file.Name);
         if (file.Report is VerifiedDocument document)
         {
             this.Result = document.Verdict;
-            this.Verdict = VerdictText(document.Verdict);
-            this.Explanation = SummaryText(document);
-            this.Signers = document.Signatures.Select(row => Section(row, expand)).ToArray();
+            var primary = document
+                .Signatures.Where(row => row.Countersigns is null)
+                .Select(row => row.Assessment)
+                .ToArray();
+            // An unsupported profile can block the whole file without proving
+            // that a signature is bad. Reserve the cross for a judged failure.
+            this.ShowError =
+                document.Verdict == VerificationVerdict.NotValid
+                && primary.Any(row =>
+                    row is JudgedSignature { Verdict: VerificationVerdict.NotValid }
+                );
+            this.Verdict = Strings.Get(
+                document.Verdict switch
+                {
+                    VerificationVerdict.Valid => primary.Length == 1
+                        ? "VerifyComplete"
+                        : "VerifyAllValid",
+                    _ when primary.Length == 0 => "VerifyNoSignature",
+                    _ when this.ShowError => primary.Length == 1
+                        ? "VerifyInvalid"
+                        : "VerifyOneInvalid",
+                    _ => primary.Length == 1 ? "VerifyUnconfirmed" : "VerifyNotAllConfirmed",
+                }
+            );
+            this.Explanation =
+                document.Verdict == VerificationVerdict.Valid
+                    ? string.Join(" ", Notices(document))
+                    : SummaryText(document.Lists, primary);
+            this.Signers = document.Signatures.Select(Section).ToArray();
             this.Evidence = DocumentFacts(document).ToArray();
         }
         else
@@ -48,6 +77,13 @@ internal sealed class VerificationSummary
     public IReadOnlyList<SignerSection> Signers { get; } = [];
     public IReadOnlyList<VerificationFact> Evidence { get; } = [];
     internal VerificationVerdict? Result { get; }
+
+    public bool HasDetails => this.Result.HasValue;
+    public bool IsMessage => !this.HasDetails;
+    public bool HasExplanation => this.Explanation.Length != 0;
+    public bool ShowError { get; }
+    public bool ShowCheck => this.Result == VerificationVerdict.Valid && !this.HasExplanation;
+    public string AccessibleName => $"{this.Name}, {this.Verdict} {this.Explanation}".TrimEnd();
 
     private static string VerdictText(VerificationVerdict verdict) =>
         verdict switch
@@ -88,15 +124,11 @@ internal sealed class VerificationSummary
 
     // Only the primary signatures decide the document verdict. The summary
     // selects an explanation for that verdict, never a new aggregate result.
-    private static string SummaryText(VerifiedDocument document)
+    private static string SummaryText(ListEvidence lists, SignatureAssessment[] primary)
     {
-        var primary = document
-            .Signatures.Where(row => row.Countersigns is null)
-            .Select(row => row.Assessment)
-            .ToArray();
-        if (document.Verdict == VerificationVerdict.Valid)
+        if (primary.Length == 0)
         {
-            return Strings.Get("VerifyComplete");
+            return string.Empty;
         }
 
         if (primary.Any(row => row is JudgedSignature { Content: not SignedContent.Intact }))
@@ -115,11 +147,11 @@ internal sealed class VerificationSummary
         {
             return Strings.Get("VerifyUnsupportedSignature");
         }
-        if (document.Lists is StaleLists)
+        if (lists is StaleLists)
         {
             return Strings.Get("TrustedListsStaleWarning");
         }
-        if (document.Lists is UnavailableLists)
+        if (lists is UnavailableLists)
         {
             return Strings.Get("VerifyMissingLists");
         }
@@ -135,14 +167,35 @@ internal sealed class VerificationSummary
         };
     }
 
-    private static SignerSection Section(SignatureEvidence row, bool expand) =>
+    private static IEnumerable<string> Notices(VerifiedDocument document)
+    {
+        if (
+            document.Signatures.Any(row =>
+                row.Countersigns is not null
+                && row.Assessment is not JudgedSignature { Verdict: VerificationVerdict.Valid }
+            )
+        )
+        {
+            yield return Strings.Get("VerifyCounterProblem");
+        }
+        if (
+            document.Signatures.Any(row =>
+                row.Assessment is JudgedSignature { Preservation: RenewalDue }
+            )
+        )
+        {
+            yield return Strings.Get("VerifyArchiveDue");
+        }
+    }
+
+    private static SignerSection Section(SignatureEvidence row) =>
         new(
             SignerName(row.Signer),
             row.Assessment is JudgedSignature judged
                 ? VerdictText(judged.Verdict)
                 : Strings.Get("VerifyUnsupported"),
-            expand,
-            SignerFacts(row).ToArray()
+            SignerFacts(row).ToArray(),
+            row.Assessment is JudgedSignature signer ? TimeFacts(signer).ToArray() : []
         );
 
     private static IEnumerable<VerificationFact> SignerFacts(SignatureEvidence row)
@@ -195,7 +248,10 @@ internal sealed class VerificationSummary
                 _ => Strings.Get("VerifyNoEvidence"),
             }
         );
+    }
 
+    private static IEnumerable<VerificationFact> TimeFacts(JudgedSignature signer)
+    {
         if (signer.Proven is { } proven)
         {
             yield return new(Strings.Get("VerifyProven"), Time(proven));

@@ -442,7 +442,34 @@
     <value>Varmenteen sulkutilaa ei voitu vahvistaa.</value>
   </data>
   <data name="VerifyComplete" xml:space="preserve">
-    <value>Allekirjoitettu sisältö ja allekirjoittajan varmenne on vahvistettu.</value>
+    <value>Allekirjoitus on kelvollinen</value>
+  </data>
+  <data name="VerifyAllValid" xml:space="preserve">
+    <value>Asiakirjan allekirjoitukset ovat kelvollisia</value>
+  </data>
+  <data name="VerifyCounterProblem" xml:space="preserve">
+    <value>Vasta-allekirjoitusta ei voitu vahvistaa.</value>
+  </data>
+  <data name="VerifyArchiveDue" xml:space="preserve">
+    <value>Arkistoaikaleima on uusittava.</value>
+  </data>
+  <data name="VerifyInvalid" xml:space="preserve">
+    <value>Allekirjoitus on virheellinen</value>
+  </data>
+  <data name="VerifyOneInvalid" xml:space="preserve">
+    <value>Ainakin yksi allekirjoitus on virheellinen</value>
+  </data>
+  <data name="VerifyUnconfirmed" xml:space="preserve">
+    <value>Allekirjoitusta ei voitu varmistaa</value>
+  </data>
+  <data name="VerifyNotAllConfirmed" xml:space="preserve">
+    <value>Kaikkia allekirjoituksia ei voitu varmistaa</value>
+  </data>
+  <data name="VerificationTimes.Text" xml:space="preserve">
+    <value>Aika ja arkistointi</value>
+  </data>
+  <data name="VerificationDocument.Text" xml:space="preserve">
+    <value>Asiakirja</value>
   </data>
   <data name="VerifyMultiple" xml:space="preserve">
     <value>Katso kunkin allekirjoituksen tarkastustiedot.</value>

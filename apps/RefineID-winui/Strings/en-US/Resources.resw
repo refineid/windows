@@ -442,7 +442,34 @@
     <value>The certificate’s revocation status could not be confirmed.</value>
   </data>
   <data name="VerifyComplete" xml:space="preserve">
-    <value>The signed content and the signer’s certificate were verified.</value>
+    <value>The signature is valid</value>
+  </data>
+  <data name="VerifyAllValid" xml:space="preserve">
+    <value>The document signatures are valid</value>
+  </data>
+  <data name="VerifyCounterProblem" xml:space="preserve">
+    <value>A countersignature could not be verified.</value>
+  </data>
+  <data name="VerifyArchiveDue" xml:space="preserve">
+    <value>The archive timestamp is due for renewal.</value>
+  </data>
+  <data name="VerifyInvalid" xml:space="preserve">
+    <value>The signature is invalid</value>
+  </data>
+  <data name="VerifyOneInvalid" xml:space="preserve">
+    <value>At least one signature is invalid</value>
+  </data>
+  <data name="VerifyUnconfirmed" xml:space="preserve">
+    <value>The signature could not be verified</value>
+  </data>
+  <data name="VerifyNotAllConfirmed" xml:space="preserve">
+    <value>Some signatures could not be verified</value>
+  </data>
+  <data name="VerificationTimes.Text" xml:space="preserve">
+    <value>Time and archiving</value>
+  </data>
+  <data name="VerificationDocument.Text" xml:space="preserve">
+    <value>Document</value>
   </data>
   <data name="VerifyMultiple" xml:space="preserve">
     <value>See the checks for each signature.</value>

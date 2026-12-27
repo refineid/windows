@@ -442,7 +442,34 @@
     <value>Sertifikaadi kehtivusolekut ei saanud kinnitada.</value>
   </data>
   <data name="VerifyComplete" xml:space="preserve">
-    <value>Allkirjastatud sisu ja allkirjastaja sertifikaat on kontrollitud.</value>
+    <value>Allkiri on kehtiv</value>
+  </data>
+  <data name="VerifyAllValid" xml:space="preserve">
+    <value>Dokumendi allkirjad on kehtivad</value>
+  </data>
+  <data name="VerifyCounterProblem" xml:space="preserve">
+    <value>Vastuallkirja ei saanud kinnitada.</value>
+  </data>
+  <data name="VerifyArchiveDue" xml:space="preserve">
+    <value>Arhiiviajatemplit tuleb uuendada.</value>
+  </data>
+  <data name="VerifyInvalid" xml:space="preserve">
+    <value>Allkiri on kehtetu</value>
+  </data>
+  <data name="VerifyOneInvalid" xml:space="preserve">
+    <value>Vähemalt üks allkiri on kehtetu</value>
+  </data>
+  <data name="VerifyUnconfirmed" xml:space="preserve">
+    <value>Allkirja kehtivust ei saanud kinnitada</value>
+  </data>
+  <data name="VerifyNotAllConfirmed" xml:space="preserve">
+    <value>Kõigi allkirjade kehtivust ei saanud kinnitada</value>
+  </data>
+  <data name="VerificationTimes.Text" xml:space="preserve">
+    <value>Aeg ja arhiveerimine</value>
+  </data>
+  <data name="VerificationDocument.Text" xml:space="preserve">
+    <value>Dokument</value>
   </data>
   <data name="VerifyMultiple" xml:space="preserve">
     <value>Vaata iga allkirja kontrolli tulemusi.</value>

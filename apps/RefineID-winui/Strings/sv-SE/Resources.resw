@@ -442,7 +442,34 @@
     <value>Certifikatets spärrstatus kunde inte bekräftas.</value>
   </data>
   <data name="VerifyComplete" xml:space="preserve">
-    <value>Det undertecknade innehållet och undertecknarens certifikat har verifierats.</value>
+    <value>Underskriften är giltig</value>
+  </data>
+  <data name="VerifyAllValid" xml:space="preserve">
+    <value>Dokumentets underskrifter är giltiga</value>
+  </data>
+  <data name="VerifyCounterProblem" xml:space="preserve">
+    <value>En motunderskrift kunde inte verifieras.</value>
+  </data>
+  <data name="VerifyArchiveDue" xml:space="preserve">
+    <value>Arkivtidsstämpeln behöver förnyas.</value>
+  </data>
+  <data name="VerifyInvalid" xml:space="preserve">
+    <value>Underskriften är ogiltig</value>
+  </data>
+  <data name="VerifyOneInvalid" xml:space="preserve">
+    <value>Minst en underskrift är ogiltig</value>
+  </data>
+  <data name="VerifyUnconfirmed" xml:space="preserve">
+    <value>Underskriften kunde inte verifieras</value>
+  </data>
+  <data name="VerifyNotAllConfirmed" xml:space="preserve">
+    <value>Alla underskrifter kunde inte verifieras</value>
+  </data>
+  <data name="VerificationTimes.Text" xml:space="preserve">
+    <value>Tid och arkivering</value>
+  </data>
+  <data name="VerificationDocument.Text" xml:space="preserve">
+    <value>Dokument</value>
   </data>
   <data name="VerifyMultiple" xml:space="preserve">
     <value>Se kontrollen för varje underskrift.</value>

@@ -30,83 +30,110 @@
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="SignerTemplate" x:DataType="local:SignerSection">
-            <Expander
-                Margin="0,4,0,0"
-                HorizontalAlignment="Stretch"
-                HorizontalContentAlignment="Stretch"
-                AutomationProperties.Name="{x:Bind Name}"
-                IsExpanded="{x:Bind Expanded, Mode=OneTime}"
-            >
-                <Expander.Header>
-                    <Grid Padding="0,6" ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <SymbolIcon Symbol="Contact" />
-                        <StackPanel Grid.Column="1">
-                            <TextBlock
-                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                                Text="{x:Bind Name}"
-                                TextWrapping="Wrap"
-                            />
-                            <TextBlock
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="{x:Bind Verdict}"
-                                TextWrapping="Wrap"
-                            />
-                        </StackPanel>
-                    </Grid>
-                </Expander.Header>
+            <StackPanel Margin="0,0,0,12">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level3"
+                    IsTextSelectionEnabled="True"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind Name}"
+                    TextWrapping="Wrap"
+                />
+                <TextBlock Text="{x:Bind Verdict}" TextWrapping="Wrap" />
                 <ItemsControl
                     ItemTemplate="{StaticResource FactTemplate}"
                     ItemsSource="{x:Bind Facts}"
                 />
-            </Expander>
+                <TextBlock
+                    x:Uid="VerificationTimes"
+                    Margin="0,12,0,4"
+                    AutomationProperties.HeadingLevel="Level4"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind HasTimes}"
+                />
+                <ItemsControl
+                    ItemTemplate="{StaticResource FactTemplate}"
+                    ItemsSource="{x:Bind Times}"
+                />
+            </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="DocumentTemplate" x:DataType="local:VerificationSummary">
             <StackPanel Margin="0,0,0,16">
-                <Grid Padding="0,2,0,6" ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock
-                        AutomationProperties.HeadingLevel="Level2"
-                        IsTextSelectionEnabled="True"
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="{x:Bind Name}"
-                        TextWrapping="Wrap"
-                    />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                        <SymbolIcon
-                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                            Symbol="Cancel"
-                            Visibility="{x:Bind local:VerificationPage.ErrorVisibility(Result)}"
-                        />
-                        <SymbolIcon
-                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                            Symbol="Accept"
-                            Visibility="{x:Bind local:VerificationPage.SuccessVisibility(Result)}"
+                <TextBlock
+                    Margin="0,0,0,6"
+                    AutomationProperties.HeadingLevel="Level2"
+                    IsTextSelectionEnabled="True"
+                    Text="{x:Bind Name}"
+                    TextWrapping="Wrap"
+                />
+                <TextBlock
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind Verdict}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind IsMessage}"
+                />
+                <Expander
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    AutomationProperties.Name="{x:Bind AccessibleName}"
+                    Visibility="{x:Bind HasDetails}"
+                >
+                    <Expander.Header>
+                        <Grid Padding="0,8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <SymbolIcon
+                                Margin="0,0,10,0"
+                                Symbol="Accept"
+                                Visibility="{x:Bind ShowCheck}"
+                            />
+                            <SymbolIcon
+                                Margin="0,0,10,0"
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                Symbol="Cancel"
+                                Visibility="{x:Bind ShowError}"
+                            />
+                            <TextBlock
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind Verdict}"
+                                TextWrapping="Wrap"
+                            />
+                            <TextBlock
+                                Grid.Column="1"
+                                Grid.Row="1"
+                                Margin="0,3,0,0"
+                                Text="{x:Bind Explanation}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind HasExplanation}"
+                            />
+                        </Grid>
+                    </Expander.Header>
+                    <StackPanel>
+                        <ItemsControl
+                            ItemTemplate="{StaticResource SignerTemplate}"
+                            ItemsSource="{x:Bind Signers}"
                         />
                         <TextBlock
-                            VerticalAlignment="Center"
+                            x:Uid="VerificationDocument"
+                            Margin="0,0,0,4"
+                            AutomationProperties.HeadingLevel="Level3"
                             Style="{StaticResource BodyStrongTextBlockStyle}"
-                            Text="{x:Bind Verdict}"
+                            TextWrapping="Wrap"
+                        />
+                        <ItemsControl
+                            ItemTemplate="{StaticResource FactTemplate}"
+                            ItemsSource="{x:Bind Evidence}"
                         />
                     </StackPanel>
-                </Grid>
-                <TextBlock Margin="0,0,0,6" Text="{x:Bind Explanation}" TextWrapping="Wrap" />
-                <ItemsControl
-                    ItemTemplate="{StaticResource SignerTemplate}"
-                    ItemsSource="{x:Bind Signers}"
-                />
-                <ItemsControl
-                    Margin="0,3,0,0"
-                    ItemTemplate="{StaticResource FactTemplate}"
-                    ItemsSource="{x:Bind Evidence}"
-                />
+                </Expander>
             </StackPanel>
         </DataTemplate>
     </Page.Resources>

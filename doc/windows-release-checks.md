@@ -10,15 +10,17 @@ Keep cardholder data and credentials out of the evidence.
 
 1. Open RefineID without a reader or phone. Select the
    [original PDF](verification/RefineID-original.pdf) with **Choose…**,
-   then press **Verify…**. Expect **Not confirmed**. The quantity is 12.
+   then press **Verify…**. Expect **The signature could not be verified**.
+   The quantity is 12.
    The signature covers the content, but its self-signed sample certificate has no trusted issuer.
 2. Go back, clear the selection and verify the
-   [modified PDF](verification/RefineID-modified.pdf). Expect **Invalid**.
+   [modified PDF](verification/RefineID-modified.pdf). Expect
+   **The signature is invalid**.
    One signed digit changed the quantity from 12 to 17.
    The report flags changed content. The signature value itself still
    matches the signer’s key. Leave the trust stores untouched.
 3. Go back, add the original and verify the batch. Both results should be
-   visible in the compact window. Expand each signer. The two content
+   visible in the compact window. Expand each file. The two content
    checks differ even though both certificate paths are unverified.
    Back restores the queue. Remove one file and verify again to check
    that no previous result remains.
@@ -70,19 +72,31 @@ foreach ($screen in 'Original', 'Modified', 'Batch') {
 }
 ```
 
-The test host is separate from the app. Review all four languages at
-the default window size and at the capture size, including date formats,
-wrapping and the expanded signer details. The certificate’s actual
-signer and issuer names remain in their original language.
+Review all four languages at the default window size and at the capture
+size. Start with the file and its result. A failure or an inconclusive
+check must explain why before expansion. One native [WinUI Expander](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/expander)
+per report reveals the signers, times, archival evidence and document checks.
+Verify wrapping and date formats. Signer and issuer names stay in their
+original language.
+
+This uses [progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/).
+Keep the three outcomes of [ETSI EN 319 102-1 §5.1.3](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=34)
+distinct in plain language. An unsupported profile alone cannot justify
+telling the user a signature is invalid. File read errors and unsigned
+documents have no report to expand. A check mark only accompanies a
+valid result without warnings. An overdue archive renewal or unconfirmed
+countersignature needs a visible notice even when the primary signature
+is valid.
 
 ### Preservation evidence
 
-Expand each signer. The intact self-signed sample shows B-B alongside
+Expand each file. The intact self-signed sample shows B-B alongside
 **Not confirmed**. The modified file has no verified level. For a live
 control, keep an already paired phone in range and start the app with
 no local card. With signing available on the phone, queue a disposable
 PDF. **Sign** must appear without pairing again. Approve that sample
-on the phone, verify the signed copy and keep it local.
+on the phone, verify the signed copy and keep it local. Expect **The
+signature is valid** with the details initially collapsed.
 
 Compare the displayed evidence level with [Core's evidence rules](../core/Documentation/architecture/signature-evidence.md).
 B-LT needs retained validation data. Only B-LTA shows a renewal deadline,

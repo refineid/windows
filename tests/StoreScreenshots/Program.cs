@@ -6,6 +6,8 @@ using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Globalization;
 
@@ -242,9 +244,19 @@ internal sealed partial class CaptureApp : RefineID.App
             var item = documents.Items[index];
             var expected = sample == "RefineID-original.pdf" ? "Indeterminate" : "NotValid";
             var result = item.GetType().GetProperty("Result", Members)?.GetValue(item);
-            if (result?.ToString() != expected)
+            var row = RowControl<Expander>(documents.ContainerFromIndex(index));
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(row);
+            var reason = item.GetType().GetProperty("Explanation")?.GetValue(item) as string;
+            if (
+                result?.ToString() != expected
+                || row.IsExpanded
+                || string.IsNullOrWhiteSpace(reason)
+                || !peer.GetName().Contains(sample, StringComparison.Ordinal)
+                || !peer.GetName().Contains(reason, StringComparison.Ordinal)
+                || peer.GetPattern(PatternInterface.ExpandCollapse) is not IExpandCollapseProvider
+            )
             {
-                throw new InvalidOperationException("Unexpected verification verdict.");
+                throw new InvalidOperationException("Missing verification summary or disclosure.");
             }
         }
         await WindowCapture.SaveAsync(window, language + ".png");

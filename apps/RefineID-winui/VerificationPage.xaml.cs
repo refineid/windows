@@ -4,7 +4,6 @@
 namespace RefineID;
 
 using System.Diagnostics.CodeAnalysis;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 
@@ -27,14 +26,8 @@ internal sealed partial class VerificationPage : Page
         if (args.Parameter is VerifiedFile[] files)
         {
             this.Documents.ItemsSource = files
-                .Select(file => new VerificationSummary(file, files.Length == 1))
+                .Select(file => new VerificationSummary(file))
                 .ToArray();
         }
     }
-
-    internal static Visibility ErrorVisibility(VerificationVerdict? verdict) =>
-        verdict == VerificationVerdict.NotValid ? Visibility.Visible : Visibility.Collapsed;
-
-    internal static Visibility SuccessVisibility(VerificationVerdict? verdict) =>
-        verdict == VerificationVerdict.Valid ? Visibility.Visible : Visibility.Collapsed;
 }
