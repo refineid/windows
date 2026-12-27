@@ -27,7 +27,10 @@ internal static class ScsIdentity
             Registry.SetValue(Settings, "ScsEnabled", value ? 1 : 0, RegistryValueKind.DWord);
     }
 
-    internal static bool HasKey => CngKey.Exists(KeyName);
+    private const string IssuerId = "ScsIssuerSha256";
+    private static string? IssuerFingerprint =>
+        Registry.GetValue(Settings, IssuerId, null) as string;
+    internal static bool HasIdentity => IssuerFingerprint is not null || CngKey.Exists(KeyName);
 
     internal static CngKey CreateKey(string name, out X509Certificate2 issuer)
     {
@@ -64,10 +67,13 @@ internal static class ScsIdentity
     )]
     internal static X509Certificate2 Enable()
     {
-        if (HasKey)
+        if (Configured)
         {
-            using var leftover = CngKey.Open(KeyName);
-            Remove(leftover);
+            throw new InvalidOperationException();
+        }
+        if (HasIdentity)
+        {
+            Disable();
         }
         using var key = CreateKey(KeyName, out var issuer);
         try
@@ -75,6 +81,11 @@ internal static class ScsIdentity
             using var authority = issuer;
             using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
             store.Open(OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
+            Registry.SetValue(
+                Settings,
+                IssuerId,
+                authority.GetCertHashString(HashAlgorithmName.SHA256)
+            );
             store.Add(authority);
             var certificate = ServerCertificate(key);
             try
@@ -90,7 +101,7 @@ internal static class ScsIdentity
         }
         catch
         {
-            Remove(key);
+            Disable();
             throw;
         }
     }
@@ -128,7 +139,10 @@ internal static class ScsIdentity
         using var authority = Authority(key);
         using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
-        if (!store.Certificates.Contains(authority))
+        if (
+            authority.GetCertHashString(HashAlgorithmName.SHA256) != IssuerFingerprint
+            || !store.Certificates.Contains(authority)
+        )
         {
             throw new CryptographicException();
         }
@@ -137,37 +151,44 @@ internal static class ScsIdentity
 
     internal static void Disable()
     {
-        using var lease = ScsHost.ClaimIdentity();
         Configured = false;
-        if (HasKey)
+        if (IssuerFingerprint is string fingerprint)
         {
-            using var key = CngKey.Open(KeyName);
-            Remove(key);
-        }
-    }
-
-    private static void Remove(CngKey key)
-    {
-        if (key.HasProperty(Root, CngPropertyOptions.CustomProperty))
-        {
-            using var authority = Authority(key);
-            if (
-                !string.Equals(
-                    authority.GetNameInfo(X509NameType.SimpleName, false),
-                    "RefineID SCS Localhost Root CA",
-                    StringComparison.Ordinal
+            using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+            store.Open(OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
+            foreach (
+                var authority in store.Certificates.FindByThumbprint(
+                    HashAlgorithmName.SHA256,
+                    fingerprint
                 )
             )
             {
-                throw new CryptographicException();
+                using (authority)
+                {
+                    if (
+                        authority.GetNameInfo(X509NameType.SimpleName, false)
+                        != "RefineID SCS Localhost Root CA"
+                    )
+                    {
+                        throw new CryptographicException();
+                    }
+                    store.Remove(authority);
+                    if (store.Certificates.Contains(authority))
+                    {
+                        throw new CryptographicException();
+                    }
+                }
             }
-            using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
-            store.Open(OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
-            if (store.Certificates.Contains(authority))
-            {
-                store.Remove(authority);
-            }
+            using var settings = Registry.CurrentUser.OpenSubKey(
+                @"Software\RefineID",
+                writable: true
+            );
+            settings?.DeleteValue(IssuerId, throwOnMissingValue: false);
         }
-        key.Delete();
+        if (CngKey.Exists(KeyName))
+        {
+            using var key = CngKey.Open(KeyName);
+            key.Delete();
+        }
     }
 }

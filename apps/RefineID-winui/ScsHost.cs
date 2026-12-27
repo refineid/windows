@@ -92,13 +92,36 @@ internal sealed class ScsHost : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => this.StopAsync(false);
+
+    internal static async Task DisableAsync(ScsHost? host)
+    {
+        if (host is null)
+        {
+            using var lease = ClaimIdentity();
+            await Task.Run(ScsIdentity.Disable).ConfigureAwait(false);
+            return;
+        }
+        await host.StopAsync(true).ConfigureAwait(false);
+    }
+
+    private async ValueTask StopAsync(bool disable)
     {
         await this.lifetime.CancelAsync().ConfigureAwait(false);
         this.server.Dispose();
         try
         {
-            await this.loop.ConfigureAwait(false);
+            try
+            {
+                if (disable)
+                {
+                    await Task.Run(ScsIdentity.Disable).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await this.loop.ConfigureAwait(false);
+            }
         }
         finally
         {

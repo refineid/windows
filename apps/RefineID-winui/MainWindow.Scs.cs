@@ -21,6 +21,14 @@ internal sealed partial class MainWindow
     {
         this.AppVersion.Text = $"RefineID {typeof(MainWindow).Assembly.GetName().Version}";
         this.Closed += this.OnScsClosed;
+        this.AppWindow.Closing += (_, e) =>
+        {
+            if (this.scsUpdating)
+            {
+                e.Cancel = true;
+                this.closing = true;
+            }
+        };
         _ = this.SetScsAsync(ScsAction.Restore);
     }
 
@@ -52,14 +60,9 @@ internal sealed partial class MainWindow
         {
             if (action == ScsAction.Disable)
             {
-                try
-                {
-                    await this.StopScsAsync().ConfigureAwait(true);
-                }
-                finally
-                {
-                    await Task.Run(ScsIdentity.Disable).ConfigureAwait(true);
-                }
+                var host = this.scs;
+                this.scs = null;
+                await ScsHost.DisableAsync(host).ConfigureAwait(true);
                 return;
             }
             configured = await Task.Run(() => ScsIdentity.Configured).ConfigureAwait(true);
@@ -69,7 +72,7 @@ internal sealed partial class MainWindow
             }
             if (!configured && action == ScsAction.Restore)
             {
-                if (await Task.Run(() => ScsIdentity.HasKey).ConfigureAwait(true))
+                if (await Task.Run(() => ScsIdentity.HasIdentity).ConfigureAwait(true))
                 {
                     this.retryEnable = false;
                     this.ScsFailure("ScsRemoveFailed");
@@ -127,7 +130,11 @@ internal sealed partial class MainWindow
             this.ScsToggle.OnContent = Strings.Get(this.scs is null ? "ScsStopped" : "ScsRunning");
             this.ScsToggle.IsEnabled = true;
             this.scsUpdating = false;
-            if (action == ScsAction.Enable && !this.closing && !this.SettingsFlyout.IsOpen)
+            if (this.closing)
+            {
+                this.Close();
+            }
+            else if (action == ScsAction.Enable && !this.SettingsFlyout.IsOpen)
             {
                 this.SettingsFlyout.ShowAt(this.SettingsButton);
             }
@@ -274,6 +281,8 @@ internal sealed partial class MainWindow
             Title = Strings.Get(
                 request.Operation switch
                 {
+                    ScsOperation.Handshake when request.PinSlot == PinSlot.Pin1 =>
+                        "ScsAuthenticate",
                     ScsOperation.Handshake => "ScsHandshake",
                     ScsOperation.Authenticate => "ScsAuthenticate",
                     ScsOperation.Cms => "ScsCmsSignature",

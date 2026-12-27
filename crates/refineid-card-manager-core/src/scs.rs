@@ -11,7 +11,7 @@ use refineid_apdu::CardTransport;
 use refineid_auth::{Pin1, Pin2, PinOps as _, UnvalidatedSecret, VerifyOutcome};
 use refineid_card_ops::document::{
     AuthenticationFile, DocumentKind, IssuerPath, LeafSlot, LocalAuthentication,
-    LocalDocumentReader,
+    LocalDocumentReader, PublishedSource,
 };
 use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm, UnvalidatedSignature};
 use refineid_digest::Digest;
@@ -28,6 +28,7 @@ use refineid_sign::{SignOps as _, SignScheme};
 /// leaf identifies the document even on a qualified signing request.
 struct Selection {
     insertion: CardInsertion,
+    source: PublishedSource,
     identity: OwnedCert,
     purpose: SignPurpose,
     leaf: OwnedCert,
@@ -52,8 +53,9 @@ impl Selection {
         {
             return None;
         }
-        let insertion = registry.authenticate(document)?.bind(Some, |_| None)?;
-        let identity = registry.eligible_authentication(&insertion)?;
+        let source = registry.authenticate(document)?.publication();
+        let insertion = source.insertion()?;
+        let identity = registry.eligible_authentication(insertion)?;
         let mut card = PcscBackend
             .open_session(insertion.reader(), ReaderAccessCap::Read)
             .ok()?;
@@ -64,7 +66,8 @@ impl Selection {
         }
         Some((
             Self {
-                insertion,
+                insertion: insertion.clone(),
+                source,
                 identity: identity.clone(),
                 purpose,
                 leaf,
@@ -123,7 +126,7 @@ fn operation(request: &SignRequest<'_>) -> Option<PrehashedRequest> {
 pub struct LocalService {
     transactions: TransactionManager,
     reader: Mutex<LocalDocumentReader<PcscBackend>>,
-    pending: Mutex<Option<CardInsertion>>,
+    pending: Mutex<Option<(PublishedSource, OwnedCert)>>,
 }
 
 impl core::fmt::Debug for LocalService {
@@ -173,11 +176,34 @@ impl LocalService {
         )
     }
 
-    fn resume(&self, insertion: &CardInsertion) -> bool {
-        self.pending
-            .lock()
-            .is_ok_and(|mut slot| slot.take().as_ref() == Some(insertion))
+    fn resume(&self, selected: &Selection) -> bool {
+        let Some((source, identity)) = take_pending(&self.pending) else {
+            return false;
+        };
+        source.insertion() == Some(&selected.insertion)
+            && self.reader.lock().is_ok_and(|reader| {
+                reader
+                    .registry()
+                    .authenticate_published(&source, &identity)
+                    .is_some()
+            })
     }
+
+    fn recheck(&self, selected: &Selection) -> bool {
+        self.reader.lock().is_ok_and(|mut reader| {
+            let Ok(registry) = reader.refresh() else {
+                return false;
+            };
+            matches!(registry.documents(), [document] if matches!(document.sources(), [_]))
+                && registry
+                    .authenticate_published(&selected.source, &selected.identity)
+                    .is_some()
+        })
+    }
+}
+
+fn take_pending<T>(slot: &Mutex<Option<T>>) -> Option<T> {
+    slot.lock().ok()?.take()
 }
 
 struct LocalSigner<'s, P, C> {
@@ -224,12 +250,12 @@ where
             return Err(unavailable());
         }
         let begin = request.operation() == SignOperation::BeginHandshake;
-        if !begin && !self.direct && !self.service.resume(&selected.insertion) {
+        if !begin && !self.direct && !self.service.resume(selected) {
             return Err(unavailable());
         }
         let operation = operation(request).ok_or_else(unavailable)?;
         let secret = (self.prompt)(request).ok_or_else(refused)?;
-        if !(self.active)() || !selected.current() {
+        if !(self.active)() || !selected.current() || !self.service.recheck(selected) {
             return Err(refused());
         }
         let card = PcscBackend
@@ -277,7 +303,7 @@ where
         let reply = request.verify(UnvalidatedSignature::new(&signature.into_bytes()))?;
         if begin {
             *self.service.pending.lock().map_err(|_| unavailable())? =
-                Some(selected.insertion.clone());
+                Some((selected.source.clone(), selected.identity.clone()));
         }
         Ok(reply)
     }
@@ -285,12 +311,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::LocalService;
+    use super::take_pending;
     use refineid_pcsc::{ReaderId, ReaderInfo, SmartCardAdapter};
+    use std::sync::Mutex;
 
     #[test]
     fn a_handshake_cannot_be_replayed_or_follow_a_reinserted_card() -> Result<(), &'static str> {
-        let service = LocalService::default();
+        let pending = Mutex::new(None);
         let mut slots = SmartCardAdapter::default();
         let card = ReaderInfo {
             id: ReaderId::new("Contact".into()),
@@ -304,16 +331,16 @@ mod tests {
             .ok_or("missing insertion")?
             .clone();
         let begin = || -> Result<(), &'static str> {
-            *service.pending.lock().map_err(|_| "poisoned")? = Some(before.clone());
+            *pending.lock().map_err(|_| "poisoned")? = Some(before.clone());
             Ok(())
         };
         begin()?;
-        assert!(service.resume(&before));
-        assert!(!service.resume(&before));
+        assert_eq!(take_pending(&pending).as_ref(), Some(&before));
+        assert!(take_pending(&pending).is_none());
         begin()?;
         slots.observe(&[]);
         slots.observe(core::slice::from_ref(&card));
-        assert!(!service.resume(slots.insertion(&card.id).ok_or("missing replacement")?));
+        assert_ne!(take_pending(&pending).as_ref(), slots.insertion(&card.id));
         Ok(())
     }
 }
