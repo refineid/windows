@@ -87,7 +87,7 @@ internal static class ScsIdentity
                 authority.GetCertHashString(HashAlgorithmName.SHA256)
             );
             store.Add(authority);
-            var certificate = ServerCertificate(key);
+            var certificate = ServerCertificate(key, authority);
             try
             {
                 Configured = true;
@@ -114,13 +114,15 @@ internal static class ScsIdentity
 
     internal static X509Certificate2 Authority(CngKey key) => Read(key, Root);
 
-    internal static X509Certificate2 ServerCertificate(CngKey key)
+    internal static X509Certificate2 ServerCertificate(CngKey key, X509Certificate2 authority)
     {
         using var signer = new ECDsaCng(key);
         using var certificate = Read(key, Leaf);
         var now = DateTime.UtcNow;
         if (
-            now < certificate.NotBefore.ToUniversalTime()
+            authority.NotBefore.ToUniversalTime() != certificate.NotBefore.ToUniversalTime()
+            || authority.NotAfter.ToUniversalTime() != certificate.NotAfter.ToUniversalTime()
+            || now < certificate.NotBefore.ToUniversalTime()
             || now >= certificate.NotAfter.ToUniversalTime()
         )
         {
@@ -146,7 +148,7 @@ internal static class ScsIdentity
         {
             throw new CryptographicException();
         }
-        return ServerCertificate(key);
+        return ServerCertificate(key, authority);
     }
 
     internal static void Disable()

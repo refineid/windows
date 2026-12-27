@@ -54,7 +54,7 @@ try
         {
             throw new CryptographicException();
         }
-        return ScsIdentity.ServerCertificate(reopened);
+        return ScsIdentity.ServerCertificate(reopened, issuer);
     }
     Task<byte[]?> Refuse(ScsRequest request, CancellationToken token)
     {

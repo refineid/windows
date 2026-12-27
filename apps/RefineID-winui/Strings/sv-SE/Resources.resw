@@ -403,10 +403,10 @@
     <value>Anslut fjärrläsare</value>
   </data>
   <data name="ContactlessAccessNumber" xml:space="preserve">
-    <value>Aktivera kontaktlös användning</value>
+    <value>Ange kortets CAN</value>
   </data>
   <data name="AccessNumberDialog.Title" xml:space="preserve">
-    <value>Kontaktlös (NFC)</value>
+    <value>Kortets åtkomstkod (CAN)</value>
   </data>
   <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
     <value>Avbryt</value>
@@ -621,8 +621,8 @@
   <data name="ScsStartFailed" xml:space="preserve">
     <value>SCS kunde inte starta. Kontrollera det lokala certifikatet.</value>
   </data>
-  <data name="ScsDigest" xml:space="preserve">
-    <value>SHA-2-kontrollsumma</value>
+  <data name="ScsDetails" xml:space="preserve">
+    <value>Detaljer</value>
   </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Godkänn en signeringssession</value>

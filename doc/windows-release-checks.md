@@ -156,6 +156,10 @@ key holds the public certificate pair. Core discards the issuing key.
 Closing the app stops the listener. Restart restores the setting only
 with the saved key and trusted issuer. If trust was revoked or the leaf
 expired, switch off and enable again to provision a new identity.
+Core gives the single-use issuer and server certificate the same 30-day
+validity window. Check both endpoints on enrollment. The service refuses
+to restore a pair with different validity windows. Expiry does not remove
+the trust entry. Disable SCS to remove it and the server key.
 Uninstall cleanup remains a release check. Turn SCS off before removing
 a development build.
 
@@ -176,7 +180,10 @@ For [live acceptance](windows-development.md) use a matched build.
    authentication challenge and then a known test document with
    `nonRepudiation`. Verify PIN1 and PIN2 respectively, each response
    against its own leaf and the exact message. Keep PINs in RefineID.
-4. Refuse a request. Remove and reinsert the card during another prompt.
+4. Verify [DVV Test signing](https://dvv.fineid.fi/en/signing) from a
+   browser using the Windows trust store. Check the requesting site and
+   signature result independently of the direct loopback checks.
+5. Refuse a request. Remove and reinsert the card during another prompt.
    Neither may return a signature. Closing the app must cancel consent.
    Disabling must release the port and remove the exact issuer and key.
    Restart and confirm off.

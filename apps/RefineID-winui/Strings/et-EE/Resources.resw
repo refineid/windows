@@ -403,10 +403,10 @@
     <value>Ühenda kauglugeja</value>
   </data>
   <data name="ContactlessAccessNumber" xml:space="preserve">
-    <value>Luba kontaktivaba kasutus</value>
+    <value>Sisesta kaardi CAN</value>
   </data>
   <data name="AccessNumberDialog.Title" xml:space="preserve">
-    <value>Kontaktivaba (NFC)</value>
+    <value>Kaardi juurdepääsunumber (CAN)</value>
   </data>
   <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
     <value>Loobu</value>
@@ -621,8 +621,8 @@
   <data name="ScsStartFailed" xml:space="preserve">
     <value>SCS-i käivitamine nurjus. Kontrolli kohalikku sertifikaati.</value>
   </data>
-  <data name="ScsDigest" xml:space="preserve">
-    <value>SHA-2 räsi</value>
+  <data name="ScsDetails" xml:space="preserve">
+    <value>Üksikasjad</value>
   </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Kinnita allkirjastamise seanss</value>

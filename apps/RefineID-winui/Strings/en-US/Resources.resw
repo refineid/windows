@@ -403,10 +403,10 @@
     <value>Connect remote reader</value>
   </data>
   <data name="ContactlessAccessNumber" xml:space="preserve">
-    <value>Enable contactless use</value>
+    <value>Enter card access number (CAN)</value>
   </data>
   <data name="AccessNumberDialog.Title" xml:space="preserve">
-    <value>Contactless (NFC)</value>
+    <value>Card access number (CAN)</value>
   </data>
   <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
     <value>Cancel</value>
@@ -621,8 +621,8 @@
   <data name="ScsStartFailed" xml:space="preserve">
     <value>Couldn’t start SCS. Check the local certificate.</value>
   </data>
-  <data name="ScsDigest" xml:space="preserve">
-    <value>SHA-2 digest</value>
+  <data name="ScsDetails" xml:space="preserve">
+    <value>Details</value>
   </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Approve a signing session</value>

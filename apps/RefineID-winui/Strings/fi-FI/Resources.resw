@@ -403,10 +403,10 @@
     <value>Yhdistä etälukija</value>
   </data>
   <data name="ContactlessAccessNumber" xml:space="preserve">
-    <value>Ota lähiluku käyttöön</value>
+    <value>Syötä kortin CAN</value>
   </data>
   <data name="AccessNumberDialog.Title" xml:space="preserve">
-    <value>Lähiluku (NFC)</value>
+    <value>Kortin pääsykoodi (CAN)</value>
   </data>
   <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
     <value>Peruuta</value>
@@ -621,8 +621,8 @@
   <data name="ScsStartFailed" xml:space="preserve">
     <value>SCS ei käynnistynyt. Tarkista paikallinen varmenne.</value>
   </data>
-  <data name="ScsDigest" xml:space="preserve">
-    <value>SHA-2-tiiviste</value>
+  <data name="ScsDetails" xml:space="preserve">
+    <value>Tiedot</value>
   </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Hyväksy allekirjoitusistunto</value>

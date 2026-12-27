@@ -13,7 +13,7 @@ pub use refineid_card_ops::inspect::{CardSnapshot, ContactlessSnapshot};
 use refineid_card_ops::{ChipSerial, document::DocumentRegistry, inspect as cards, pin};
 use refineid_pace::Can;
 pub use refineid_pcsc::ReaderFilter;
-use refineid_pcsc::{PcscBackend, PcscError, ReaderId};
+use refineid_pcsc::{PcscBackend, PcscError, ReaderId, ReaderPickError};
 
 /// Return the current card readers for the picker.
 ///
@@ -30,6 +30,31 @@ pub fn present_readers() -> Result<Vec<String>, PcscError> {
 pub fn inspect(reader_filter: Option<&ReaderFilter>) -> Result<CardSnapshot, CardPinError> {
     cards::inspect(&PcscBackend, reader_filter)
         .inspect_err(|error| refineid_dev_errors::report!(CardService, "inspection failed", error))
+}
+
+/// A failed contact operation is not evidence that a card needs a CAN.
+/// Contact cards can serve EF.CardAccess too. Only consider PACE if the
+/// selected reader has no contact identity both before and after that read.
+#[must_use]
+pub fn contactless_after_inspection(filter: &ReaderFilter, failure: &CardPinError) -> Option<Atr> {
+    let CardPinError::ReaderPick(miss) = failure else {
+        return None;
+    };
+    if !contact_absent(miss) {
+        return None;
+    }
+    let atr = contactless_lookup_atr(Some(filter)).ok()??;
+    let result = refineid_card_ops::pick_fineid_reader(&PcscBackend, Some(filter));
+    result
+        .is_err_and(|error| contact_absent(&error))
+        .then_some(atr)
+}
+
+fn contact_absent(error: &ReaderPickError) -> bool {
+    matches!(
+        error,
+        ReaderPickError::NoFineidCard { .. } | ReaderPickError::NoMatchingReader { .. }
+    )
 }
 
 /// Resolve the contactless ATR for a local Credential Manager lookup.
@@ -126,4 +151,32 @@ pub fn unblock_pin(
 #[must_use]
 pub fn reader_filter(reader: String) -> ReaderFilter {
     ReaderFilter::new(reader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReaderPickError, contact_absent};
+
+    #[test]
+    fn only_a_missing_contact_identity_permits_contactless_discovery() {
+        assert!(contact_absent(&ReaderPickError::NoFineidCard {
+            available: vec!["test slot".into()],
+        }));
+        assert!(contact_absent(&ReaderPickError::NoMatchingReader {
+            filter: "test slot".into(),
+            available: vec!["other slot".into()],
+        }));
+        for error in [
+            ReaderPickError::NoReaders,
+            ReaderPickError::NoCardPresent,
+            ReaderPickError::CardMute { available: vec![] },
+            ReaderPickError::MultipleReadersNoFilter { available: vec![] },
+            ReaderPickError::AmbiguousFilter {
+                filter: "slot".into(),
+                matched: vec!["slot A".into(), "slot B".into()],
+            },
+        ] {
+            assert!(!contact_absent(&error));
+        }
+    }
 }

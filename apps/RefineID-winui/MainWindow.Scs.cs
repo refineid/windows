@@ -262,18 +262,21 @@ internal sealed partial class MainWindow
                 IsTextSelectionEnabled = true,
             }
         );
-        body.Children.Add(
-            new Expander
-            {
-                Header = Strings.Get("ScsDigest"),
-                Content = new TextBlock
+        if (request.Operation is ScsOperation.Sign or ScsOperation.Cms)
+        {
+            body.Children.Add(
+                new Expander
                 {
-                    Text = request.Digest,
-                    TextWrapping = TextWrapping.Wrap,
-                    IsTextSelectionEnabled = true,
-                },
-            }
-        );
+                    Header = Strings.Get("ScsDetails"),
+                    Content = new TextBlock
+                    {
+                        Text = $"SHA-2\n{request.Digest}",
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true,
+                    },
+                }
+            );
+        }
         body.Children.Add(pin);
         var dialog = new ContentDialog
         {
