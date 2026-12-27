@@ -5,6 +5,47 @@ the minidriver, the Firefox PKCS#11 module and the certificate watcher.
 Document verification works without the driver. Test Remote Reader
 separately with a compatible phone and card.
 
+## Store candidates
+
+[Windows Store candidates](../.github/workflows/store.yml) builds the GUI
+on native ARM64 and x64 runners on pushes to main, manual runs and changes to
+the packaging checks in pull requests. Use both artifacts from one successful
+main run. They are unsigned submission inputs. The workflow never publishes,
+signs, or changes the nightly site. Do not upload pull request artifacts.
+
+Set the repository variable `REFINEID_STORE_IDENTITY` to a JSON object with
+`name`, `publisher` and `publisherDisplayName` copied exactly from Partner
+Center. These public strings appear in every upload. No account credentials
+belong in this variable. Use the same environment variable for local builds.
+With PowerShell 7.3 or later and the development tools installed, run
+
+```powershell
+$ticks = [datetime]::UtcNow.Ticks
+foreach ($arch in 'arm64', 'x64') {
+    ./scripts/build-store.ps1 -Architecture $arch -BuildTicks $ticks -Destination "store-$arch"
+}
+```
+
+The workflow uses the GitHub run creation instant, including on retries.
+Store versions use UTC YY.M.D.0. Choose one revision per day for submission.
+Each job uses fresh intermediates and validates the manifest inside the
+upload against that instant, architecture and reservation. A renamed or
+stale upload fails even when the SDK's separate test MSIX is current.
+The shared package checks verify the native binaries and reject drivers.
+
+The x64 kit checks both embedded packages without deployment. Run the same
+check on Windows 11 x64 in elevated PowerShell with a fresh report path and
+the SDK's Windows App Certification Kit feature installed.
+
+```powershell
+./scripts/test-store-kit.ps1 -Upload $upload -Report $report
+```
+
+Keep full reports local. Inspect optional findings, including process launch
+references in the framework and legacy firewall cleanup. A failed or partial
+report blocks acceptance. Hosted package checks do not replace testing the
+installed app on both platforms or Microsoft certification.
+
 ## Choose the Store route before promotion
 
 The UI and the native components have separate installers.

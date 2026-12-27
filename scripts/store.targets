@@ -1,0 +1,8 @@
+<!-- Copyright 2026 Petri Koistinen
+     SPDX-License-Identifier: Apache-2.0 -->
+<Project>
+  <!-- Select a generated manifest before the SDK supplies its default. -->
+  <ItemGroup Condition="'$(RefineIdStoreBuild)' == 'true'">
+    <AppxManifest Include="$(RefineIdStoreManifest)" />
+  </ItemGroup>
+</Project>
