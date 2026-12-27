@@ -40,7 +40,7 @@ use refineid_pkcs15::ChipSerial;
 use refineid_windows_credential_store::{
     delete_can, read_can, read_can_for_serial, save_can_for_card,
 };
-use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, current_source};
+use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, displayed_source};
 use refineid_windows_doc_sign::sign::{DocumentSignError, DocumentSignRequest, sign};
 use refineid_windows_doc_sign::verify::{DocumentVerdict, VerifiedDocument, render, verify_file};
 use refineid_windows_driver_probe::{self, LocalCardSupport};
@@ -368,11 +368,15 @@ pub extern "C" fn refineid_settings_card_in_a_reader() -> bool {
 /// `unknown` means Windows could not complete the check.
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_settings_detect_local_card_support() -> *mut c_char {
-    reply_json(|| Ok(detect_local_card_support()))
+    reply_json(|| {
+        Ok(local_card_support_report(
+            refineid_windows_driver_probe::detect(),
+        ))
+    })
 }
 
-fn detect_local_card_support() -> LocalCardSupportReport {
-    match refineid_windows_driver_probe::detect() {
+const fn local_card_support_report(support: LocalCardSupport) -> LocalCardSupportReport {
+    match support {
         LocalCardSupport::Ready { reader_count } => LocalCardSupportReport {
             state: "ready",
             reader_count: Some(reader_count.get()),
@@ -533,16 +537,25 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
                 reason,
                 None,
                 None,
+                SigningSource::Reader,
             )
         }
     })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DocumentBatch {
+    paths: Vec<String>,
+    signing_card: Option<String>,
 }
 
 /// Sign one or more documents with the card's qualified signature key,
 /// optionally binding the signing transaction to a specific reader and
 /// displayed card serial.
 ///
-/// `paths_json` is a UTF-8 JSON array of one or more file paths. For
+/// `paths_json` carries the paths and, for a phone, the signing card from
+/// the displayed pairing snapshot. For
 /// `FORMAT_PADES`, exactly one `.pdf` path is required; for `FORMAT_ASICE`,
 /// all paths are packaged into one `ASiC-E` container.
 ///
@@ -569,9 +582,11 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
         // SAFETY: Every pointer is validated and copied before use.
         let raw_paths =
             unsafe { copy_utf8(paths_json, paths_json_length, MAX_PATHS_JSON_BYTES, "paths") }?;
-        let path_strings: Vec<String> = serde_json::from_str(&raw_paths).map_err(|_| {
-            ApiFailure::new("invalid_paths", "Document paths must be a JSON array.")
-        })?;
+        let DocumentBatch {
+            paths: path_strings,
+            signing_card,
+        } = serde_json::from_str(&raw_paths)
+            .map_err(|_| ApiFailure::new("invalid_paths", "Invalid document selection."))?;
         if path_strings.is_empty() {
             return Err(ApiFailure::new(
                 "empty_input",
@@ -615,6 +630,21 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
             }?))
         };
         // SAFETY: `pin` pointer validity is part of this function's safety contract.
+        let source = match signing_card {
+            Some(card)
+                if reader_filter.is_none() && expected_serial.is_none() && pin_length == 0 =>
+            {
+                displayed_source(&card)
+                    .ok_or_else(|| ApiFailure::new("card_changed", "The selected phone changed."))?
+            }
+            None if reader_filter.is_some() && expected_serial.is_some() => SigningSource::Reader,
+            _ => {
+                return Err(ApiFailure::new(
+                    "card_changed",
+                    "Choose a signing card again.",
+                ));
+            }
+        };
         unsafe {
             sign_documents_inner(
                 paths,
@@ -625,6 +655,7 @@ pub unsafe extern "C" fn refineid_settings_sign_documents(
                 reason,
                 reader_filter,
                 expected_serial,
+                source,
             )
         }
     })
@@ -648,6 +679,7 @@ unsafe fn sign_documents_inner(
     reason: Option<String>,
     reader_filter: Option<String>,
     expected_serial: Option<ChipSerial>,
+    source: SigningSource,
 ) -> Result<DocumentSignJson, ApiFailure> {
     if paths.is_empty() {
         return Err(ApiFailure::new(
@@ -661,11 +693,6 @@ unsafe fn sign_documents_inner(
             "A PDF signature needs a .pdf file; other files go into a container.",
         ));
     }
-    let source = if reader_filter.is_some() || expected_serial.is_some() {
-        SigningSource::Reader
-    } else {
-        current_source()
-    };
     let pin = match source {
         SigningSource::Reader if pin_length > 0 => {
             // SAFETY: The secret is copied into the signing service's

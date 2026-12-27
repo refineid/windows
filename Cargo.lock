@@ -1024,6 +1024,7 @@ dependencies = [
 name = "refineid-windows-doc-sign"
 version = "26.12.27"
 dependencies = [
+ "hex",
  "refineid-dev-errors",
  "refineid-doc-sign",
  "refineid-pace",

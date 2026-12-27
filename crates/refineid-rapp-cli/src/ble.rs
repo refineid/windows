@@ -12,7 +12,7 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use refineid_rapp::{ProfileName, RoutingKey};
-use refineid_rapp_ble::gatt::BleLink;
+use refineid_rapp_ble::gatt::{BleLink, BleLinkError};
 use refineid_rapp_ble::link::AdvertiserAddress;
 use refineid_rapp_ble::reach::{Attempt, reach_session};
 use refineid_rapp_ble::scan::{ScannedAdvertiser, scan};
@@ -21,7 +21,7 @@ use refineid_rapp_core::engine::{
     RequesterConfig,
 };
 use refineid_rapp_core::message::{CloseReason, ResultError};
-use refineid_rapp_core::offer::{BootstrapAnswer, normalize_pairing_code};
+use refineid_rapp_core::offer::{BootstrapAnswer, OfferError, normalize_pairing_code};
 use refineid_rapp_core::operations::{
     CardOperation, CardOperationExt, CardOperationResult, CertificateKind,
 };
@@ -137,16 +137,19 @@ impl PairingCandidateSource for Advertisers {
             link.mtu().bytes(),
             link.capacity().bytes()
         );
-        match link
-            .read_bootstrap()
-            .inspect_err(|error| println!("  {error}"))
-            .ok()?
-        {
-            BootstrapAnswer::Offer(offer) => {
+        match link.read_bootstrap() {
+            Err(BleLinkError::Offer(OfferError::UnsupportedVersion)) => {
+                Some(PairingConnection::VersionMismatch)
+            }
+            Err(error) => {
+                println!("  {error}");
+                None
+            }
+            Ok(BootstrapAnswer::Offer(offer)) => {
                 println!("  read the pairing offer");
                 Some(PairingConnection::Offer(link, offer))
             }
-            BootstrapAnswer::Busy(busy) => Some(PairingConnection::Busy(busy)),
+            Ok(BootstrapAnswer::Busy(busy)) => Some(PairingConnection::Busy(busy)),
         }
     }
 

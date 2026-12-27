@@ -224,6 +224,9 @@ internal sealed partial class PairingDialog : ContentDialog
             case "cancelled":
                 this.TakeNextCode(Strings.Get("PairingCancelled"));
                 break;
+            case "version_mismatch":
+                this.TakeNextCode(Strings.Get("PairingVersionMismatch"));
+                break;
             case "failed":
                 this.TakeNextCode(state.Message ?? Strings.Get("PairingFailed"));
                 break;

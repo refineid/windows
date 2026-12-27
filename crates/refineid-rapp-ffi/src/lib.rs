@@ -5,7 +5,7 @@
 //!
 //! Raw pointers end in this crate. The typed pairing code is copied into an
 //! owned Rust string before use; this computer's display name is its own
-//! (`Windows - ` and the host name, RAPP v26.11.2 section 4.3 item 3). The
+//! (`Windows - ` and the host name, RAPP v26.12.27 section 4.3 item 3). The
 //! requester never holds a CAN, PIN, or PUK, so none can cross this boundary;
 //! the phone-side proxy owns every credential. Public identity fields (the
 //! cardholder name and personal identifier) do cross in the JSON reply
@@ -15,7 +15,7 @@
 //! a pairing with the code the phone shows, polls its state, confirms it,
 //! then reads the paired card. Each handle owns one background pairing
 //! thread that finds the phone by its DNS-SD `mode=pairing` record and dials
-//! it (RAPP v26.11.2 section 2.2), and, after pairing, the live `Requester`
+//! it (RAPP v26.12.27 section 2.2), and, after pairing, the live `Requester`
 //! whose device-only credential store persists the pairing so the minidriver
 //! can later load and use it behind this same ABI. After a card read the
 //! handle also holds the offering session of section 8.4 on a watch thread:
@@ -112,7 +112,7 @@ const CARD_TO_PHONE_STATUS: &str = "Present the card to the phone.";
 const CARD_UNCONFIRMED_STATUS: &str = "The phone's card could not be read.";
 
 /// Follows the phone's name once the phone announced it forgot this
-/// computer (RAPP v26.11.2 section 4.7).
+/// computer (RAPP v26.12.27 section 4.7).
 const REVOKED_STATUS_TAIL: &str = " forgot this computer. Pair again.";
 
 /// Shown for a typed code that is not six characters of the code alphabet.
@@ -190,7 +190,7 @@ struct PairingStateDto {
     /// What the offering session last heard about the phone's card; absent
     /// until a session reports it.
     card_present: Option<bool>,
-    signing_available: bool,
+    signing_card: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -229,6 +229,7 @@ enum Phase {
     },
     Denied,
     Cancelled,
+    VersionMismatch,
     Failed(String),
 }
 
@@ -239,7 +240,8 @@ struct Paired {
     pair_id: PairId,
 }
 
-/// The displayed identity may outlive the session. Signing has no such grace.
+/// A live offer enables the document picker for this identity only.
+/// The signing session must still select its own qualified certificate.
 #[derive(Default)]
 struct SigningOffer {
     displayed: Option<CertificateFingerprint>,
@@ -297,7 +299,7 @@ pub unsafe extern "C" fn refineid_rapp_string_free(json: *mut c_char) {
     drop(unsafe { CString::from_raw(json) });
 }
 
-/// Forget every stored pairing (RAPP v26.11.8 section 4.6).
+/// Forget every stored pairing (RAPP v26.12.27 section 4.6).
 ///
 /// This is the holder's local forget action: turning remote use off, which
 /// removes every pairing record and its keys immediately. Forgetting an
@@ -344,7 +346,7 @@ pub extern "C" fn refineid_rapp_open_pairing() -> *mut c_char {
 /// Begin a pairing with the code the phone shows.
 ///
 /// Returns `{ handle }` immediately, or `invalid_code` when the input is not
-/// a six-character pairing code (RAPP v26.11.2 section 3.1). The background
+/// a six-character pairing code (RAPP v26.12.27 section 3.1). The background
 /// thread finds the phone in pairing mode, dials it, reads its offer, and
 /// runs the pairing handshake; the caller drives confirmation through
 /// [`refineid_rapp_poll_pairing`] and [`refineid_rapp_confirm_pairing`].
@@ -415,7 +417,7 @@ pub unsafe extern "C" fn refineid_rapp_confirm_pairing(
 }
 
 /// The profiles a caller grants: a JSON array of registered profile names
-/// (RAPP v26.11.2 section 9), parsed here, at the border.
+/// (RAPP v26.12.27 section 9), parsed here, at the border.
 fn granted_profiles(text: &str) -> Result<Vec<ProfileName>, ApiFailure> {
     let invalid = || {
         ApiFailure::new(
@@ -582,7 +584,7 @@ fn register_handle(shared: Shared) -> Result<u64, ApiFailure> {
 }
 
 /// Tries the typed code with each phone in pairing mode found, dialing
-/// each with the pairing preamble (RAPP v26.11.2 section 4.2, "Trying Each
+/// each with the pairing preamble (RAPP v26.12.27 section 4.2, "Trying Each
 /// Custodian in Pairing Mode"), until one pairs, every one tried refuses
 /// the code, the search time passes, or the handle ends.
 fn pairing_thread(handle_id: u64, mut requester: StreamRequester, code: &str) {
@@ -691,7 +693,7 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<CardReadDto, 
         }
     }
     // A dial that opened no session reads as no pairing: the phone is
-    // shown only through its card (RAPP v26.11.2 section 4.7), exactly as
+    // shown only through its card (RAPP v26.12.27 section 4.7), exactly as
     // if no phone were there. A withdrawn phone answers at once, dialing
     // nothing more (section 4.5 item 6).
     let session_transport = outcome.map_err(|_| no_remote_card())?;
@@ -797,7 +799,7 @@ fn offering_watch(handle_id: u64) {
         let mut requester = background_requester(store);
         sync_offer(&requester, pair_id, &mut offer);
         // The phone is dialed when it appears and within the redial window
-        // after a loss (RAPP v26.11.2 section 8.3); nothing about it is
+        // after a loss (RAPP v26.12.27 section 8.3); nothing about it is
         // shown meanwhile (section 4.7).
         let transport = serving_keys(&requester, pair_id)
             .ok_or(StreamError::Unreachable)
@@ -860,7 +862,7 @@ fn end_revoked(handle_id: u64, requester: &StreamRequester, pair_id: PairId, off
 }
 
 /// The line that tells the user the phone forgot this computer, by the
-/// name the phone last sent for itself (RAPP v26.11.2 sections 4.3 item 4
+/// name the phone last sent for itself (RAPP v26.12.27 sections 4.3 item 4
 /// and 4.7).
 /// A pairing no longer stored has no phone left to name; the user is told
 /// that no phone is paired.
@@ -1006,7 +1008,7 @@ fn hold_offering_session(
         }
         registry_entry_apply(handle_id, |shared| {
             shared.card = session.card_status();
-            shared.signing.live = session.signing_card();
+            shared.signing.live = session.document_card();
         });
         if store_checked.elapsed() >= std::time::Duration::from_millis(STORE_CHECK_INTERVAL_MS) {
             store_checked = std::time::Instant::now();
@@ -1018,7 +1020,7 @@ fn hold_offering_session(
 
 /// What the user is asked while the phone reports no card: the phone's card
 /// reader is named only while the phone reports one attached (RAPP
-/// v26.11.2 section 8.4 item 6).
+/// v26.12.27 section 8.4 item 6).
 const fn card_request_status(reader: CardReader) -> &'static str {
     match reader {
         CardReader::Attached => CARD_TO_READER_STATUS,
@@ -1027,7 +1029,7 @@ const fn card_request_status(reader: CardReader) -> &'static str {
 }
 
 /// Whether the session gave the certificate of the card whose fingerprint
-/// it reports (RAPP v26.11.2 section 8.4 item 2): read on the session and
+/// it reports (RAPP v26.12.27 section 8.4 item 2): read on the session and
 /// kept in `offer`'s memory only when the phone confirmed its fingerprint.
 fn learns_confirmed_certificate(
     requester: &mut StreamRequester,
@@ -1055,7 +1057,7 @@ fn learns_confirmed_certificate(
 }
 
 /// Closes the session when its pairing no longer serves: one removed by the
-/// user gets a best-effort `pairing_revoked` close now (RAPP v26.11.8
+/// user gets a best-effort `pairing_revoked` close now (RAPP v26.12.27
 /// section 4.6); one already revoked by the phone is closed normally. A
 /// store that cannot be read changes nothing.
 fn close_if_forgotten(requester: &mut StreamRequester, session: &mut Session<TcpFrameTransport>) {
@@ -1101,7 +1103,7 @@ fn serving_keys(
 }
 
 /// The authentication certificate among those an identity read answered
-/// with, in whatever order (RAPP v26.11.2 section 9.1 fixes none): the one
+/// with, in whatever order (RAPP v26.12.27 section 9.1 fixes none): the one
 /// whose fingerprint the session's card status names (section 8.4 item 2),
 /// or, before the phone has named one, the first whose key usage is an
 /// authentication certificate's. Each is parsed here, at the border.
@@ -1273,7 +1275,12 @@ fn unexpected_result(action: &str) -> ApiFailure {
 /// has been read, what the offering session says about the phone.
 fn handle_state(shared: &Shared) -> PairingStateDto {
     let mut dto = state_dto(&shared.phase);
-    dto.signing_available = !shared.end_requested && shared.signing.available();
+    if !shared.end_requested
+        && shared.signing.available()
+        && let (Some(pair), Some(leaf)) = (&dto.pair_id_hex, shared.signing.displayed)
+    {
+        dto.signing_card = Some(format!("{pair}:{}", hex::encode(leaf.as_bytes())));
+    }
     dto.card_present = shared
         .card
         .map(|status| matches!(status.card, CardPresence::Present(..)));
@@ -1291,7 +1298,7 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
             pair_id_hex: None,
             message: None,
             card_present: None,
-            signing_available: false,
+            signing_card: None,
         },
         Phase::AwaitingConfirmation { peer, profiles } => PairingStateDto {
             state: "awaiting_confirmation",
@@ -1306,7 +1313,7 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
             pair_id_hex: None,
             message: None,
             card_present: None,
-            signing_available: false,
+            signing_card: None,
         },
         Phase::Paired { pair_id } => PairingStateDto {
             state: "paired",
@@ -1314,7 +1321,7 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
             pair_id_hex: Some(hex::encode(pair_id.as_bytes())),
             message: None,
             card_present: None,
-            signing_available: false,
+            signing_card: None,
         },
         Phase::Denied => PairingStateDto {
             state: "denied",
@@ -1322,7 +1329,15 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
             pair_id_hex: None,
             message: None,
             card_present: None,
-            signing_available: false,
+            signing_card: None,
+        },
+        Phase::VersionMismatch => PairingStateDto {
+            state: "version_mismatch",
+            peer: None,
+            pair_id_hex: None,
+            message: None,
+            card_present: None,
+            signing_card: None,
         },
         Phase::Cancelled => PairingStateDto {
             state: "cancelled",
@@ -1330,7 +1345,7 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
             pair_id_hex: None,
             message: None,
             card_present: None,
-            signing_available: false,
+            signing_card: None,
         },
         Phase::Failed(message) => PairingStateDto {
             state: "failed",
@@ -1338,7 +1353,7 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
             pair_id_hex: None,
             message: Some(message.clone()),
             card_present: None,
-            signing_available: false,
+            signing_card: None,
         },
     }
 }
@@ -1398,6 +1413,7 @@ fn publish_decision_sender(handle_id: u64, decision_tx: Sender<Option<Vec<Profil
 fn search_failure_phase(error: PairingSearchError) -> Phase {
     match error {
         PairingSearchError::Stopped => Phase::Cancelled,
+        PairingSearchError::VersionMismatch => Phase::VersionMismatch,
         PairingSearchError::Ceremony(PairingError::DeniedLocally | PairingError::AbortedByPeer) => {
             Phase::Denied
         }
@@ -1605,6 +1621,9 @@ mod tests {
         assert_eq!(state_dto(&Phase::Offer).state, "offer");
         assert_eq!(state_dto(&Phase::Denied).state, "denied");
         assert_eq!(state_dto(&Phase::Cancelled).state, "cancelled");
+        let mismatch = state_dto(&search_failure_phase(PairingSearchError::VersionMismatch));
+        assert_eq!(mismatch.state, "version_mismatch");
+        assert!(mismatch.peer.is_none());
         assert_eq!(state_dto(&Phase::Paired { pair_id: PAIR }).state, "paired");
     }
 

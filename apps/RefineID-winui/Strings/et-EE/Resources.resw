@@ -159,6 +159,9 @@
   <data name="PairingCancelled" xml:space="preserve">
     <value>Sidumine tühistati.</value>
   </data>
+  <data name="PairingVersionMismatch" xml:space="preserve">
+    <value>Uuenda RefineID-d mõlemas seadmes.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
     <value>Sidumiskatse ebaõnnestus.</value>
   </data>

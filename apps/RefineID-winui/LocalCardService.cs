@@ -140,7 +140,8 @@ internal static partial class LocalCardService
         byte[]? pinBytes,
         string reason,
         string? reader,
-        string? expectedSerial
+        string? expectedSerial,
+        string? signingCard
     )
     {
         byte[] pathsBytes = [];
@@ -151,8 +152,8 @@ internal static partial class LocalCardService
         try
         {
             pathsBytes = JsonSerializer.SerializeToUtf8Bytes(
-                paths,
-                LocalCardJsonContext.Default.StringArray
+                new DocumentBatch(paths, signingCard),
+                LocalCardJsonContext.Default.DocumentBatch
             );
             pinCopy = pinBytes is { Length: > 0 } ? [.. pinBytes] : [];
             reasonBytes = Encoding.UTF8.GetBytes(reason);
