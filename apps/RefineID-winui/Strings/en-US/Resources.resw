@@ -522,17 +522,29 @@
   <data name="VerifyValidation" xml:space="preserve">
     <value>Validation time</value>
   </data>
-  <data name="VerifyLongTerm" xml:space="preserve">
-    <value>Long-term evidence</value>
+  <data name="VerifyLevel" xml:space="preserve">
+    <value>Evidence level</value>
   </data>
-  <data name="VerifyArchiveProof" xml:space="preserve">
-    <value>Verified archive timestamp</value>
+  <data name="VerifyUnverifiedLevel" xml:space="preserve">
+    <value>No verified level</value>
   </data>
-  <data name="VerifyNoArchive" xml:space="preserve">
-    <value>No verified archive timestamp</value>
+  <data name="VerifyBasicLevel" xml:space="preserve">
+    <value>B-B · Basic signature</value>
   </data>
-  <data name="VerifyNoProof" xml:space="preserve">
-    <value>No verified timestamp</value>
+  <data name="VerifyTimeLevel" xml:space="preserve">
+    <value>B-T · Trusted timestamp</value>
+  </data>
+  <data name="VerifyLongTermLevel" xml:space="preserve">
+    <value>B-LT · Long-term validation</value>
+  </data>
+  <data name="VerifyArchiveLevel" xml:space="preserve">
+    <value>B-LTA · Archived validation data</value>
+  </data>
+  <data name="VerifyRenewBefore" xml:space="preserve">
+    <value>Renew archive before</value>
+  </data>
+  <data name="VerifyRenewalDue" xml:space="preserve">
+    <value>Archive renewal due since</value>
   </data>
   <data name="VerifyTrustedLists" xml:space="preserve">
     <value>EU trusted lists</value>

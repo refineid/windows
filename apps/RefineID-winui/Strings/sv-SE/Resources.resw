@@ -522,17 +522,29 @@
   <data name="VerifyValidation" xml:space="preserve">
     <value>Valideringstid</value>
   </data>
-  <data name="VerifyLongTerm" xml:space="preserve">
-    <value>Långtidsvalidering</value>
+  <data name="VerifyLevel" xml:space="preserve">
+    <value>Bevisnivå</value>
   </data>
-  <data name="VerifyArchiveProof" xml:space="preserve">
-    <value>Verifierad arkivtidsstämpel</value>
+  <data name="VerifyUnverifiedLevel" xml:space="preserve">
+    <value>Ingen verifierad nivå</value>
   </data>
-  <data name="VerifyNoArchive" xml:space="preserve">
-    <value>Ingen verifierad arkivtidsstämpel</value>
+  <data name="VerifyBasicLevel" xml:space="preserve">
+    <value>B-B · Grundläggande underskrift</value>
   </data>
-  <data name="VerifyNoProof" xml:space="preserve">
-    <value>Ingen verifierad tidsstämpel</value>
+  <data name="VerifyTimeLevel" xml:space="preserve">
+    <value>B-T · Betrodd tidsstämpel</value>
+  </data>
+  <data name="VerifyLongTermLevel" xml:space="preserve">
+    <value>B-LT · Långtidsvalidering</value>
+  </data>
+  <data name="VerifyArchiveLevel" xml:space="preserve">
+    <value>B-LTA · Arkiverade valideringsdata</value>
+  </data>
+  <data name="VerifyRenewBefore" xml:space="preserve">
+    <value>Förnya arkivtidsstämpeln före</value>
+  </data>
+  <data name="VerifyRenewalDue" xml:space="preserve">
+    <value>Tidsfristen för förnyelse löpte ut</value>
   </data>
   <data name="VerifyTrustedLists" xml:space="preserve">
     <value>EU:s betrodda förteckningar</value>

@@ -76,6 +76,14 @@ internal sealed record VerifiedDocument(
                 throw new JsonException();
             }
 
+            if (
+                row.Assessment is JudgedSignature { Preservation: ArchiveEvidence } archival
+                && !archival.Archives.Any(time => time is AnchoredTime)
+                && !DocumentTimestamps.Any(time => time is AnchoredTime)
+            )
+            {
+                throw new JsonException();
+            }
             if (row.Countersigns is null)
             {
                 hasDocumentSignature = true;
@@ -111,7 +119,31 @@ internal abstract record SignatureAssessment;
 
 internal sealed record UnsupportedSignature : SignatureAssessment;
 
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+[JsonDerivedType(typeof(UnverifiedContent), "Unverified")]
+[JsonDerivedType(typeof(BasicEvidence), "Basic")]
+[JsonDerivedType(typeof(TimestampedEvidence), "Timestamped")]
+[JsonDerivedType(typeof(LongTermEvidence), "LongTerm")]
+[JsonDerivedType(typeof(RenewBefore), "RenewBefore")]
+[JsonDerivedType(typeof(RenewalDue), "RenewalDue")]
+internal abstract record Preservation;
+
+internal sealed record UnverifiedContent : Preservation;
+
+internal sealed record BasicEvidence : Preservation;
+
+internal sealed record TimestampedEvidence : Preservation;
+
+internal sealed record LongTermEvidence : Preservation;
+
+internal abstract record ArchiveEvidence(DateTimeOffset Until) : Preservation;
+
+internal sealed record RenewBefore(DateTimeOffset Until) : ArchiveEvidence(Until);
+
+internal sealed record RenewalDue(DateTimeOffset Until) : ArchiveEvidence(Until);
+
 internal sealed record JudgedSignature(
+    Preservation Preservation,
     VerificationVerdict Verdict,
     string? Issuer,
     SignedContent Content,
@@ -127,6 +159,21 @@ internal sealed record JudgedSignature(
 {
     void IJsonOnDeserialized.OnDeserialized()
     {
+        // Cross-field wire invariants only. Core judges the path, the imprint
+        // and the renewal boundary against a single verification clock.
+        bool intact = Content == SignedContent.Intact && SignatureValid;
+        if (
+            (Preservation is UnverifiedContent) == intact
+            || (intact && (Preservation is BasicEvidence) != (Proven is null))
+            || (
+                Preservation is LongTermEvidence or ArchiveEvidence
+                && (Chain != CertificatePath.Anchored || Revocation is not GoodStatus)
+            )
+            || (Preservation is ArchiveEvidence archive && archive.Until <= Proven)
+        )
+        {
+            throw new JsonException();
+        }
         if (Revocation is RevokedAfterProof later && (Proven is null || later.At <= Proven))
         {
             throw new JsonException();

@@ -522,17 +522,29 @@
   <data name="VerifyValidation" xml:space="preserve">
     <value>Kontrolli aeg</value>
   </data>
-  <data name="VerifyLongTerm" xml:space="preserve">
-    <value>Pikaajaline tõendus</value>
+  <data name="VerifyLevel" xml:space="preserve">
+    <value>Allkirja tase</value>
   </data>
-  <data name="VerifyArchiveProof" xml:space="preserve">
-    <value>Kinnitatud arhiiviajatempel</value>
+  <data name="VerifyUnverifiedLevel" xml:space="preserve">
+    <value>Tase pole kinnitatud</value>
   </data>
-  <data name="VerifyNoArchive" xml:space="preserve">
-    <value>Kinnitatud arhiiviajatempel puudub</value>
+  <data name="VerifyBasicLevel" xml:space="preserve">
+    <value>B-B · Põhiallkiri</value>
   </data>
-  <data name="VerifyNoProof" xml:space="preserve">
-    <value>Kinnitatud ajatempel puudub</value>
+  <data name="VerifyTimeLevel" xml:space="preserve">
+    <value>B-T · Usaldusväärne ajatempel</value>
+  </data>
+  <data name="VerifyLongTermLevel" xml:space="preserve">
+    <value>B-LT · Pikaajaline valideerimine</value>
+  </data>
+  <data name="VerifyArchiveLevel" xml:space="preserve">
+    <value>B-LTA · Arhiveeritud valideerimisandmed</value>
+  </data>
+  <data name="VerifyRenewBefore" xml:space="preserve">
+    <value>Uuenda arhiiviajatemplit enne</value>
+  </data>
+  <data name="VerifyRenewalDue" xml:space="preserve">
+    <value>Arhiiviajatempli uuendamise tähtaeg möödus</value>
   </data>
   <data name="VerifyTrustedLists" xml:space="preserve">
     <value>ELi usaldusnimekirjad</value>

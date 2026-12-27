@@ -7,8 +7,8 @@
 
 use refineid_doc_sign::NameExt;
 use refineid_doc_sign::verification::{
-    DocumentFailure, Revision, Revocation, SignatureOutcome, SignatureReport, SignatureRow,
-    TimestampReport,
+    DocumentFailure, Revision, Revocation, SignatureLevel, SignatureOutcome, SignatureReport,
+    SignatureRow, TimestampReport,
 };
 use refineid_doc_sign::x509::DateTime;
 use refineid_windows_doc_sign::trusted_lists::AnchorSource;
@@ -203,8 +203,36 @@ enum Assessment {
     Judged(Findings),
 }
 
+/// Only a verified archive can carry a renewal instant.
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "until")]
+enum Preservation {
+    Unverified,
+    Basic,
+    Timestamped,
+    LongTerm,
+    RenewBefore(Instant),
+    RenewalDue(Instant),
+}
+
+impl From<SignatureLevel> for Preservation {
+    fn from(level: SignatureLevel) -> Self {
+        match level {
+            SignatureLevel::Unverified => Self::Unverified,
+            SignatureLevel::Basic => Self::Basic,
+            SignatureLevel::Timestamped => Self::Timestamped,
+            SignatureLevel::LongTerm => Self::LongTerm,
+            SignatureLevel::Archival(window) if window.expired() => {
+                Self::RenewalDue(Instant(window.until()))
+            }
+            SignatureLevel::Archival(window) => Self::RenewBefore(Instant(window.until())),
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Findings {
+    preservation: Preservation,
     #[serde(with = "Verdict")]
     verdict: DocumentVerdict,
     issuer: Option<String>,
@@ -214,8 +242,8 @@ struct Findings {
     revocation: Status,
     proven: Option<Instant>,
     claimed: Option<Instant>,
-    timestamps: Vec<Stamp>,
-    archives: Vec<Stamp>,
+    timestamps: Box<[Stamp]>,
+    archives: Box<[Stamp]>,
     validated_at: Instant,
 }
 
@@ -223,6 +251,7 @@ impl Findings {
     fn of(report: &SignatureReport, stale: bool) -> Self {
         let issuer = report.signer_certificate().view().issuer;
         Self {
+            preservation: report.level().into(),
             verdict: DocumentVerdict::of_signature(report, stale),
             issuer: issuer
                 .common_name()
@@ -270,9 +299,9 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/verification");
         let now = refineid_doc_sign::now_date_time();
-        for (file, verdict, content) in [
-            ("RefineID-original.pdf", "Indeterminate", "Intact"),
-            ("RefineID-modified.pdf", "NotValid", "Changed"),
+        for (file, verdict, content, level) in [
+            ("RefineID-original.pdf", "Indeterminate", "Intact", "Basic"),
+            ("RefineID-modified.pdf", "NotValid", "Changed", "Unverified"),
         ] {
             let report = verify_file_under(&directory.join(file), &TrustAnchors::default(), now)?;
             let document = VerifiedDocument {
@@ -293,6 +322,8 @@ mod tests {
             let facts = &row["assessment"];
             assert_eq!(facts["kind"], "Judged");
             assert_eq!(facts["content"], content);
+            assert_eq!(facts["preservation"]["kind"], level);
+            assert!(facts["preservation"].get("until").is_none());
             assert_eq!(facts["signature_valid"], true);
             assert_eq!(facts["issuer"], "RefineID sample signer");
             assert_eq!(facts["chain"], "Unverified");

@@ -219,13 +219,24 @@ internal sealed class VerificationSummary
         {
             yield return new(Strings.Get("VerifyArchive"), Stamp(stamp));
         }
-        // A live revocation answer alone says nothing about embedded archival material.
         yield return new(
-            Strings.Get("VerifyLongTerm"),
-            signer.Archives.Any(time => time is AnchoredTime) ? Strings.Get("VerifyArchiveProof")
-                : signer.Proven.HasValue ? Strings.Get("VerifyNoArchive")
-                : Strings.Get("VerifyNoProof")
+            Strings.Get("VerifyLevel"),
+            signer.Preservation switch
+            {
+                BasicEvidence => Strings.Get("VerifyBasicLevel"),
+                TimestampedEvidence => Strings.Get("VerifyTimeLevel"),
+                LongTermEvidence => Strings.Get("VerifyLongTermLevel"),
+                ArchiveEvidence => Strings.Get("VerifyArchiveLevel"),
+                _ => Strings.Get("VerifyUnverifiedLevel"),
+            }
         );
+        if (signer.Preservation is ArchiveEvidence archive)
+        {
+            yield return new(
+                Strings.Get(archive is RenewalDue ? "VerifyRenewalDue" : "VerifyRenewBefore"),
+                archive.Until.ToLocalTime().ToString("G", CultureInfo.CurrentCulture)
+            );
+        }
         yield return new(Strings.Get("VerifyValidation"), Time(signer.ValidatedAt));
     }
 

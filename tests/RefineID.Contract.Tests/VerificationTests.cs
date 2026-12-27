@@ -13,7 +13,7 @@ public sealed class VerificationTests
          "lists":{"kind":"Current","fetched":"2026-01-01T12:00:00Z"},
          "signatures":[{"signer":"Sample signer","countersigns":null,
          "assessment":{"kind":"Judged","verdict":"Indeterminate","issuer":"Sample issuer",
-         "content":"Intact","signature_valid":true,"chain":"Unverified",
+         "preservation":{"kind":"Basic"},"content":"Intact","signature_valid":true,"chain":"Unverified",
          "revocation":{"kind":"Unavailable"},"proven":null,"claimed":"2026-01-01T00:00:00Z",
          "timestamps":[],"archives":[],"validated_at":"2026-01-01T12:00:00Z"}}],
          "document_timestamps":[]},"error":null}
@@ -34,12 +34,19 @@ public sealed class VerificationTests
         Assert.True(signer.SignatureValid);
         Assert.Equal(CertificatePath.Unverified, signer.Chain);
         Assert.IsType<UnavailableStatus>(signer.Revocation);
+        Assert.IsType<BasicEvidence>(signer.Preservation);
         Assert.Null(signer.Proven);
         Assert.NotNull(signer.Claimed);
     }
 
     [Theory]
     [InlineData("\"signature_valid\":true,", "")]
+    [InlineData("\"preservation\":{\"kind\":\"Basic\"},", "")]
+    [InlineData("\"Basic\"", "\"Timestamped\"")]
+    [InlineData("\"Basic\"", "\"LongTerm\"")]
+    [InlineData("\"Basic\"", "\"RenewalDue\"")]
+    [InlineData("\"Basic\"", "\"Basic\",\"until\":\"2030-01-01T00:00:00Z\"")]
+    [InlineData("\"Intact\"", "\"Changed\"")]
     [InlineData("\"Intact\"", "\"SomethingElse\"")]
     [InlineData("\"Indeterminate\"", "1")]
     [InlineData("\"Indeterminate\"", "\"Valid, Indeterminate\"")]
@@ -60,10 +67,53 @@ public sealed class VerificationTests
         );
     }
 
+    [Theory]
+    [InlineData("RenewBefore")]
+    [InlineData("RenewalDue")]
+    public void Only_a_verified_archive_carries_a_renewal_instant(string kind)
+    {
+        const string deadline = "2030-01-01T00:00:00Z";
+        const string stamp = "{\"kind\":\"Anchored\",\"time\":\"2026-01-01T11:00:00Z\"}";
+        string json = Reply
+            .Replace("\"Basic\"", $"\"{kind}\",\"until\":\"{deadline}\"", StringComparison.Ordinal)
+            .Replace("Indeterminate", "Valid", StringComparison.Ordinal)
+            .Replace("Unverified", "Anchored", StringComparison.Ordinal)
+            .Replace(
+                "\"Unavailable\"",
+                "\"Good\",\"at\":\"2026-01-01T12:00:00Z\"",
+                StringComparison.Ordinal
+            )
+            .Replace(
+                "\"proven\":null",
+                "\"proven\":\"2026-01-01T10:00:00Z\"",
+                StringComparison.Ordinal
+            )
+            .Replace(
+                "\"document_timestamps\":[]",
+                $"\"document_timestamps\":[{stamp}]",
+                StringComparison.Ordinal
+            );
+        var document = Assert.IsType<VerifiedDocument>(Read(json));
+        var signer = Assert.IsType<JudgedSignature>(Assert.Single(document.Signatures).Assessment);
+        var archive = Assert.IsAssignableFrom<ArchiveEvidence>(signer.Preservation);
+        Assert.Equal(kind == "RenewalDue", archive is RenewalDue);
+        Assert.Equal(
+            DateTimeOffset.Parse(deadline, System.Globalization.CultureInfo.InvariantCulture),
+            archive.Until
+        );
+        Assert.ThrowsAny<JsonException>(() =>
+            Read(json.Replace(stamp, "", StringComparison.Ordinal))
+        );
+        Assert.ThrowsAny<JsonException>(() =>
+            Read(json.Replace(deadline, "2024-01-01T00:00:00Z", StringComparison.Ordinal))
+        );
+    }
+
     [Fact]
     public void Later_revocation_and_archive_proof_keep_their_types()
     {
         string json = Reply
+            .Replace("Basic", "Timestamped", StringComparison.Ordinal)
             .Replace("Indeterminate", "Valid", StringComparison.Ordinal)
             .Replace("Unverified", "Anchored", StringComparison.Ordinal)
             .Replace(

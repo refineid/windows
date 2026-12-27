@@ -53,6 +53,19 @@ the default window size and at the capture size, including date formats,
 wrapping and the expanded signer details. The certificate’s actual
 signer and issuer names remain in their original language.
 
+### Preservation evidence
+
+Expand each signer. The intact self-signed sample shows B-B alongside
+**Not confirmed**. The modified file has no verified level. For a live
+control, use a disposable PDF signed by a trusted signer. With RAPP,
+choose remote access and type the code displayed by the phone. Approve
+only the intended sample on the phone and keep the signed file local.
+
+Compare the displayed evidence level with [Core's evidence rules](../core/Documentation/architecture/signature-evidence.md).
+B-LT needs retained validation data. Only B-LTA shows a renewal deadline,
+in local time. Reaching it changes the renewal message independently of
+the signature verdict. Never use a test root to obtain a positive result.
+
 ### Safety checks
 
 | Misleading display | Control | Evidence |
