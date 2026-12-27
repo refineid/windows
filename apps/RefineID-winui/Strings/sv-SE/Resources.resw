@@ -171,6 +171,15 @@
   <data name="PairingDenied" xml:space="preserve">
     <value>Telefonen nekade parkopplingen.</value>
   </data>
+  <data name="PairingRevoked" xml:space="preserve">
+    <value>Parkopplingen togs bort på telefonen.</value>
+  </data>
+  <data name="PhoneCardUnavailable" xml:space="preserve">
+    <value>Telefonen kunde inte läsa kortet.</value>
+  </data>
+  <data name="PhoneConnectionFailed" xml:space="preserve">
+    <value>Det gick inte att ansluta till telefonen.</value>
+  </data>
   <data name="PairingCancelled" xml:space="preserve">
     <value>Parkopplingen avbröts.</value>
   </data>

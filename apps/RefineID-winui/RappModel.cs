@@ -3,6 +3,7 @@
 
 namespace RefineID;
 
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 /// <summary>The native JSON envelope: exactly one of data or error.</summary>
@@ -35,18 +36,54 @@ internal sealed class BeginPairingResult
     public ulong Handle { get; init; }
 }
 
+/// <summary>What the live session confirms about the identity shown on this page.</summary>
+[JsonConverter(typeof(DisplayedCardConverter))]
+internal enum DisplayedCard
+{
+    Unavailable,
+    Present,
+    Signing,
+}
+
+internal sealed class DisplayedCardConverter : JsonConverter<DisplayedCard>
+{
+    public override DisplayedCard Read(
+        ref Utf8JsonReader reader,
+        Type typeToConvert,
+        JsonSerializerOptions options
+    ) =>
+        reader.TokenType == JsonTokenType.String
+            ? reader.GetString() switch
+            {
+                "unavailable" => DisplayedCard.Unavailable,
+                "present" => DisplayedCard.Present,
+                "signing" => DisplayedCard.Signing,
+                _ => throw new JsonException(),
+            }
+            : throw new JsonException();
+
+    public override void Write(
+        Utf8JsonWriter writer,
+        DisplayedCard value,
+        JsonSerializerOptions options
+    ) => throw new NotSupportedException();
+}
+
 /// <summary>The current pairing state, plus the peer once it connects.</summary>
 internal sealed class PairingState : IJsonOnDeserialized
 {
-    [JsonPropertyName("signing_available")]
-    public bool SigningAvailable { get; init; }
+    [JsonPropertyName("displayed_card")]
+    public DisplayedCard Card { get; init; }
 
     [JsonPropertyName("state")]
     public required PairingPhase State { get; init; }
 
     void IJsonOnDeserialized.OnDeserialized()
     {
-        if ((this.State == PairingPhase.AwaitingConfirmation) != (this.Peer is not null))
+        if (
+            (this.State == PairingPhase.AwaitingConfirmation) != (this.Peer is not null)
+            || (this.State != PairingPhase.Paired && this.Card != DisplayedCard.Unavailable)
+        )
         {
             throw new System.Text.Json.JsonException();
         }

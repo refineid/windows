@@ -171,6 +171,15 @@
   <data name="PairingDenied" xml:space="preserve">
     <value>Telefon keeldus sidumisest.</value>
   </data>
+  <data name="PairingRevoked" xml:space="preserve">
+    <value>Sidumine eemaldati telefonis.</value>
+  </data>
+  <data name="PhoneCardUnavailable" xml:space="preserve">
+    <value>Telefon ei saanud kaarti lugeda.</value>
+  </data>
+  <data name="PhoneConnectionFailed" xml:space="preserve">
+    <value>Telefoniga ei saanud ühendust.</value>
+  </data>
   <data name="PairingCancelled" xml:space="preserve">
     <value>Sidumine tühistati.</value>
   </data>

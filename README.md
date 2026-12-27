@@ -409,9 +409,18 @@ for each key it uses (PIN 1 asked once and held in its memory, PIN 2 for
 every signature), and no CAN, PIN, or private key ever reaches the
 requester. Browsers, the PKCS#11 slot and the card module are offered the
 phone's certificate while a session on this computer heard its card
-within the last 120 seconds. Forgetting a pairing tells the phone with a
-`pairing_revoked` close, on an open session at once or as the first
-message of the next one. The crate carries the stream transport
+within the last 120 seconds. WinUI displays the cardholder only while the
+live session confirms that same card. Signing also requires the phone's
+current signing offer.
+
+Windows reuses its saved pairing. To change phones, forget the pairing
+first. Forgetting sends a best-effort `pairing_revoked` close on an open
+session. The receiving peer removes the pairing immediately. If the
+devices are disconnected, forget the pairing separately on each device.
+A failed connection alone never deletes a pairing. Keep the desktop app
+and browser drivers on the same RAPP version.
+
+The crate carries the stream transport
 `fi.refineid.stream`; `refineid-rapp-ble` carries `fi.refineid.rapp.ble`.
 `refineid-rapp-cli` is the development requester and mock custodian. The
 phone-side custodians live in their own platform repositories.

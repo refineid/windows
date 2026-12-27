@@ -91,9 +91,9 @@ internal sealed partial class PairingDialog : ContentDialog
         {
             begun = await Task.Run(() => NativeRappService.BeginPairing(code)).ConfigureAwait(true);
         }
-        catch (NativeRappException error)
+        catch (NativeRappException)
         {
-            this.TakeNextCode(error.Message);
+            this.TakeNextCode(Strings.Get("PairingFailed"));
             return;
         }
 
@@ -160,9 +160,9 @@ internal sealed partial class PairingDialog : ContentDialog
         {
             state = NativeRappService.PollPairing(current);
         }
-        catch (NativeRappException error)
+        catch (NativeRappException)
         {
-            this.TakeNextCode(error.Message);
+            this.TakeNextCode(Strings.Get("PairingFailed"));
             return;
         }
 
@@ -179,6 +179,9 @@ internal sealed partial class PairingDialog : ContentDialog
             case PairingPhase.Denied:
                 this.TakeNextCode(Strings.Get("PairingDenied"));
                 break;
+            case PairingPhase.Revoked:
+                this.TakeNextCode(Strings.Get("PairingRevoked"));
+                break;
             case PairingPhase.Cancelled:
                 this.TakeNextCode(Strings.Get("PairingCancelled"));
                 break;
@@ -186,7 +189,7 @@ internal sealed partial class PairingDialog : ContentDialog
                 this.TakeNextCode(Strings.Get("PairingVersionMismatch"));
                 break;
             case PairingPhase.Failed:
-                this.TakeNextCode(state.Message ?? Strings.Get("PairingFailed"));
+                this.TakeNextCode(Strings.Get("PairingFailed"));
                 break;
             case PairingPhase.Offer:
                 break;
@@ -208,9 +211,9 @@ internal sealed partial class PairingDialog : ContentDialog
         {
             NativeRappService.ConfirmPairing(current, []);
         }
-        catch (NativeRappException error)
+        catch (NativeRappException)
         {
-            this.TakeNextCode(error.Message);
+            this.TakeNextCode(Strings.Get("PairingFailed"));
             return;
         }
 
