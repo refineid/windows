@@ -289,6 +289,31 @@ dotnet publish apps/RefineID-winui/RefineID.csproj `
   -p:PackageCertificateThumbprint=<thumbprint>
 ```
 
+### Desktop app and Store screenshots
+
+The [Windows Store candidates workflow](.github/workflows/store.yml) produces
+an unsigned `RefineID-Desktop-<architecture>-<commit>` alongside each Store
+upload. Download a trusted build for your CPU, extract the whole archive
+and run `RefineID.exe` with Windows App Runtime 2 installed. The desktop
+app uses the same Release configuration, build time and native bridges as
+the Store candidate. It runs unpackaged and does not install drivers.
+
+To capture Store images, use an unlocked Windows desktop with the matching
+checkout, PowerShell 7.3 or later and the .NET 10 SDK. Pick a new output
+directory for each run.
+
+```powershell
+./scripts/capture-store.ps1 -AppDirectory C:\RefineID\desktop -Destination C:\RefineID\screenshots
+```
+
+The [capture host](tests/StoreScreenshots) opens the built app's real WinUI
+window in a separate process for each of English, Finnish, Swedish and
+Estonian. It disables live discovery before the page loads and supplies
+a fictional cardholder and sample PDF names. It checks the language,
+document count and layout, then captures just that window at 1366 × 768.
+Review all four PNGs before uploading them. The host and sample data stay
+outside both app artifacts.
+
 ## Development install
 
 Keep test-signed DLLs on development machines.

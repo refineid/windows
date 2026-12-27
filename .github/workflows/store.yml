@@ -10,6 +10,7 @@ on:
     paths:
       - .github/workflows/store.yml
       - scripts/*store*
+      - tests/StoreScreenshots/**
       - scripts/app-package.ps1
 
 permissions:
@@ -74,9 +75,43 @@ jobs:
           compression-level: 0
           overwrite: true
 
+      # Use the same release configuration, time and native bridges. The
+      # unpackaged build can run on a test desktop without signing an MSIX.
+      - name: Build the standalone WinUI app for desktop testing
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}\refineid-cargo-target
+        run: |
+          $dest = "$env:RUNNER_TEMP\desktop"
+          dotnet build apps/RefineID-winui/RefineID.csproj -c Release --no-incremental `
+            -p:Platform=${{ matrix.arch }} "-p:RefineIdBuildTicks=$env:STORE_TICKS" `
+            -p:RefineIdStoreBuild=true -p:WindowsPackageType=None -p:EnableMsixTooling=false `
+            -p:SkipRustBuild=true -p:DebugType=none -p:DebugSymbols=false -o $dest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in 'RefineID.exe','RefineID.dll','RefineID.pri','refineid_settings_ffi.dll','refineid_rapp_ffi.dll') {
+            if (!(Test-Path -LiteralPath "$dest\$file" -PathType Leaf)) { throw "Missing $file" }
+          }
+
+      - name: Save unsigned desktop test app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RefineID-Desktop-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/desktop/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+      - name: Compile the screenshot host against the desktop app
+        run: |
+          dotnet build tests/StoreScreenshots -c Release -r win-${{ matrix.arch }} `
+            "-p:PackageRoot=$env:RUNNER_TEMP\desktop" -o "$env:RUNNER_TEMP\capture-host"
+
   package-check:
     name: Kit package checks ${{ matrix.arch }}
     needs: store
+    # Check every uploaded candidate even if desktop tooling later failed.
+    # A missing candidate will fail its own download step.
+    if: ${{ !cancelled() && needs.store.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
