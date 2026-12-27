@@ -75,18 +75,33 @@ internal sealed partial class CaptureApp : RefineID.App
     private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly TimeSpan LayoutTimeout = TimeSpan.FromSeconds(10);
     private Window? window;
+
+    private enum View
+    {
+        Queue,
+        Empty,
+        Pairing,
+        Verification,
+    }
+
+    private static View screen;
     private static string[] samples = [];
 
     [STAThread]
     public static void Main(string[] args)
     {
         string language = args.First();
-        samples = args.Skip(1).SingleOrDefault() switch
+        (screen, samples) = args.Skip(1).SingleOrDefault() switch
         {
-            null or "Queue" => [],
-            "Original" => ["RefineID-original.pdf"],
-            "Modified" => ["RefineID-modified.pdf"],
-            "Batch" => ["RefineID-original.pdf", "RefineID-modified.pdf"],
+            null or "Queue" => (View.Queue, Array.Empty<string>()),
+            "Empty" => (View.Empty, Array.Empty<string>()),
+            "Pairing" => (View.Pairing, Array.Empty<string>()),
+            "Original" => (View.Verification, new[] { "RefineID-original.pdf" }),
+            "Modified" => (View.Verification, new[] { "RefineID-modified.pdf" }),
+            "Batch" => (
+                View.Verification,
+                new[] { "RefineID-original.pdf", "RefineID-modified.pdf" }
+            ),
             _ => throw new ArgumentException("Unknown example."),
         };
         Example.For(language);
@@ -114,7 +129,7 @@ internal sealed partial class CaptureApp : RefineID.App
             var root = (Grid)window.Content;
             var page = (Page)((Frame)root.FindName("RootFrame")).Content;
             root.IsHitTestVisible = false;
-            if (samples.Length != 0)
+            if (screen == View.Verification)
             {
                 await CaptureVerificationAsync(window, (Frame)root.FindName("RootFrame"), language);
                 window.Close();
@@ -125,16 +140,38 @@ internal sealed partial class CaptureApp : RefineID.App
             await WindowCapture.SizeAsync(window).WaitAsync(LayoutTimeout);
             if (
                 content.ScrollableHeight > 0
+                || page.FindName("DiagnosticsText") is not null
+                || !string.IsNullOrEmpty(((TitleBar)root.FindName("AppTitleBar")).Subtitle)
                 || ((TextBlock)page.FindName("IdentityLabelText")).Text != example.Person
-                || ((StackPanel)page.FindName("DocumentPileList")).Children.Count
-                    != example.Documents.Length
-                || !VisibleButton(page, "VerifyActionButton", example.Verify)
-                || !VisibleButton(page, "SignActionButton", example.Sign)
+                || ((ItemsControl)page.FindName("DocumentPileList")).Items.Count
+                    != (screen == View.Empty ? 0 : example.Documents.Length)
+                || (
+                    screen != View.Empty
+                    && (
+                        !VisibleButton(page, "VerifyActionButton", example.Verify)
+                        || !VisibleButton(page, "SignActionButton", example.Sign)
+                    )
+                )
             )
             {
                 throw new InvalidOperationException("Unexpected language, layout or example data.");
             }
-            await WindowCapture.SaveAsync(window, language + ".png");
+            if (screen == View.Empty)
+            {
+                CheckInvitation(page);
+            }
+            if (screen == View.Pairing)
+            {
+                await CapturePairingAsync(window, language);
+            }
+            else
+            {
+                await WindowCapture.SaveAsync(window, language + ".png");
+                if (screen == View.Queue)
+                {
+                    await CheckQueueAsync(page, example);
+                }
+            }
             window.Close();
         }
         catch (Exception error)
@@ -213,6 +250,23 @@ internal sealed partial class CaptureApp : RefineID.App
         await WindowCapture.SaveAsync(window, language + ".png");
     }
 
+    private static void CheckInvitation(Page page)
+    {
+        var drop = (Border)page.FindName("DocumentDropBox");
+        var choose = (Button)page.FindName("ChooseDocumentsButton");
+        var hint = (TextBlock)page.FindName("DropInvitationText");
+        var top = hint.TransformToVisual(drop).TransformPoint(default).Y;
+        var bottom =
+            drop.ActualHeight
+            - choose.TransformToVisual(drop).TransformPoint(default).Y
+            - choose.ActualHeight;
+        // Allow one device-independent pixel of layout rounding at fractional scale.
+        if (choose.ActualHeight <= 0 || !choose.IsEnabled || Math.Abs(top - bottom) > 1)
+        {
+            throw new InvalidDataException("Unbalanced document invitation");
+        }
+    }
+
     private static bool VisibleButton(Page page, string id, string label) =>
         page.FindName(id)
             is Button { IsEnabled: true, ActualWidth: > 0, Visibility: Visibility.Visible } button
@@ -241,7 +295,14 @@ internal sealed partial class CaptureApp : RefineID.App
             page,
             JsonSerializer.Deserialize(JsonSerializer.Serialize(model), local.FieldType)
         );
-        type.GetMethod("AddDocuments", Members)!.Invoke(page, [example.Documents]);
+        if (screen == View.Empty)
+        {
+            type.GetMethod("RefreshUi", Members)!.Invoke(page, null);
+        }
+        else
+        {
+            type.GetMethod("AddDocuments", Members)!.Invoke(page, [example.Documents]);
+        }
         var content = (ScrollViewer)page.FindName("ContentRoot");
         content.Visibility = Visibility.Visible;
         return content;

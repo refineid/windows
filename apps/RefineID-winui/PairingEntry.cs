@@ -6,20 +6,18 @@ namespace RefineID;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-/// <summary>A partial or complete entry formatted as the phone displays it.</summary>
+/// <summary>A partial or complete entry in the RAPP alphabet.</summary>
 internal sealed class PairingEntry
 {
     // RAPP v26.12.26 sections 3.1 and 3.2. Reject a bad paste as a whole.
-    internal const int GroupSize = 2;
     private const int SymbolCount = 6;
     private const string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
     private PairingEntry(string symbols) => this.Symbols = symbols;
 
     internal static PairingEntry Empty { get; } = new(string.Empty);
-    internal string Symbols { get; }
-    internal int ActiveGroup => this.Symbols.Length / GroupSize;
-    internal bool IsComplete => this.Symbols.Length == SymbolCount;
+    private string Symbols { get; }
+    private bool IsComplete => this.Symbols.Length == SymbolCount;
 
     internal static PairingEntry? Parse(string text)
     {
@@ -45,12 +43,6 @@ internal sealed class PairingEntry
             symbols[used++] = upper;
         }
         return new PairingEntry(new string(symbols[..used]));
-    }
-
-    internal string Group(int index)
-    {
-        int start = Math.Min(index * GroupSize, this.Symbols.Length);
-        return this.Symbols.Substring(start, Math.Min(GroupSize, this.Symbols.Length - start));
     }
 
     /// <summary>Only a complete entry can start the native requester.</summary>

@@ -15,9 +15,6 @@ public sealed class PairingTests
     public void Separators_and_case_only_affect_presentation()
     {
         PairingEntry typed = Assert.IsType<PairingEntry>(PairingEntry.Parse("7k x4-m9"));
-        Assert.Equal("7K", typed.Group(0));
-        Assert.Equal("X4", typed.Group(1));
-        Assert.Equal("M9", typed.Group(2));
         Assert.Equal(Example, PairingEntry.Complete.From(typed)?.Symbols);
         Assert.Null(PairingEntry.Complete.From(PairingEntry.Empty));
         Assert.Null(PairingEntry.Complete.From(PairingEntry.Parse("7K X4")!));

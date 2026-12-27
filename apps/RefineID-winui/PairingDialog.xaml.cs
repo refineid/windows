@@ -5,24 +5,15 @@ namespace RefineID;
 
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 
 /// <summary>
-/// Takes the code the phone shows, as the phone shows it: three groups of
-/// two, and a complete code starts the pairing at once. The dialog polls
-/// the pairing's progress, confirms the offer once and reports
-/// the paired handle. A pairing that does not complete says why under the
-/// code and takes the next one.
+/// One native editor owns the text and caret. Only a complete phone code starts discovery.
 /// </summary>
 internal sealed partial class PairingDialog : ContentDialog
 {
-    /// <summary>
-    /// What an empty group shows: two blanks the width of its symbols, so
-    /// nothing reads as a code before one is typed.
-    /// </summary>
-    private const string EmptyGroup = "\u00A0\u00A0";
-
     private readonly DispatcherQueueTimer timer;
     private readonly PairingAttempt attempt = new();
 
@@ -38,12 +29,8 @@ internal sealed partial class PairingDialog : ContentDialog
 
         this.Opened += (sender, args) => this.FocusCode();
         this.Closing += this.OnClosing;
-        this.Render(PairingEntry.Empty);
+        AutomationProperties.SetHelpText(this.CodeBox, this.Instructions.Text);
     }
-
-    private TextBlock[] Groups => [this.Group0, this.Group1, this.Group2];
-
-    private Border[] GroupLines => [this.Group0Line, this.Group1Line, this.Group2Line];
 
     private async void CodeBox_TextChanged(object sender, TextChangedEventArgs args)
     {
@@ -52,53 +39,19 @@ internal sealed partial class PairingDialog : ContentDialog
             return;
         }
 
-        string typed = this.CodeBox.Text;
-        if (PairingEntry.Parse(typed) is not { } entry)
+        // Normalize only the value we send. Keep selection, undo and paste native.
+        if (PairingEntry.Parse(this.CodeBox.Text) is not { } entry)
         {
-            this.CodeBox.Text = string.Empty;
-            this.Render(PairingEntry.Empty);
             this.ShowStatus(Strings.Get("PairingInputError"));
             return;
         }
-        if (!string.Equals(entry.Symbols, typed, StringComparison.Ordinal))
-        {
-            this.CodeBox.Text = entry.Symbols;
-            this.CodeBox.SelectionStart = entry.Symbols.Length;
-            return;
-        }
 
-        this.Render(entry);
+        this.StatusText.Visibility = Visibility.Collapsed;
         if (PairingEntry.Complete.From(entry) is { } code)
         {
             await this.BeginAsync(code).ConfigureAwait(true);
         }
     }
-
-    private void Render(PairingEntry entry)
-    {
-        TextBlock[] groups = this.Groups;
-        Border[] lines = this.GroupLines;
-        for (int index = 0; index < groups.Length; index++)
-        {
-            string digits = entry.Group(index);
-            bool typedGroup = digits.Length > 0;
-            groups[index].Text = typedGroup ? digits : EmptyGroup;
-            groups[index].Foreground = Brush(
-                typedGroup ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"
-            );
-            bool typing = index == entry.ActiveGroup && !entry.IsComplete;
-            lines[index].BorderBrush = Brush(
-                typing ? "AccentFillColorDefaultBrush" : "ControlStrokeColorDefaultBrush"
-            );
-        }
-    }
-
-    /// <summary>A theme brush by name; a theme without it leaves the element's own.</summary>
-    private static Brush? Brush(string key) =>
-        Application.Current.Resources.TryGetValue(key, out object? resource)
-        && resource is Brush brush
-            ? brush
-            : null;
 
     private void FocusCode() => _ = this.CodeBox.Focus(FocusState.Programmatic);
 
@@ -107,7 +60,7 @@ internal sealed partial class PairingDialog : ContentDialog
     {
         this.attempt.Start();
         this.CodeBox.IsEnabled = false;
-        this.StatusText.Visibility = Visibility.Collapsed;
+        this.ShowStatus(Strings.Get("PairingSearching"));
         BeginPairingResult begun;
         try
         {
@@ -148,17 +101,26 @@ internal sealed partial class PairingDialog : ContentDialog
             NativeRappService.EndPairing(current);
         }
 
-        this.ShowStatus(reason);
         this.CodeBox.IsEnabled = true;
         this.CodeBox.Text = string.Empty;
-        this.Render(PairingEntry.Empty);
+        this.ShowStatus(reason);
         this.FocusCode();
     }
 
     private void ShowStatus(string message)
     {
+        if (this.StatusText.Visibility == Visibility.Visible && this.StatusText.Text == message)
+        {
+            return;
+        }
         this.StatusText.Text = message;
         this.StatusText.Visibility = Visibility.Visible;
+        if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+        {
+            FrameworkElementAutomationPeer
+                .CreatePeerForElement(this.StatusText)
+                .RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
     }
 
     private void OnPoll(DispatcherQueueTimer sender, object args)
@@ -239,7 +201,6 @@ internal sealed partial class PairingDialog : ContentDialog
             CancelAndRelease(current);
         }
         this.CodeBox.Text = string.Empty;
-        this.Render(PairingEntry.Empty);
     }
 
     private static void CancelAndRelease(ulong current)

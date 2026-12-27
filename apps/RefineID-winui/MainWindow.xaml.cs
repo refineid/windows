@@ -5,6 +5,7 @@ namespace RefineID;
 
 using System;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
@@ -14,12 +15,11 @@ using WinRT.Interop;
 /// <summary>The single window: a Mica-backed title bar over the main page.</summary>
 internal sealed partial class MainWindow : Window
 {
-    /// <summary>Default window size matching the compact macOS desktop layout.</summary>
+    /// <summary>Initial desktop window size in physical pixels.</summary>
     private static readonly SizeInt32 InitialSize = new(560, 480);
 
     /// <summary>
-    /// Minimum window size in effective pixels, matching the macOS 560-pixel
-    /// single-window floor while keeping every panel legible.
+    /// Minimum window size in effective pixels for the card and document actions.
     /// </summary>
     private static readonly SizeInt32 MinimumSize = new(560, 400);
 
@@ -81,6 +81,8 @@ internal sealed partial class MainWindow : Window
         this.InitializeComponent();
         this.ExtendsContentIntoTitleBar = true;
         this.SetTitleBar(this.AppTitleBar);
+        this.AppTitleBar.ActualThemeChanged += (_, _) => this.MatchCaptionTheme();
+        this.MatchCaptionTheme();
 #if DEBUG
         // A development build names its version on every page, in the
         // title bar; a release build's title bar carries the name alone.
@@ -129,6 +131,15 @@ internal sealed partial class MainWindow : Window
             : $"{version.Major}.{version.Minor}.{version.Build} ({version.Revision})";
     }
 #endif
+
+    // The system draws the caption buttons separately from the XAML title bar.
+    private void MatchCaptionTheme() =>
+        this.AppWindow.TitleBar.PreferredTheme = this.AppTitleBar.ActualTheme switch
+        {
+            ElementTheme.Light => TitleBarTheme.Light,
+            ElementTheme.Dark => TitleBarTheme.Dark,
+            _ => TitleBarTheme.UseDefaultAppMode,
+        };
 
     /// <summary>The title bar shows Back exactly when there is a page to go back to.</summary>
     private void OnNavigated(object sender, NavigationEventArgs args)

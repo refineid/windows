@@ -142,16 +142,22 @@
     <value>Det gick inte att hämta eller spara drivrutinen.</value>
   </data>
   <data name="PairingInstruction.Text" xml:space="preserve">
-    <value>Ange de sex tecknen som visas på telefonen.</value>
+    <value>Ange koden som visas på telefonen. Mellanslag mellan teckenparen är valfria. Parkopplingen startar automatiskt efter det sjätte tecknet.</value>
   </data>
   <data name="PairingInputError" xml:space="preserve">
-    <value>Kontrollera koden och ange den igen.</value>
+    <value>Använd de sex bokstäver och siffror som visas på telefonen.</value>
   </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Fjärrkort</value>
   </data>
   <data name="PairingDialog.CloseButtonText" xml:space="preserve">
     <value>Avbryt</value>
+  </data>
+  <data name="PairingSearching" xml:space="preserve">
+    <value>Söker efter telefonen…</value>
+  </data>
+  <data name="CodeBox.Header" xml:space="preserve">
+    <value>Parkopplingskod</value>
   </data>
   <data name="CodeBox.AutomationProperties.Name" xml:space="preserve">
     <value>Parkopplingskod</value>

@@ -142,16 +142,22 @@
     <value>Draiverit ei saanud alla laadida või salvestada.</value>
   </data>
   <data name="PairingInstruction.Text" xml:space="preserve">
-    <value>Sisesta telefonis kuvatav kuuemärgiline kood.</value>
+    <value>Sisesta telefonis kuvatav kood. Märgipaaride vahele ei pea tühikuid jätma. Sidumine algab automaatselt pärast kuuendat märki.</value>
   </data>
   <data name="PairingInputError" xml:space="preserve">
-    <value>Kontrolli koodi ja sisesta see uuesti.</value>
+    <value>Kasuta telefonis kuvatavat kuuest tähest või numbrist koosnevat koodi.</value>
   </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Kaugkaart</value>
   </data>
   <data name="PairingDialog.CloseButtonText" xml:space="preserve">
     <value>Loobu</value>
+  </data>
+  <data name="PairingSearching" xml:space="preserve">
+    <value>Otsin telefoni…</value>
+  </data>
+  <data name="CodeBox.Header" xml:space="preserve">
+    <value>Sidumiskood</value>
   </data>
   <data name="CodeBox.AutomationProperties.Name" xml:space="preserve">
     <value>Sidumiskood</value>

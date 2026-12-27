@@ -35,6 +35,28 @@ authorize locally. If any feature requires a service account, provide a
 working demo account privately in Partner Center. See
 [Store policies §10.3](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies#103-product-is-testable).
 
+## Main window and pairing
+
+Use a Release desktop build with the same identity and resources as the
+Store build. Check the [accessibility plan](accessibility-and-ui-automation.md).
+Only a Debug build shows the version in the title bar. The main page has
+no version caption. Confirm the assembly and package still carry the
+expected version metadata.
+
+```powershell
+foreach ($screen in 'Empty', 'Queue', 'Pairing') {
+    ./scripts/capture-store.ps1 -AppDirectory $desktop -Screen $screen -Destination "$captures/$screen"
+}
+```
+
+The empty view checks the text and Choose button as a single centered
+invitation. The queue checks the localized items and invokes the second
+remove button through its automation peer after capture. The remaining
+names must match in order. The pairing check uses only synthetic input.
+Repeat at minimum width and larger sizes with the keyboard. In a long
+batch the page owns vertical scrolling. The row actions must remain
+reachable and the file names distinguishable.
+
 ## Verification screen
 
 Run the desktop build on a matching Windows architecture. The capture
@@ -89,6 +111,16 @@ the signature verdict. Never use a test root to obtain a positive result.
 Keep PINs, PUK and CAN on the device holding the card. Route operations
 through Core's document model. An installed module and a physical reader
 are setup information only. They do not prove a document can authenticate.
+
+## SCS settings when a Windows host is available
+
+Use a native Settings card and ToggleSwitch. Start with SCS off. The
+setting and the operational state are different. Report running only
+once the loopback listener and the signing backend are ready. If startup
+fails, expose the error and a retry. Turning SCS off must close the
+listener and cancel outstanding consent requests. Verify the stopped,
+running, busy and failure states, including after relaunch. Keep the
+version in About. Do not present an enabled switch without a host.
 
 ## Notifications
 

@@ -47,8 +47,8 @@ internal sealed record DevErrorEntry(
 /// <remarks>
 /// A floating window of its own, always on top and movable. It comes up by
 /// itself, without taking the keyboard, when an error newer than any shown
-/// arrives, and stays until the developer closes it; Ctrl+Shift+E or the
-/// version line opens it again. Consecutive repeats of one failure fold
+/// arrives and stays until the developer closes it. Ctrl+Shift+E opens it
+/// again. Consecutive repeats of one failure fold
 /// into one line with their count. Clear hides every entry up to now, also
 /// for later launches; the Application log itself is never cleared. Release
 /// builds compile none of this.

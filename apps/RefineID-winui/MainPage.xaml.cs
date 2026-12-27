@@ -22,13 +22,23 @@ using Windows.UI;
 using WinRT.Interop;
 using AppPickers = Microsoft.Windows.Storage.Pickers;
 
-/// <summary>
-/// The macOS-aligned single-window main screen: rounded status/identity row
-/// with the PIN Codes / Remote Access button box, EstEID 2025 initial PIN 2
-/// notice, multi-file drag-and-drop pile with PDF/ASiC-E selection, centered
-/// Verify… and Sign… actions, and a modal Signature PIN 2 prompt bound to the
-/// displayed card and document batch.
-/// </summary>
+/// <summary>A queue row always names the same document for display and removal.</summary>
+internal sealed class QueuedDocument
+{
+    internal QueuedDocument(string filePath)
+    {
+        this.FilePath = filePath;
+        string name = Path.GetFileName(filePath);
+        this.FileName = string.IsNullOrEmpty(name) ? filePath : name;
+        this.RemoveLabel = Strings.Format("RemoveDocumentFormat", this.FileName);
+    }
+
+    public string FilePath { get; }
+    public string FileName { get; }
+    public string RemoveLabel { get; }
+}
+
+/// <summary>Local and remote identity, document queue, verification and signing.</summary>
 [SuppressMessage(
     "Performance",
     "CA1812:Avoid uninstantiated internal classes",
@@ -97,13 +107,6 @@ internal sealed partial class MainPage : Page
         this.dispatcher = DispatcherQueue.GetForCurrentThread();
         this.cardPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         this.cardPollTimer.Tick += (s, e) => this.CheckLocalCard();
-#if DEBUG
-        // Development builds show the build version in the window title bar, so
-        // the bottom caption stays hidden to avoid duplicating it on the main screen.
-        this.DiagnosticsText.Visibility = Visibility.Collapsed;
-#else
-        this.DiagnosticsText.Text = DiagnosticsLabel();
-#endif
         this.Loaded += this.OnLoaded;
         this.Unloaded += this.OnUnloaded;
         this.RefreshUi();
@@ -263,16 +266,6 @@ internal sealed partial class MainPage : Page
         };
         _ = this.Frame.Navigate(typeof(CardPage), payload);
     }
-
-#if !DEBUG
-    private static string DiagnosticsLabel()
-    {
-        Version? version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return version is null
-            ? "RefineID"
-            : $"RefineID {version.Major}.{version.Minor}.{version.Build}.{version.Revision}";
-    }
-#endif
 
     [SuppressMessage(
         "Design",
@@ -1285,71 +1278,16 @@ internal sealed partial class MainPage : Page
     private static bool IsPdfPath(string path) =>
         string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase);
 
-    private void RebuildDocumentPile()
+    private void RebuildDocumentPile() =>
+        this.DocumentPileList.ItemsSource = this
+            .queuedDocuments.Select(static path => new QueuedDocument(path))
+            .ToArray();
+
+    private void RemoveDocument_Click(object sender, RoutedEventArgs args)
     {
-        this.DocumentPileList.Children.Clear();
-        foreach (string path in this.queuedDocuments)
+        if (sender is Button { DataContext: QueuedDocument row })
         {
-            string fileName = Path.GetFileName(path);
-            if (string.IsNullOrEmpty(fileName))
-            {
-                fileName = path;
-            }
-
-            Grid row = new() { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
-            );
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            FontIcon icon = new()
-            {
-                Glyph = "\uE8A5",
-                FontSize = 14,
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = LookupBrush("TextFillColorSecondaryBrush"),
-            };
-            TextBlock label = new()
-            {
-                Text = fileName,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
-            ToolTipService.SetToolTip(label, path);
-            Grid.SetColumn(label, 1);
-
-            Button removeButton = new()
-            {
-                Padding = new Thickness(4),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsEnabled = !this.documentBusy,
-                Content = new FontIcon { Glyph = "\uE711", FontSize = 12 },
-            };
-            string removeLabel = Strings.Format("RemoveDocumentFormat", fileName);
-            AutomationProperties.SetName(removeButton, removeLabel);
-            ToolTipService.SetToolTip(removeButton, removeLabel);
-            string capturedPath = path;
-            removeButton.Click += (s, e) => this.RemoveDocument(capturedPath);
-            Grid.SetColumn(removeButton, 2);
-
-            row.Children.Add(icon);
-            row.Children.Add(label);
-            row.Children.Add(removeButton);
-            this.DocumentPileList.Children.Add(row);
-        }
-    }
-
-    private void SetDocumentPileRemoveButtonsEnabled(bool enabled)
-    {
-        foreach (UIElement child in this.DocumentPileList.Children)
-        {
-            if (child is Grid row && row.Children.Count > 2 && row.Children[2] is Button button)
-            {
-                button.IsEnabled = enabled;
-            }
+            this.RemoveDocument(row.FilePath);
         }
     }
 
@@ -2124,7 +2062,7 @@ internal sealed partial class MainPage : Page
         bool showPin2Notice = !hasStatusMessage && this.SigningBlockedByInitialPin2();
         this.Pin2NoticeBox.Visibility = showPin2Notice ? Visibility.Visible : Visibility.Collapsed;
 
-        // Document pile, format toggle, and centered action bar
+        // Document queue, format and available actions.
         bool canSign = this.CanSignNow();
         bool hasFiles = this.queuedDocuments.Count > 0;
         this.DropInvitationPanel.Visibility = hasFiles ? Visibility.Collapsed : Visibility.Visible;
@@ -2155,7 +2093,7 @@ internal sealed partial class MainPage : Page
         this.ChooseDocumentsButton.IsEnabled = !this.documentBusy;
         this.AddDocumentsButton.IsEnabled = !this.documentBusy;
         this.ClearDocumentsButton.IsEnabled = !this.documentBusy;
-        this.SetDocumentPileRemoveButtonsEnabled(!this.documentBusy);
+        this.DocumentPileList.IsEnabled = !this.documentBusy;
     }
 
     private static Brush LookupBrush(string key, Brush? fallback = null) =>

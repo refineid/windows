@@ -1,105 +1,77 @@
-# Windows Accessibility and UI Automation (UIA) for AI Agents and Users
+# Accessibility checks for the Windows app
 
-This document outlines the accessibility and UI automation architecture of RefineID on Windows. It explains how Windows Accessibility standards and the UI Automation (UIA) framework serve a dual purpose: providing assistive technology for human users (e.g. screen readers like Windows Narrator) and providing deterministic, semantic assistive technology for autonomous AI agents.
+Our engineering target is [EN 301 549 V4.1.1, clause 11 on software](https://www.etsi.org/deliver/etsi_en/301500_301599/301549/04.01.01_60/en_301549v040101p.pdf#page=89).
+Use [WCAG2ICT](https://www.w3.org/TR/wcag2ict-22/) to apply WCAG 2.2 levels
+A and AA to native screens. Include Windows assistive technology
+interoperability, user preferences and applicable documentation requirements
+when assessing the product. We have no app-wide conformance result.
 
----
+## Design
 
-## 1. The Dual Purpose of UI Accessibility
+Use standard WinUI controls with their default focus, selection, text scaling,
+contrast and keyboard behavior. Keep the visible label and accessible name
+consistent in each language. An automation ID identifies a control for tests.
+A screen reader needs the name, role, value, state and changes.
 
-Visual desktop interaction designed solely for human sight and physical mouse pointers presents severe barriers to two distinct groups:
-1. **Human users with visual or motor impairments**, who rely on assistive technologies (screen readers, braille displays, keyboard navigation, and switch access).
-2. **Autonomous AI agents**, which do not possess human optical vision or physical hands. When agents rely exclusively on pixel screenshots, computer vision, and optical character recognition (OCR), interactions are brittle, slow, prone to screen resolution/scaling artifacts, and lack semantic understanding of control state.
+For phone pairing a single TextBox accepts typing and pasting. Its instructions
+say when pairing starts. Validate the entire entry before starting discovery.
+Let the user correct a mistake in place. Announce feedback without moving focus
+to the message. Keep codes, card details and personal data out of test reports.
 
-By implementing first-class Windows Accessibility standards across our WinUI 3 applications, we achieve **universal accessibility**: the application is fully operable by human assistive tools and deterministically inspectable and controllable by autonomous AI agents.
+Before adopting a custom editor, run a comparison against the native control.
+Include keyboard, magnification and screen reader users. Counterbalance order,
+use synthetic codes, and measure unaided completion, errors, corrections,
+time and reported effort for typing and pasting. Define the improvement and
+accessibility acceptance criteria in advance. Keep the native control unless
+the results show a useful improvement without introducing barriers.
 
----
+Use the [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery)
+for native patterns. Follow the Microsoft [interface](https://learn.microsoft.com/en-us/windows/apps/tutorials/winui-ai-assisted/interface)
+and [verification](https://learn.microsoft.com/en-us/windows/apps/tutorials/winui-ai-assisted/verify)
+examples. Check the Windows App SDK version, use Microsoft.UI.Xaml,
+and associate dialogs with the owning XamlRoot. Give icon commands a
+localized name and tooltip. The queue uses a typed ItemsControl because
+it has no row selection and the page already owns scrolling.
 
-## 2. UI Automation (UIA) Architecture
+## Repeatable checks
 
-Windows UI Automation (`IUIAutomation` in Win32, `System.Windows.Automation` in .NET) exposes a hierarchical, semantic control tree directly to client applications:
+Run the contract suite and the offline dialog check on the matching Windows
+desktop architecture. Use a new destination directory for each capture.
 
-```text
-                     Desktop Root (AutomationElement)
-                                    │
-                  ┌─────────────────┴─────────────────┐
-                  ▼                                   ▼
-         Browser Window (Firefox)           RefineID WinUI 3 Window
-                  │                                   │
-       ┌──────────┴──────────┐             ┌──────────┴──────────┐
-       ▼                     ▼             ▼                     ▼
- [password1Textbox]    [reload-button]  [VerifyCard]       [ReaderComboBox]
- - AutomationId        - AutomationId   - AutomationId     - AutomationId
- - ControlType.Edit    - ControlType.   - ControlType.     - ControlType.
- - HasKeyboardFocus        Button           Button             ComboBox
- - SetFocus()          - Invoke()       - Invoke()         - SelectionPattern
+```powershell
+dotnet test tests/RefineID.Contract.Tests -c Release
+./scripts/capture-store.ps1 -AppDirectory $desktopBuild -Destination $newFolder -Screen Pairing
 ```
 
-### Key Capabilities for Agents and Assistive Tech:
-- **Deterministic Targeting**: Finding elements by stable `AutomationId` (`AutomationElement.AutomationIdProperty`) rather than coordinate heuristics.
-- **Control Patterns**: Calling semantic actions directly via UIA patterns:
-  - `InvokePattern`: Trigger buttons, links, and actionable cards without mouse cursor positioning.
-  - `ValuePattern`: Read and set editable text contents safely.
-  - `SelectionPattern`: Enumerate and select items in combo boxes and lists.
-- **State & Focus Inspection**: Querying `HasKeyboardFocus`, `IsEnabled`, `IsPassword`, and `ItemStatus` before taking action.
+The contract suite checks markup IDs, localized resources, a visible editor,
+matching code labels and validation. The capture host uses the compiled
+app and synthetic queue. It disconnects discovery and omits the RAPP library.
+In each language it checks the edit peer, name, instructions, forward and
+reverse focus navigation, invalid input, the status peer and correction.
+No real code or phone is needed.
 
----
+## Release acceptance
 
-## 3. WinUI 3 Accessibility Implementation
+Follow [Microsoft's accessibility testing guidance](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/accessibility-testing).
+Record the build, architecture, locale, Windows version, tools, steps, result
+and any exceptions. For each task record pass, fail or untested. Do not mark
+a task passed from a screenshot or a successful Store validation.
 
-All user-facing XAML views in RefineID (`apps/RefineID-winui`) implement comprehensive UIA attributes:
+| Task | Check with keyboard and assistive technology |
+| --- | --- |
+| Pair a phone | Hear the label and automatic start instruction on entry. Type, paste, select and correct a code. Check the error is announced once. Reach Cancel, dismiss with Escape and check focus returns to the opener. Exercise discovery failure and success. |
+| Use a card | Identify the active document and reader. Check insertion, removal, retry warnings, secure PIN and CAN entry, reveal controls and cancellation. Never record secrets. |
+| Verify files | Add one file and a batch. Read the verdict, signer, level and renewal date independently of color. Expand each signer and return to the queue. |
+| Sign a sample | Identify the exact document and intended operation. Check approval, refusal, cancellation and output status. |
+| Manage drivers | Reach setup, download status, error and retry without a mouse. Repeat with notifications disabled. |
 
-### A. Semantic Heading Structure
-Headings guide screen reader users and AI agents through logical document hierarchy:
-```xml
-<TextBlock
-    Text="Document"
-    Style="{StaticResource BodyStrongTextBlockStyle}"
-    AutomationProperties.HeadingLevel="Level2" />
-```
-
-### B. Actionable Cards and Buttons
-Interactive cards and buttons expose explicit names, automation IDs, and descriptive help text:
-```xml
-<controls:SettingsCard
-    x:Name="VerifyCard"
-    Header="Verify"
-    IsClickEnabled="True"
-    AutomationProperties.AutomationId="VerifyCard"
-    AutomationProperties.Name="Verify document"
-    AutomationProperties.HelpText="Verify a signed document using the card" />
-```
-
-### C. Input Controls and Dialogs
-All text inputs, password boxes, and combo boxes specify explicit accessible names:
-```xml
-<PasswordBox
-    x:Name="CurrentPinBox"
-    Header="Current PIN"
-    MaxLength="12"
-    PasswordRevealMode="Peek"
-    AutomationProperties.AutomationId="CurrentPinBox"
-    AutomationProperties.Name="Current PIN" />
-```
-
-### D. Progress and Status Indicators
-Asynchronous operations announce their status semantically:
-```xml
-<ProgressRing
-    x:Name="BusyRing"
-    IsActive="True"
-    AutomationProperties.AutomationId="BusyRing"
-    AutomationProperties.Name="Working with the card" />
-```
-
----
-
-## 4. Hardware-Level Input with `prlkey`
-
-When running inside virtualized test environments (such as Parallels Desktop on ARM64 hosts), agents can combine UIA semantic inspection with hypervisor-level input injection using `prlkey`:
-
-- **Hypervisor Injection**: `prlctl send-key-event "$VM_NAME" -j` transmits raw hardware scan codes directly into the virtual machine's virtual keyboard controller.
-- **Bypassing OS UIPI & Focus Stealing**: Keystrokes are processed at the hardware driver level, eliminating session boundary and UIPI (User Interface Privilege Isolation) restrictions.
-- **Workflow**:
-  1. The agent uses UIA to locate and focus the target control (e.g. `password1Textbox.SetFocus()`).
-  2. The agent sends keystrokes via `prlkey <tokens>` (e.g. `prlkey <digits> ENTER`).
-  3. The agent monitors state changes via UIA events or re-polling.
+1. Use Tab, Shift+Tab, arrows, Enter, Space and Escape. Check focus is visible,
+   in order and unobscured, including after closing each dialog.
+2. Repeat with Narrator, then a second screen reader such as NVDA. Check
+   announcements, navigation order and accessible names in all four languages.
+3. Check light, dark and Windows contrast themes, 200% text size, high DPI,
+   narrow windows and reduced motion. Look for clipping, hidden actions,
+   text contrast and any information conveyed by color alone.
+4. Run Accessibility Insights for Windows on each screen and state. Record
+   unresolved findings and assess all applicable requirements before making
+   a conformance claim.

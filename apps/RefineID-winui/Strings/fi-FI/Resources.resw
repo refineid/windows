@@ -142,16 +142,22 @@
     <value>Ajurin lataus tai tallennus epäonnistui.</value>
   </data>
   <data name="PairingInstruction.Text" xml:space="preserve">
-    <value>Kirjoita puhelimessa näkyvä kuusimerkkinen koodi.</value>
+    <value>Kirjoita puhelimessa näkyvä koodi. Merkkiparien välit voi jättää pois. Yhdistäminen alkaa automaattisesti kuudennen merkin jälkeen.</value>
   </data>
   <data name="PairingInputError" xml:space="preserve">
-    <value>Tarkista koodi ja kirjoita se uudelleen.</value>
+    <value>Käytä puhelimessa näkyvää kuuden merkin koodia. Se voi sisältää kirjaimia ja numeroita.</value>
   </data>
   <data name="PairingDialog.Title" xml:space="preserve">
     <value>Etäkortti</value>
   </data>
   <data name="PairingDialog.CloseButtonText" xml:space="preserve">
     <value>Peruuta</value>
+  </data>
+  <data name="PairingSearching" xml:space="preserve">
+    <value>Etsitään puhelinta…</value>
+  </data>
+  <data name="CodeBox.Header" xml:space="preserve">
+    <value>Yhdistämiskoodi</value>
   </data>
   <data name="CodeBox.AutomationProperties.Name" xml:space="preserve">
     <value>Yhdistämiskoodi</value>

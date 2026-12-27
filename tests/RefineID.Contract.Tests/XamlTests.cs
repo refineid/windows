@@ -67,6 +67,30 @@ public sealed class XamlTests
         );
     }
 
+    [Fact]
+    public void Phone_code_has_one_visible_editor_and_a_polite_status()
+    {
+        var elements = Elements("PairingDialog.xaml").ToList();
+        var input = Assert.Single(elements, element => element.Name.LocalName == "TextBox");
+        Assert.Equal("CodeBox", input.Attribute(AutomationId)?.Value);
+        Assert.Null(input.Attribute("Opacity"));
+        Assert.Null(input.Attribute("MaxLength"));
+        Assert.Null(input.Attribute("Visibility"));
+        var status = Assert.Single(
+            elements,
+            element => element.Attribute(AutomationId)?.Value == "StatusText"
+        );
+        Assert.Equal("Polite", status.Attribute("AutomationProperties.LiveSetting")?.Value);
+        foreach (var language in Repository.Languages)
+        {
+            var texts = Repository.Resources(language);
+            Assert.Equal(texts["CodeBox.Header"], texts["CodeBox.AutomationProperties.Name"]);
+            Assert.NotEmpty(texts["PairingInstruction.Text"]);
+            Assert.NotEmpty(texts["PairingInputError"]);
+            Assert.NotEmpty(texts["PairingSearching"]);
+        }
+    }
+
     private static IEnumerable<XElement> Elements(string page) =>
         XDocument.Load(Path.Combine(Repository.App, page), LoadOptions.SetLineInfo).Descendants();
 
