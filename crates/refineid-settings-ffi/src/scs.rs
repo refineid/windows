@@ -7,10 +7,8 @@
 use std::{ffi::CString, panic::catch_unwind, time::SystemTime};
 
 use refineid_auth::{UnvalidatedSecret, credentials::PIN_MAX_LENGTH};
-use refineid_card_manager_core::scs::LocalSigner;
-use refineid_scs::{
-    SignOperation, SignPurpose, SignRequest, TransactionManager, http, localhost, values,
-};
+use refineid_card_manager_core::scs::LocalService;
+use refineid_scs::{SignOperation, SignPurpose, SignRequest, http, localhost, values};
 use zeroize::Zeroizing;
 
 type Output = extern "C" fn(*const u8, usize);
@@ -57,14 +55,14 @@ pub const extern "C" fn refineid_scs_port() -> u16 {
 
 /// Create one transaction manager per listener, returning null on failure.
 #[unsafe(no_mangle)]
-pub extern "C" fn refineid_scs_open() -> *mut TransactionManager {
-    catch_unwind(|| Box::into_raw(Box::<TransactionManager>::default())).unwrap_or_default()
+pub extern "C" fn refineid_scs_open() -> *mut LocalService {
+    catch_unwind(|| Box::into_raw(Box::<LocalService>::default())).unwrap_or_default()
 }
 
 /// # Safety
 /// Pass the live handle returned by `refineid_scs_open` once, after all calls have returned.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn refineid_scs_close(manager: *mut TransactionManager) {
+pub unsafe extern "C" fn refineid_scs_close(manager: *mut LocalService) {
     if !manager.is_null() {
         // SAFETY: the managed SafeHandle releases its sole ownership after all dispatch calls.
         drop(unsafe { Box::from_raw(manager) });
@@ -128,7 +126,7 @@ fn consent(request: &SignRequest<'_>, prompt: Prompt) -> Option<UnvalidatedSecre
 }
 
 fn process(
-    manager: &TransactionManager,
+    manager: &LocalService,
     bytes: &[u8],
     prompt: Prompt,
     active: Active,
@@ -152,16 +150,10 @@ fn process(
     if exchange.request.host.is_none() || active() == 0 {
         return Status::Invalid;
     }
-    let backend = LocalSigner::new(
+    let response = manager.dispatch(
+        &exchange,
         |request: &SignRequest<'_>| consent(request, prompt),
         || active() != 0,
-    );
-    let response = refineid_scs::dispatch(
-        &exchange.request,
-        &exchange.body,
-        SystemTime::now(),
-        &backend,
-        manager,
     );
     if active() == 0 {
         return Status::Invalid;
@@ -176,7 +168,7 @@ fn process(
 /// can write only within the given capacity.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn refineid_scs_dispatch(
-    manager: *const TransactionManager,
+    manager: *const LocalService,
     input: *const u8,
     length: usize,
     prompt: Option<Prompt>,
@@ -205,7 +197,7 @@ pub unsafe extern "C" fn refineid_scs_dispatch(
 
 #[cfg(test)]
 mod tests {
-    use super::{Consent, Status, TransactionManager, process};
+    use super::{Consent, LocalService, Status, process};
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static CALLED: AtomicBool = AtomicBool::new(false);
@@ -229,7 +221,7 @@ mod tests {
 
     #[test]
     fn incomplete_invalid_or_stopped_exchanges_never_prompt_or_respond() {
-        let manager = TransactionManager::default();
+        let manager = LocalService::default();
         let receive = |request: &[u8], active: super::Active| {
             process(&manager, request, deny, active, record)
         };

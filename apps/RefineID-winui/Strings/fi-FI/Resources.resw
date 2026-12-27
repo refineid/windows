@@ -627,6 +627,9 @@
   <data name="ScsHandshake" xml:space="preserve">
     <value>Hyväksy allekirjoitusistunto</value>
   </data>
+  <data name="ScsCmsSignature" xml:space="preserve">
+    <value>Asiakirjan allekirjoitus (CMS/PAdES)</value>
+  </data>
   <data name="ScsSignature" xml:space="preserve">
     <value>Allekirjoituspyyntö</value>
   </data>

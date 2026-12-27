@@ -54,7 +54,10 @@
                     <Button.Flyout>
                         <Flyout x:Name="SettingsFlyout" Placement="BottomEdgeAlignedRight">
                             <StackPanel Width="316" Spacing="12">
-                                <TextBlock x:Uid="SettingsTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <TextBlock
+                                    x:Uid="SettingsTitle"
+                                    Style="{StaticResource SubtitleTextBlockStyle}"
+                                />
                                 <Border
                                     Padding="16"
                                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"

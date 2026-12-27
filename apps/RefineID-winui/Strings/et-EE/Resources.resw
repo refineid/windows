@@ -627,6 +627,9 @@
   <data name="ScsHandshake" xml:space="preserve">
     <value>Kinnita allkirjastamise seanss</value>
   </data>
+  <data name="ScsCmsSignature" xml:space="preserve">
+    <value>Dokumendi allkirjastamine (CMS/PAdES)</value>
+  </data>
   <data name="ScsSignature" xml:space="preserve">
     <value>Allkirjastamistaotlus</value>
   </data>

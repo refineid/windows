@@ -4,7 +4,8 @@
 //! Local FINEID signing for one SCS exchange. The registry selects the
 //! insertion. No PC/SC lock is held while the holder considers the request.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use refineid_apdu::CardTransport;
 use refineid_auth::{Pin1, Pin2, PinOps as _, UnvalidatedSecret, VerifyOutcome};
@@ -16,7 +17,10 @@ use refineid_cms::x509::{EcCurve, OwnedCert, PublicKeyAlgorithm, UnvalidatedSign
 use refineid_digest::Digest;
 use refineid_pcsc::{CardInsertion, PcscBackend, ReaderAccessCap, ReaderBackend as _};
 use refineid_pkcs15::Pkcs15Ops as _;
-use refineid_scs::{BackendFailure, SignPurpose, SignRequest, SigningBackend, VerifiedReply};
+use refineid_scs::{
+    BackendFailure, SignOperation, SignPurpose, SignRequest, SigningBackend, TransactionManager,
+    VerifiedReply, http,
+};
 use refineid_sign::dispatch::{Padding, PrehashedRequest, SigningKeyProfile};
 use refineid_sign::{SignOps as _, SignScheme};
 
@@ -30,18 +34,22 @@ struct Selection {
 }
 
 impl Selection {
-    fn discover(purpose: SignPurpose) -> Option<(Self, IssuerPath)> {
-        let mut reader = LocalDocumentReader::new(PcscBackend);
+    fn discover(
+        reader: &mut LocalDocumentReader<PcscBackend>,
+        purpose: SignPurpose,
+    ) -> Option<(Self, IssuerPath)> {
         let registry = reader.refresh().ok()?;
         let [document] = registry.documents() else {
             return None;
         };
-        if !matches!(
-            document.kind(),
-            DocumentKind::FinnishCitizenV31
-                | DocumentKind::FinnishCitizenV40
-                | DocumentKind::FinnishOrganizationV50
-        ) {
+        if !matches!(document.sources(), [_])
+            || !matches!(
+                document.kind(),
+                DocumentKind::FinnishCitizenV31
+                    | DocumentKind::FinnishCitizenV40
+                    | DocumentKind::FinnishOrganizationV50
+            )
+        {
             return None;
         }
         let insertion = registry.authenticate(document)?.bind(Some, |_| None)?;
@@ -110,31 +118,77 @@ fn operation(request: &SignRequest<'_>) -> Option<PrehashedRequest> {
     PrehashedRequest::select(key, Padding::Default, digest)
 }
 
-/// A per-request backend. No PIN, transaction or card selection is cached across calls.
-pub struct LocalSigner<P, C> {
+/// Core serializes signing flights. Keep the same registry across the two
+/// halves of a JWT transaction so reinsertion cannot renew consent.
+pub struct LocalService {
+    transactions: TransactionManager,
+    reader: Mutex<LocalDocumentReader<PcscBackend>>,
+    pending: Mutex<Option<CardInsertion>>,
+}
+
+impl core::fmt::Debug for LocalService {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.debug_struct("LocalService").finish_non_exhaustive()
+    }
+}
+
+impl Default for LocalService {
+    fn default() -> Self {
+        Self {
+            transactions: TransactionManager::default(),
+            reader: Mutex::new(LocalDocumentReader::new(PcscBackend)),
+            pending: Mutex::default(),
+        }
+    }
+}
+
+impl LocalService {
+    /// Serve one exchange. A JSON signature stands alone. In the transaction
+    /// flow only a signed handshake can establish the physical insertion.
+    pub fn dispatch(
+        &self,
+        exchange: &http::Exchange,
+        prompt: impl Fn(&SignRequest<'_>) -> Option<UnvalidatedSecret> + Send + Sync,
+        active: impl Fn() -> bool + Send + Sync,
+    ) -> Vec<u8> {
+        let direct = exchange
+            .request
+            .content_type
+            .as_deref()
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"));
+        let backend = LocalSigner {
+            service: self,
+            direct,
+            selected: OnceLock::new(),
+            prompt,
+            active,
+        };
+        refineid_scs::dispatch(
+            &exchange.request,
+            &exchange.body,
+            SystemTime::now(),
+            &backend,
+            &self.transactions,
+        )
+    }
+
+    fn resume(&self, insertion: &CardInsertion) -> bool {
+        self.pending
+            .lock()
+            .is_ok_and(|mut slot| slot.take().as_ref() == Some(insertion))
+    }
+}
+
+struct LocalSigner<'s, P, C> {
+    service: &'s LocalService,
+    direct: bool,
     selected: OnceLock<Selection>,
     prompt: P,
     active: C,
 }
 
-impl<P, C> core::fmt::Debug for LocalSigner<P, C> {
-    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        out.debug_struct("LocalSigner").finish_non_exhaustive()
-    }
-}
-
-impl<P, C> LocalSigner<P, C> {
-    /// The prompt must return only the PIN entered for this exact request.
-    pub const fn new(prompt: P, active: C) -> Self {
-        Self {
-            selected: OnceLock::new(),
-            prompt,
-            active,
-        }
-    }
-}
-
-impl<P, C> SigningBackend for LocalSigner<P, C>
+impl<P, C> SigningBackend for LocalSigner<'_, P, C>
 where
     P: Fn(&SignRequest<'_>) -> Option<UnvalidatedSecret> + Send + Sync,
     C: Fn() -> bool + Send + Sync,
@@ -143,7 +197,13 @@ where
         if !(self.active)() {
             return Vec::new();
         }
-        let Some((selected, issuers)) = Selection::discover(purpose) else {
+        let Some((selected, issuers)) = self
+            .service
+            .reader
+            .lock()
+            .ok()
+            .and_then(|mut reader| Selection::discover(&mut reader, purpose))
+        else {
             return Vec::new();
         };
         let mut chain = vec![selected.leaf.clone()];
@@ -161,6 +221,10 @@ where
             || !selected.current()
             || !(self.active)()
         {
+            return Err(unavailable());
+        }
+        let begin = request.operation() == SignOperation::BeginHandshake;
+        if !begin && !self.direct && !self.service.resume(&selected.insertion) {
             return Err(unavailable());
         }
         let operation = operation(request).ok_or_else(unavailable)?;
@@ -210,6 +274,46 @@ where
         if !(self.active)() || !selected.current() {
             return Err(unavailable());
         }
-        request.verify(UnvalidatedSignature::new(&signature.into_bytes()))
+        let reply = request.verify(UnvalidatedSignature::new(&signature.into_bytes()))?;
+        if begin {
+            *self.service.pending.lock().map_err(|_| unavailable())? =
+                Some(selected.insertion.clone());
+        }
+        Ok(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LocalService;
+    use refineid_pcsc::{ReaderId, ReaderInfo, SmartCardAdapter};
+
+    #[test]
+    fn a_handshake_cannot_be_replayed_or_follow_a_reinserted_card() -> Result<(), &'static str> {
+        let service = LocalService::default();
+        let mut slots = SmartCardAdapter::default();
+        let card = ReaderInfo {
+            id: ReaderId::new("Contact".into()),
+            card_present: true,
+            card_mute: false,
+            card_events: 1,
+        };
+        slots.observe(core::slice::from_ref(&card));
+        let before = slots
+            .insertion(&card.id)
+            .ok_or("missing insertion")?
+            .clone();
+        let begin = || -> Result<(), &'static str> {
+            *service.pending.lock().map_err(|_| "poisoned")? = Some(before.clone());
+            Ok(())
+        };
+        begin()?;
+        assert!(service.resume(&before));
+        assert!(!service.resume(&before));
+        begin()?;
+        slots.observe(&[]);
+        slots.observe(core::slice::from_ref(&card));
+        assert!(!service.resume(slots.insertion(&card.id).ok_or("missing replacement")?));
+        Ok(())
     }
 }

@@ -47,21 +47,36 @@ internal sealed partial class MainWindow
         this.RetryScsButton.Visibility = Visibility.Collapsed;
         this.ScsError.Visibility = Visibility.Collapsed;
         this.retryEnable = action != ScsAction.Disable;
-        bool configured = this.ScsToggle.IsOn;
+        bool configured = false;
         try
         {
+            if (action == ScsAction.Disable)
+            {
+                try
+                {
+                    await this.StopScsAsync().ConfigureAwait(true);
+                }
+                finally
+                {
+                    await Task.Run(ScsIdentity.Disable).ConfigureAwait(true);
+                }
+                return;
+            }
             configured = await Task.Run(() => ScsIdentity.Configured).ConfigureAwait(true);
             if (this.closing)
             {
                 return;
             }
-            if (action == ScsAction.Disable)
+            if (!configured && action == ScsAction.Restore)
             {
-                await this.StopScsAsync().ConfigureAwait(true);
-                await Task.Run(ScsIdentity.Disable).ConfigureAwait(true);
-                configured = false;
+                if (await Task.Run(() => ScsIdentity.HasKey).ConfigureAwait(true))
+                {
+                    this.retryEnable = false;
+                    this.ScsFailure("ScsRemoveFailed");
+                }
+                return;
             }
-            else if (configured || action == ScsAction.Enable)
+            if (configured || action == ScsAction.Enable)
             {
                 if (!configured)
                 {
@@ -261,6 +276,7 @@ internal sealed partial class MainWindow
                 {
                     ScsOperation.Handshake => "ScsHandshake",
                     ScsOperation.Authenticate => "ScsAuthenticate",
+                    ScsOperation.Cms => "ScsCmsSignature",
                     _ => "ScsSignature",
                 }
             ),

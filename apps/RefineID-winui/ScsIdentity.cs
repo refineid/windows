@@ -6,6 +6,7 @@ namespace RefineID;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.Win32;
 
 /// <summary>A per-user CNG server key owns its exact public certificate pair.
 /// The temporary CA key never leaves Core. Only an explicit enable may add trust.</summary>
@@ -17,7 +18,16 @@ internal static class ScsIdentity
     private const CngPropertyOptions Persistent =
         CngPropertyOptions.CustomProperty | CngPropertyOptions.Persist;
 
-    internal static bool Configured => CngKey.Exists(KeyName);
+    // A failed trust removal can leave a key. Its existence never authorizes a restart.
+    private const string Settings = @"HKEY_CURRENT_USER\Software\RefineID";
+    internal static bool Configured
+    {
+        get => Registry.GetValue(Settings, "ScsEnabled", null) is 1;
+        private set =>
+            Registry.SetValue(Settings, "ScsEnabled", value ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    internal static bool HasKey => CngKey.Exists(KeyName);
 
     internal static CngKey CreateKey(string name, out X509Certificate2 issuer)
     {
@@ -54,6 +64,11 @@ internal static class ScsIdentity
     )]
     internal static X509Certificate2 Enable()
     {
+        if (HasKey)
+        {
+            using var leftover = CngKey.Open(KeyName);
+            Remove(leftover);
+        }
         using var key = CreateKey(KeyName, out var issuer);
         try
         {
@@ -61,7 +76,17 @@ internal static class ScsIdentity
             using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
             store.Open(OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
             store.Add(authority);
-            return ServerCertificate(key);
+            var certificate = ServerCertificate(key);
+            try
+            {
+                Configured = true;
+                return certificate;
+            }
+            catch
+            {
+                certificate.Dispose();
+                throw;
+            }
         }
         catch
         {
@@ -95,6 +120,10 @@ internal static class ScsIdentity
 
     internal static X509Certificate2 Restore()
     {
+        if (!Configured)
+        {
+            throw new CryptographicException();
+        }
         using var key = CngKey.Open(KeyName);
         using var authority = Authority(key);
         using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
@@ -109,7 +138,8 @@ internal static class ScsIdentity
     internal static void Disable()
     {
         using var lease = ScsHost.ClaimIdentity();
-        if (Configured)
+        Configured = false;
+        if (HasKey)
         {
             using var key = CngKey.Open(KeyName);
             Remove(key);

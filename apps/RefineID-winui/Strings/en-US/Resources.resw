@@ -627,6 +627,9 @@
   <data name="ScsHandshake" xml:space="preserve">
     <value>Approve a signing session</value>
   </data>
+  <data name="ScsCmsSignature" xml:space="preserve">
+    <value>Document signature (CMS/PAdES)</value>
+  </data>
   <data name="ScsSignature" xml:space="preserve">
     <value>Signature request</value>
   </data>
