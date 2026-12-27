@@ -33,37 +33,9 @@ $app = @(Get-ChildItem -LiteralPath $staging -Recurse -File -Filter 'RefineID_*.
 $driver = @(Get-ChildItem -LiteralPath $staging -File -Filter 'RefineID.CardDriver-*.msi')
 if ($app.Count -ne 1 -or $driver.Count -ne 1) { throw 'Expected one app and one driver installer.' }
 
+. "$PSScriptRoot/app-package.ps1"
 $zip = [IO.Compression.ZipFile]::OpenRead($app[0].FullName)
-try {
-    $manifest = [xml]::new()
-    $stream = $zip.GetEntry('AppxManifest.xml').Open()
-    try { $manifest.Load($stream) } finally { $stream.Dispose() }
-    $identity = $manifest.Package.Identity
-    if ($identity.ProcessorArchitecture -ne $arch -or ([version]$identity.Version).Revision -ne 0 `
-        -or $identity.Version -eq '1.0.0.0') {
-        throw 'Unexpected app architecture or Store version.'
-    }
-    foreach ($name in 'RefineID.exe', 'refineid_rapp_ffi.dll', 'refineid_settings_ffi.dll') {
-        $entry = $zip.GetEntry($name)
-        if (!$entry -or !$entry.Length) { throw "Missing $name in MSIX." }
-        $image = [IO.MemoryStream]::new()
-        try {
-            $stream = $entry.Open()
-            try { $stream.CopyTo($image) } finally { $stream.Dispose() }
-            $image.Position = 0
-            $pe = [System.Reflection.PortableExecutable.PEReader]::new($image)
-            try {
-                $expected = if ($arch -eq 'x64') { 'Amd64' } else { 'Arm64' }
-                if ($pe.PEHeaders.CoffHeader.Machine.ToString() -ne $expected) {
-                    throw "Wrong architecture in $name."
-                }
-            } finally { $pe.Dispose() }
-        } finally { $image.Dispose() }
-    }
-    if ($zip.Entries.Name -match '^(refineid_minidriver\.dll|refineid_pkcs11\.dll|refineid-agent\.exe|.*\.msi)$') {
-        throw 'Driver payload in the app package.'
-    }
-} finally { $zip.Dispose() }
+try { Assert-AppPackage -Zip $zip -Arch $arch } finally { $zip.Dispose() }
 
 # Open the installer database read-only. Never execute it to check the platform.
 if ($driver[0].Length -gt 16MB -or
