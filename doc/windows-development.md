@@ -83,7 +83,8 @@ An SSH session has a different session ID.
 
 ## Deploy one matching build
 
-From the target VM's worktree, use a fresh destination. The desktop and
+Use ordinary PowerShell on the signed-in desktop. From the target VM's
+worktree, use a fresh destination. The desktop and
 the unsigned test MSI share a UTC version. This is a local development
 build. It does not publish to the Store.
 
@@ -92,16 +93,18 @@ $bundle = Join-Path $env:TEMP ("RefineID-" + [guid]::NewGuid())
 ./scripts/build-dev.ps1 -Destination $bundle
 $msi = Get-ChildItem -LiteralPath $bundle -Filter '*.msi' -File
 $desktop = Join-Path $bundle 'Desktop'
-$install = Start-Process msiexec.exe -Verb RunAs -Wait -PassThru -ArgumentList (
-    '/i "{0}" /qn /norestart' -f $msi.FullName)
-if ($install.ExitCode -ne 0) { throw "MSI returned $($install.ExitCode)" }
+./scripts/install-dev-drivers.ps1 -Package $msi.FullName
 ```
 
-Wait for the watcher handoff. If an open browser still uses its previous
-DLL, let the user finish their work and reopen it before deploying the
-desktop. The default check stops on a stale or unreadable module. Run
-browsers without elevation and retry once they have started. No reboot
-or forced shutdown is part of this procedure.
+Let Windows Installer request elevation. Starting the client with
+`-Verb RunAs` also elevates the watcher helper, which refuses to take
+over. The package already suppresses progress and file-in-use prompts.
+
+The script checks the installed files and, if a watcher was running, its
+mapped image. The MSI log is next to the package. A stopped watcher stays
+stopped. If a browser still uses an earlier DLL, leave it running until
+the user reopens it normally. Deploy the desktop only after that. The
+live check below rejects stale or unreadable modules.
 
 ```powershell
 $app = ./scripts/install-dev-app.ps1 -Source $desktop

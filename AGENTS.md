@@ -57,7 +57,9 @@ national electronic identity cards.
   Choose either review path described there and follow
   [Core's review procedure](https://github.com/refineid/core/blob/main/.agents/skills/deep-code-review/SKILL.md).
 - **Live Windows tests:** follow [Windows development](doc/windows-development.md).
-  Build the desktop and MSI together with `scripts/build-dev.ps1`. Before
+  Build the desktop and MSI together with `scripts/build-dev.ps1`. Install
+  the MSI with `scripts/install-dev-drivers.ps1 -Package <msi>` from the
+  non-elevated desktop so the watcher can take over. Before
   asking for card or phone interaction, run `scripts/install-dev-app.ps1
   -Source <desktop> -VerifyOnly` in the test desktop session with the app
   and browser open. Add `-RequireFirefoxModule` on the PKCS#11 path.

@@ -174,12 +174,19 @@ sign-in. Never relax the installed-server identity check to cover this gap.
 Other sessions are unaffected. Elevated and system helpers skip the handoff.
 A failure to hand off cannot roll back a committed installation.
 
-For a live acceptance check, start with the watcher running and the
-installed PKCS#11 DLL loaded in Firefox. Upgrade normally. Check that the
-Firefox PID, creation time and module base stay unchanged and that a single
-watcher maps the installed executable. Check the MSI log for file dialogs,
-failed actions and the exit code. A second Firefox profile can verify that
-a new process loads the new file without interrupting the first one.
+For an interactive upgrade, launch the MSI from the ordinary desktop.
+The [installer client determines the custom action's user context](https://learn.microsoft.com/en-us/windows/win32/msi/custom-action-security).
+Starting an elevated client with `/qn` can install all three files and
+return zero while the elevated helper declines the handoff. The embedded
+UI requests elevation for the installation itself.
+
+For live acceptance, start with the watcher running and the installed
+modules loaded in Firefox and Edge. Follow the [development upgrade](windows-development.md#deploy-one-matching-build).
+Check that each browser's PID, creation time and module base stay
+unchanged and that a single watcher maps the installed executable.
+Check the MSI log for file dialogs, failed actions and the exit code.
+The live browser check should continue to reject the earlier mappings
+until the browsers exit normally.
 
 For a timing comparison, keep a test card seated through consecutive
 upgrades. Sample service status and process IDs for `SCardSvr` and
