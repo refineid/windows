@@ -24,7 +24,9 @@ try {
         -p:WindowsAppSDKSelfContained=false -p:GenerateAppxPackageOnBuild=false `
         -p:AppxPackageSigningEnabled=false -p:SelfContained=false -o "$desktop\"
     if ($LASTEXITCODE) { throw 'Desktop build failed.' }
-    Write-Host "Built $cpu $version. Install the MSI, then run scripts/install-dev-app.ps1 -Source `"$desktop`"."
+    Write-Host "Built $cpu $version. From ordinary PowerShell run:"
+    Write-Host "scripts/install-dev-drivers.ps1 -Package `"$bundle/RefineID.CardDriver-$version-$cpu.msi`""
+    Write-Host "scripts/install-dev-app.ps1 -Source `"$desktop`""
 } finally {
     $env:REFINEID_VERSION = $previous
 }
