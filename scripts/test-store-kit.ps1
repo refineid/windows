@@ -37,7 +37,9 @@ try {
         throw 'Missing, partial or failed certification report.'
     }
     foreach ($test in $tests) {
-        if ($test.RESULT.InnerText -ceq 'PASS') { continue }
+        $result = $test.SelectSingleNode('RESULT')
+        if (!$result -or $result.InnerText -cnotin 'PASS', 'FAIL') { throw 'Missing or unknown test result.' }
+        if ($result.InnerText -ceq 'PASS') { continue }
         if ($test.OPTIONAL -cne 'TRUE') { throw "Required kit test failed: $($test.NAME)" }
         Write-Warning "Optional kit test needs review: $($test.NAME)"
     }
