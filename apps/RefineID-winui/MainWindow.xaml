@@ -40,6 +40,9 @@
             BackRequested="AppTitleBar_BackRequested"
             IsBackButtonVisible="False"
         >
+            <TitleBar.Resources>
+                <x:Double x:Key="TitleBarMinDragRegionWidth">0</x:Double>
+            </TitleBar.Resources>
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="Assets/AppIcon.ico" />
             </TitleBar.IconSource>

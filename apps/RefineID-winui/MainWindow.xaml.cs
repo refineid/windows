@@ -81,6 +81,8 @@ internal sealed partial class MainWindow : Window
         this.InitializeComponent();
         this.ExtendsContentIntoTitleBar = true;
         this.SetTitleBar(this.AppTitleBar);
+        this.AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        this.AppTitleBar.Loaded += this.OnTitleBarLoaded;
         this.AppTitleBar.ActualThemeChanged += (_, _) => this.MatchCaptionTheme();
         this.MatchCaptionTheme();
 #if DEBUG
@@ -132,6 +134,22 @@ internal sealed partial class MainWindow : Window
             : $"{version.Major}.{version.Minor}.{version.Build} ({version.Revision})";
     }
 #endif
+
+    private void OnTitleBarLoaded(object sender, RoutedEventArgs args)
+    {
+        this.AppTitleBar.Loaded -= this.OnTitleBarLoaded;
+        XamlRoot root = this.AppTitleBar.XamlRoot;
+        root.Changed += (_, _) => this.AlignCaptionButtons(root);
+        this.AlignCaptionButtons(root);
+    }
+
+    // WinUI 2.3 reserves RightInset pixels as XAML units. Give back only the
+    // excess so the native RightHeader ends where the caption buttons start.
+    private void AlignCaptionButtons(XamlRoot root)
+    {
+        double inset = this.AppWindow.TitleBar.RightInset;
+        this.AppTitleBar.Margin = new Thickness(0, 0, inset / root.RasterizationScale - inset, 0);
+    }
 
     // The system draws the caption buttons separately from the XAML title bar.
     private void MatchCaptionTheme() =>
