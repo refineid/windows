@@ -103,7 +103,7 @@ flowchart TD
 (`CurrentUser\My`) gives native clients a certificate and the provider
 link needed to use its key. The private key stays on the card. The
 [watcher](../crates/refineid-windows-credential-store/src/card_propagation.rs)
-can repair missing provider-linked entries when propagation policy permits.
+can repair a missing authentication link when propagation policy permits.
 It also reconciles departures. The store can lag a card event. Its contents
 alone establish neither current presence nor permission to sign.
 
@@ -123,14 +123,23 @@ the watcher.
 
 ### When does Windows need the signing certificate?
 
-The current [card model](../crates/refineid-minidriver/src/cardmod.rs)
-reads the qualified-signing certificate in `build_card_model` when
-activation is no longer pending. That puts a second card read on the
-path to authentication. The following distinction matters when separating
-the reads.
+The [card model](../crates/refineid-minidriver/src/cardmod.rs) separates
+authentication from complete container discovery when Windows supplies
+stable insertion evidence. The watcher takes one Core `DocumentRegistry`
+snapshot for authentication, departures and issuer presentation. It
+learns the returning-card shortcut from a complete `CertBundle` and a
+matching KSP authentication link in Personal.
+
+If authentication is missing, the watcher opens only the named
+authentication key on the selected reader, silently. It compares the
+parsed certificate with the eligible Core leaf before adding a link.
+It never requests the provider's whole certificate store or repairs a
+missing signing entry. Windows Certificate Propagation can independently
+request a complete container map.
 
 | Request | Evidence needed |
 |---|---|
+| Check existing signing entries during cleanup | Confirm the same authentication leaf on a read-only session before requesting the qualified leaf. Reuse only on the same insertion with the same authentication leaf. A failed read defers deletion and preserves any authentication recovery request. |
 | Offer authentication (`ksc00`, PIN1) | Eligible authentication certificate, its own key profile and current activation evidence |
 | Enumerate the complete `cmapfile` | Accurate metadata for every offered container, including the signing key when present |
 | Read `ksc01` or use the qualified key (PIN2) | The signing certificate and its own key profile. Each qualified signature requires a fresh card read. |

@@ -5,7 +5,8 @@
 //! this computer. At the agent's start and whenever a card arrives or leaves,
 //! it removes every FINEID entry whose card is not in a reader. It touches no
 //! card that the Card Module does not serve, and reads the ones it serves
-//! through a read-only readiness probe and the silent Smart Card Key Storage Provider. After every pass
+//! through one Core publication snapshot. Only an authentication gap needs
+//! a silent query of the reader-qualified KSP key. After every pass
 //! it brings the user's CA store in line with the cards in readers
 //! (W-R-26, `card_cas`).
 
@@ -15,19 +16,18 @@ use std::time::{Duration, Instant};
 
 use pcsc::{Context, Error as PcscError, PNP_NOTIFICATION, ReaderState, Scope, State};
 use refineid_card_ops::document::{
-    AuthenticationFile, AuthenticationReadiness, LocalAuthentication,
+    AuthenticationFile, AuthenticationReadiness, IdentityDocument, LocalAuthentication,
+    LocalDocumentReader,
 };
 use refineid_dev_errors::insertion::{Stage, mark};
 use refineid_pcsc::{
     DocumentSession as _, PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId, ReaderStatus,
 };
 use refineid_windows_credential_store::card_certificates::{
-    AnswerToReset, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName, ReaderReading,
-    ReadersReading, remove_entries_of_absent_cards,
+    AnswerToReset, CardCertificate, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName,
+    ReaderReading, ReadersReading, SigningRead, remove_entries_of_absent_cards,
 };
-use refineid_windows_credential_store::card_reading::{
-    read_card, read_ready_card, served_by_card_module,
-};
+use refineid_windows_credential_store::card_reading::served_by_card_module;
 use refineid_windows_credential_store::card_service::Reconnect;
 
 /// How long the watcher waits before judging again after a pass that
@@ -171,29 +171,33 @@ struct Interrupted;
 /// lifetime. Lose the context and we must rediscover every insertion and
 /// provider binding, even if the reader name, ATR and count all recur.
 fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Interrupted> {
-    let mut readers = PcscReaders {
-        context,
-        before: None,
-        observed: None,
-    };
     let mut presentations = crate::card_cas::Presentations::default();
+    let mut signers = Vec::new();
     let mut retry = Retry::default();
     let mut empty_checks = EmptyChecks::default();
     loop {
         context.is_valid().map_err(|_| Interrupted)?;
         mark(Stage::Scan);
-        readers.observed = None;
+        let Some(snapshot) = inventory(context) else {
+            signers.clear();
+            sleep(RETRY_PAUSE);
+            continue;
+        };
+        signers.retain(|proof: &VerifiedSigner| snapshot.readers().contains(&proof.insertion));
+        let Some(mut readers) = PcscReaders::discover(context, &snapshot, &mut signers) else {
+            wait_for_change_or(context, &snapshot, retry.pause(&snapshot))?;
+            continue;
+        };
         let judged = pass(&mut readers);
-        let observed = readers.observed.take();
         mark(Stage::Judged);
         context.is_valid().map_err(|_| Interrupted)?;
         let gaps = match &judged {
-            Some(Pass::Judged { gaps, .. }) => gaps.as_slice(),
+            Some(Pass::Judged { gaps, .. } | Pass::Deferred { gaps, .. }) => gaps.as_slice(),
             _ => &[],
         };
         if let Some(seen) = judged.as_ref().and_then(Pass::readers)
-            && presentations.present(seen, gaps, observed.as_ref(), || {
-                readers.reading().as_ref() == Some(seen)
+            && presentations.present(seen, gaps, readers.discovery.registry(), || {
+                inventory(context).as_ref() == Some(seen)
             }) == crate::card_cas::Publication::Retry
         {
             wait_for_change_or(context, seen, retry.pause(seen))?;
@@ -222,8 +226,11 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
             }
             Some(Pass::Deferred {
                 readers: Some(seen),
+                ..
             }) => wait_for_change_or(context, &seen, retry.pause(&seen))?,
-            Some(Pass::Deferred { readers: None }) | None => sleep(RETRY_PAUSE),
+            Some(Pass::Deferred { readers: None, .. }) | None => {
+                wait_for_change_or(context, &snapshot, retry.pause(&snapshot))?;
+            }
         }
     }
 }
@@ -384,18 +391,62 @@ fn arrival_uses_the_new_inventory_even_for_an_already_occupied_usb_reader() {
     assert_eq!(newly_occupied(&attached, &replacement), None);
 }
 
-/// The readers of this computer, read through PC/SC, and their cards,
-/// read through the Smart Card Key Storage Provider.
-struct PcscReaders<'a> {
-    context: &'a Context,
-    before: Option<ReadersReading>,
-    observed: Option<(
-        ReaderReading,
-        refineid_windows_credential_store::card_certificates::ProviderPair,
-    )>,
+/// Public evidence for cleanup alone. Discard on insertion change or PC/SC loss.
+struct VerifiedSigner {
+    insertion: ReaderReading,
+    authentication: CardCertificate,
+    signing: CardCertificate,
 }
 
-fn single_card(readers: &ReadersReading) -> Option<&ReaderReading> {
+/// One Core publication snapshot, bound to the PC/SC inventory used to
+/// admit its sources. Never reuse it across insertion events.
+struct PcscReaders<'a> {
+    context: &'a Context,
+    snapshot: &'a ReadersReading,
+    signers: &'a mut Vec<VerifiedSigner>,
+    discovery: LocalDocumentReader<PcscBackend>,
+}
+
+impl<'a> PcscReaders<'a> {
+    fn discover(
+        context: &'a Context,
+        snapshot: &'a ReadersReading,
+        signers: &'a mut Vec<VerifiedSigner>,
+    ) -> Option<Self> {
+        let mut discovery = LocalDocumentReader::new(PcscBackend);
+        let mut registered = Vec::new();
+        for reader in snapshot.readers() {
+            if let Some(atr @ AnswerToReset::Reported(response)) = &reader.card
+                && served_by_card_module(atr) == Some(true)
+            {
+                registered.push((reader.name.as_str()?, response));
+            }
+        }
+        if !registered.is_empty() {
+            mark(Stage::Discovery);
+            discovery
+                .refresh_bundles(
+                    |id| registered.iter().any(|(name, _)| *name == id.as_str()),
+                    |id, card| {
+                        registered.iter().any(|(name, atr)| {
+                            *name == id.as_str()
+                                && card.atr().is_ok_and(|observed| *atr == &observed)
+                        })
+                    },
+                )
+                .ok()?;
+            mark(Stage::Discovered);
+        }
+        Some(Self {
+            context,
+            snapshot,
+            signers,
+            discovery,
+        })
+    }
+}
+
+pub fn single_card(readers: &ReadersReading) -> Option<&ReaderReading> {
     let mut occupied = readers.readers().iter().filter(|r| r.card.is_some());
     let reader = occupied.next()?;
     reader.name.as_str()?;
@@ -446,38 +497,69 @@ fn inventory(context: &Context) -> Option<ReadersReading> {
 
 impl CardReaders for PcscReaders<'_> {
     fn reading(&mut self) -> Option<ReadersReading> {
-        self.before = inventory(self.context);
-        self.before.clone()
+        inventory(self.context).filter(|live| live == self.snapshot)
     }
 
     fn certificates(&mut self, reader: &ReaderName, card: &AnswerToReset) -> CardRead {
-        // An empty KSP result alone is ambiguous. A factory observation
-        // from the named reader can positively explain why it has no
-        // publishable containers. The pass rechecks the full inventory
-        // before removing anything, including the per-slot event counts.
-        if served_by_card_module(card) == Some(true)
-            && let Some(local) = local_authentication(reader)
-        {
-            if local.readiness() == AuthenticationReadiness::AwaitingActivation {
-                return CardRead::AwaitingActivation;
-            }
-            if let Some(offer) = local.into_offer() {
-                mark(Stage::Ready);
-                if let Some(before) = &self.before
-                    && let Some(slot) = single_card(before)
-                    && slot.name == *reader
-                    && slot.card.as_ref() == Some(card)
-                {
-                    let result = read_ready_card(reader, card, &offer);
-                    if let CardRead::Linked(pair) = &result {
-                        self.observed = Some((slot.clone(), pair.clone()));
-                    }
-                    return result;
-                }
-                return read_ready_card(reader, card, &offer);
-            }
+        match served_by_card_module(card) {
+            Some(false) => return CardRead::NotServed,
+            None => return CardRead::Unread,
+            Some(true) => {}
         }
-        read_card(reader, card)
+        let registry = self.discovery.registry();
+        let Some(source) = registry
+            .documents()
+            .iter()
+            .flat_map(IdentityDocument::sources)
+            .find(|source| Some(source.insertion().reader().as_str()) == reader.as_str())
+        else {
+            return CardRead::Unread;
+        };
+        if let Some(bundle) = registry.eligible_bundle(source.insertion()) {
+            mark(Stage::Ready);
+            return CardRead::Authentication(bundle.certificate().clone());
+        }
+        // In-place activation need not bump the PC/SC counter. Reconfirm
+        // setup on a fresh channel before authorising any deletion.
+        if source.authentication() == AuthenticationReadiness::AwaitingActivation
+            && read_local(reader, |local, _| Some(local.readiness()))
+                == Some(AuthenticationReadiness::AwaitingActivation)
+        {
+            return CardRead::AwaitingActivation;
+        }
+        CardRead::Unread
+    }
+
+    fn signing_for_cleanup(&mut self, reader: &ReaderName, auth: &CardCertificate) -> SigningRead {
+        let Some(insertion) = self.snapshot.readers().iter().find(|r| &r.name == reader) else {
+            return SigningRead::Unread;
+        };
+        if let Some(proof) = self
+            .signers
+            .iter()
+            .find(|proof| &proof.insertion == insertion && &proof.authentication == auth)
+        {
+            return SigningRead::Present(proof.signing.clone());
+        }
+        self.signers.retain(|proof| proof.insertion.name != *reader);
+        let result = read_local(reader, |local, channel| {
+            if local.certificate() != auth || local.readiness() != AuthenticationReadiness::Ready {
+                return None;
+            }
+            mark(Stage::QualifiedRead);
+            let signing = local.read_qualified(channel).ok()?;
+            mark(Stage::QualifiedReady);
+            Some(signing.map_or(SigningRead::Absent, SigningRead::Present))
+        })
+        .unwrap_or(SigningRead::Unread);
+        if let SigningRead::Present(signing) = &result {
+            self.signers.push(VerifiedSigner {
+                insertion: insertion.clone(),
+                authentication: auth.clone(),
+                signing: signing.clone(),
+            });
+        }
+        result
     }
 }
 
@@ -506,7 +588,10 @@ impl refineid_apdu::CardTransport for TimedRead<'_> {
     }
 }
 
-fn local_authentication(reader: &ReaderName) -> Option<LocalAuthentication> {
+fn read_local<T>(
+    reader: &ReaderName,
+    inspect: impl FnOnce(LocalAuthentication, &mut TimedRead<'_>) -> Option<T>,
+) -> Option<T> {
     mark(Stage::Readiness);
     let reader_id = ReaderId::new(reader.as_str()?.to_owned());
     let channel = PcscBackend
@@ -515,8 +600,10 @@ fn local_authentication(reader: &ReaderName) -> Option<LocalAuthentication> {
     mark(Stage::Connected);
     let read = channel.read_document(|tx| {
         mark(Stage::Channel);
-        let result =
-            LocalAuthentication::read(&mut TimedRead(tx), AuthenticationFile::Primary).ok();
+        let mut channel = TimedRead(tx);
+        let result = LocalAuthentication::read(&mut channel, AuthenticationFile::Primary)
+            .ok()
+            .and_then(|local| inspect(local, &mut channel));
         mark(Stage::ReadDone);
         result
     });
