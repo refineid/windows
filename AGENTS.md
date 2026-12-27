@@ -55,6 +55,10 @@ national electronic identity cards.
   issues first; discuss ambiguous findings with the owner or file clear
   out-of-scope defects directly). Independent review uses a distinct
   training organization via [.agents/skills/deep-code-review/SKILL.md](.agents/skills/deep-code-review/SKILL.md).
+- **Local WinUI tests:** deploy trusted unpackaged builds with
+  `scripts/install-dev-app.ps1 -Source <build-folder>` and launch the returned
+  executable. Reuse this location across worktrees. Keep documents outside
+  it and clean up your own temporary build copies after testing.
 - **Signing:** SSH-sign each local commit, including merges. Check
   `git config --get gpg.format` (ssh), `user.signingkey` and
   `commit.gpgsign` (true) in this clone. Use `git commit -S` and verify

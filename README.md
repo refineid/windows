@@ -298,6 +298,21 @@ and run `RefineID.exe` with Windows App Runtime 2 installed. The desktop
 app uses the same Release configuration, build time and native bridges as
 the Store candidate. It runs unpackaged and does not install drivers.
 
+For repeated desktop testing, pass a trusted, unpacked build folder to
+PowerShell 7.3 or later. Run the returned executable after each update.
+
+```powershell
+$app = ./scripts/install-dev-app.ps1 -Source .\desktop-build
+& $app
+```
+
+The script checks the CPU and copies the build to
+`%LOCALAPPDATA%\RefineID\Development\Desktop`. It checks the files before
+asking the previous development window to close normally. Added files or
+changed contents stop the update. A successful update retires the previous
+copy. Keep documents outside this folder. The source folder, installed
+drivers, Store app and phone pairings stay untouched.
+
 To capture Store images, use an unlocked Windows desktop with the matching
 checkout, PowerShell 7.3 or later and the .NET 10 SDK. Pick a new output
 directory for each run.
