@@ -79,9 +79,10 @@ signer and issuer names remain in their original language.
 
 Expand each signer. The intact self-signed sample shows B-B alongside
 **Not confirmed**. The modified file has no verified level. For a live
-control, use a disposable PDF signed by a trusted signer. With RAPP,
-choose remote access and type the code displayed by the phone. Approve
-only the intended sample on the phone and keep the signed file local.
+control, keep an already paired phone in range and start the app with
+no local card. With signing available on the phone, queue a disposable
+PDF. **Sign** must appear without pairing again. Approve that sample
+on the phone, verify the signed copy and keep it local.
 
 Compare the displayed evidence level with [Core's evidence rules](../core/Documentation/architecture/signature-evidence.md).
 B-LT needs retained validation data. Only B-LTA shows a renewal deadline,
