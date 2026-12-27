@@ -515,7 +515,7 @@ pub unsafe extern "C" fn refineid_settings_sign_document(
     })
 }
 
-/// Keep the original array ABI for local and legacy callers. `WinUI` sends
+/// Local requests carry paths and require a reader and serial. `WinUI` sends
 /// the selected phone with the batch, never in the reader or PIN fields.
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -555,10 +555,9 @@ impl PhoneSelection {
 /// optionally binding the signing transaction to a specific reader and
 /// displayed card serial.
 ///
-/// paths_json carries a local path array or paths and the selected
-/// phone identity. For
-/// `FORMAT_PADES`, exactly one `.pdf` path is required; for `FORMAT_ASICE`,
-/// all paths are packaged into one `ASiC-E` container.
+/// `paths_json` carries a local path array or a batch with the selected
+/// phone identity. `FORMAT_PADES` requires exactly one PDF path.
+/// `FORMAT_ASICE` packages all paths into one `ASiC-E` container.
 ///
 /// # Safety
 ///

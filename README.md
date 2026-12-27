@@ -401,6 +401,12 @@ message of the next one. The crate carries the stream transport
 `refineid-rapp-cli` is the development requester and mock custodian. The
 phone-side custodians live in their own platform repositories.
 
+During pairing, Windows skips incompatible offers and keeps looking for
+a compatible phone. If the search ends with only incompatible offers,
+WinUI suggests updating RefineID on both devices. A discovery timeout
+alone does not establish a version mismatch. Keep the existing pairing
+when updating the app and its native libraries together.
+
 WinUI accepts a live document-signing offer for the displayed card,
 including `on_demand`. Discovery never asks the phone for that deferred
 certificate. After the user chooses a document, Windows connects to the
