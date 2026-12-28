@@ -52,6 +52,17 @@ if ($driver[0].Name -cnotmatch "^RefineID\.CardDriver-([0-9.]+)-$arch\.msi\z") {
 $null = Get-DriverPayload $driver[0].FullName $arch ([version]$Matches[1]) -Nightly
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $database = $installer.OpenDatabase($driver[0].FullName, 0)
+# Both the cached uninstall and the incoming install run during an upgrade.
+# Neither package owns the shared Windows Smart Card service.
+foreach ($query in @(
+    "SELECT Name FROM _Tables WHERE Name='ServiceControl'",
+    "SELECT Action FROM InstallExecuteSequence WHERE Action='StopServices' OR Action='StartServices'"
+)) {
+    $view = $database.OpenView($query)
+    $view.Execute()
+    if ($view.Fetch()) { throw 'The card driver package must leave Windows services running.' }
+    $view.Close()
+}
 $view = $database.OpenView("SELECT Directory_, KeyPath FROM Component WHERE Component='Pkcs11Dll'")
 $view.Execute()
 $module = $view.Fetch()

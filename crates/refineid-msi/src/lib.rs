@@ -7,13 +7,11 @@
 //! API that writes one. This crate uses that API directly, so building the
 //! installer needs nothing beyond Windows itself and `makecab.exe`.
 //!
-//! The package this describes is deliberately small: one system DLL, the
-//! registry values that bind it to a card, the agent, a service restart
-//! and, when a signed one is supplied, the Plug and Play driver package
-//! that names the cards in Device Manager. Its only custom actions are the
-//! Card Module's own entry points. Every newer package replaces the one
-//! installed, and installing one removes what installations outside the
-//! package left (`doc/installer-upgrade.md`).
+//! The package installs the Card Module, its card registrations, the
+//! PKCS#11 module, the agent and an optional signed Plug and Play driver
+//! package. Windows manages the shared Smart Card service. Every newer
+//! package replaces the one installed and cleans up earlier development
+//! installations (`doc/installer-upgrade.md`).
 
 #![cfg_attr(
     windows,

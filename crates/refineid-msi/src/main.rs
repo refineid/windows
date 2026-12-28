@@ -409,9 +409,6 @@ mod windows_main {
             owned_keys: &keys,
             strays: STRAYS,
             custom_actions: &custom_actions,
-            // Windows caches the card database, so it must be restarted for a
-            // new or removed registration to take effect.
-            restart_service: Some("SCardSvr"),
         };
 
         let scratch = arguments

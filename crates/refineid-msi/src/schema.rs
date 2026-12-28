@@ -98,14 +98,6 @@ pub const TABLES: &[&str] = &[
         `DirProperty` CHAR(72) NOT NULL, \
         `InstallMode` SHORT NOT NULL \
         PRIMARY KEY `FileKey`)",
-    "CREATE TABLE `ServiceControl` (\
-        `ServiceControl` CHAR(72) NOT NULL, \
-        `Name` CHAR(255) NOT NULL LOCALIZABLE, \
-        `Event` SHORT NOT NULL, \
-        `Arguments` CHAR(255) LOCALIZABLE, \
-        `Wait` SHORT, \
-        `Component_` CHAR(72) NOT NULL \
-        PRIMARY KEY `ServiceControl`)",
     "CREATE TABLE `Upgrade` (\
         `UpgradeCode` CHAR(38) NOT NULL, \
         `VersionMin` CHAR(20), \
@@ -169,14 +161,12 @@ pub const INSTALL_EXECUTE_SEQUENCE: &[SequencedAction] = &[
     ("RemoveExistingProducts", None, 1510),
     ("ProcessComponents", None, 1600),
     ("UnpublishFeatures", None, 1800),
-    ("StopServices", None, 1900),
     ("RemoveRegistryValues", None, 2600),
     ("RemoveFiles", None, 3500),
     ("RemoveFolders", None, 3600),
     ("CreateFolders", None, 3700),
     ("InstallFiles", None, 4000),
     ("WriteRegistryValues", None, 5000),
-    ("StartServices", None, 5900),
     ("RegisterProduct", None, 6100),
     ("PublishFeatures", None, 6300),
     ("PublishProduct", None, 6400),
@@ -284,13 +274,6 @@ pub const COMPONENT_REGISTRY_KEY_PATH: i32 = 4;
 
 /// Component is written to the 64-bit file and registry views.
 pub const COMPONENT_64BIT: i32 = 256;
-
-/// Start the service during installation.
-pub const SERVICE_EVENT_START: i32 = 1;
-/// Stop the service during installation.
-pub const SERVICE_EVENT_STOP: i32 = 2;
-/// Stop the service during uninstallation.
-pub const SERVICE_EVENT_UNINSTALL_STOP: i32 = 32;
 
 /// Treat `VersionMin` as inclusive when detecting a related product.
 pub const UPGRADE_VERSION_MIN_INCLUSIVE: i32 = 256;

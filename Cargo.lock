@@ -650,6 +650,7 @@ dependencies = [
  "refineid-rapp-core",
  "refineid-stamp",
  "refineid-windows-credential-store",
+ "refineid-windows-driver-probe",
  "windows-sys 0.101.0",
 ]
 

@@ -11,9 +11,8 @@ use refineid_card_ops::document::{AuthenticationReadiness, DocumentRegistry, Ide
 use refineid_cms::x509::OwnedCert;
 use refineid_windows_credential_store::card_cas::{CardCas, present_card_cas};
 use refineid_windows_credential_store::card_certificates::{
-    AnswerToReset, PropagationGap, ReaderReading, ReadersReading,
+    PropagationGap, ReaderReading, ReadersReading,
 };
-use refineid_windows_credential_store::card_reading::served_by_card_module;
 use std::time::{Duration, SystemTime};
 
 /// Result of a publication pass. A busy session is not a departure.
@@ -44,6 +43,12 @@ fn time_left(expires: Duration, now: SystemTime) -> Duration {
 }
 
 impl Presentations {
+    /// Forget departures even if discovery or the subsequent stability check fails.
+    pub(super) fn observe(&mut self, readers: &ReadersReading) {
+        self.previous
+            .retain(|entry| same_insertion(&entry.reading, readers));
+    }
+
     /// Wake after the last valid second even if the insertion never changes.
     pub fn refresh_after(&self) -> Option<Duration> {
         let now = SystemTime::now();
@@ -60,36 +65,27 @@ impl Presentations {
         readers: &ReadersReading,
         recover: &[PropagationGap],
         registry: &DocumentRegistry,
+        bindings: &super::cards::Bindings<'_>,
         mut unchanged: impl FnMut() -> bool,
     ) -> Publication {
-        let mut result = Publication::Current;
-        let mut registered = Vec::new();
-        let mut withdrawn = Vec::new();
-        for reader in readers.readers() {
-            let Some(atr) = reader.card.as_ref() else {
-                continue;
-            };
-            match (served_by_card_module(atr), reader.name.as_str(), atr) {
-                (Some(true), Some(name), AnswerToReset::Reported(response)) => {
-                    registered.push((name, response));
-                }
-                (Some(false), _, _) => withdrawn.push(&reader.name),
-                _ => result = Publication::Retry,
-            }
-        }
-        // A departure is evidence even when another reader changes during
-        // discovery. Forget stale contributions now, defer store writes until stable.
-        let now = SystemTime::now();
-        self.previous.retain(|entry| {
-            same_insertion(&entry.reading, readers)
-                && !withdrawn.contains(&&entry.reading.name)
-                && !time_left(entry.expires, now).is_zero()
-        });
+        let registered = &bindings.registered;
+        let mut result = if bindings.uncertain.is_empty() {
+            Publication::Current
+        } else {
+            Publication::Retry
+        };
         if !unchanged() {
             return Publication::Retry;
         }
-
-        for (name, _) in registered {
+        let now = SystemTime::now();
+        self.previous.retain(|entry| {
+            (bindings.unread(&entry.reading.name)
+                || registered
+                    .iter()
+                    .any(|(name, _)| Some(*name) == entry.reading.name.as_str()))
+                && !time_left(entry.expires, now).is_zero()
+        });
+        for &(name, _) in registered {
             let mut matching = readers
                 .readers()
                 .iter()
@@ -154,7 +150,11 @@ impl Presentations {
                 });
             }
         }
-        self.publish(result)
+        if unchanged() {
+            self.publish(result)
+        } else {
+            Publication::Retry
+        }
     }
 
     fn publish(&self, result: Publication) -> Publication {

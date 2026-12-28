@@ -29,6 +29,7 @@ use refineid_windows_credential_store::card_certificates::{
 };
 use refineid_windows_credential_store::card_reading::served_by_card_module;
 use refineid_windows_credential_store::card_service::Reconnect;
+use refineid_windows_driver_probe::RegistrationWatch;
 
 /// How long the watcher waits before judging again after a pass that
 /// left the decision to a later one, unless a card arrives or leaves
@@ -45,7 +46,7 @@ const READING_INTERVAL: Duration = Duration::from_millis(500);
 /// into finite waits and let the next pass recompute the wall-clock expiry.
 const MAX_STATUS_WAIT: Duration = Duration::from_hours(24);
 
-/// Registration changes are independent of PC/SC insertion events.
+/// Full refresh fallback if Windows cannot report registration changes.
 const REGISTRATION_REFRESH: Duration = Duration::from_mins(5);
 
 /// Retry a busy insertion promptly once. Bound subsequent retries so that a
@@ -184,6 +185,7 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
             continue;
         };
         signers.retain(|proof: &VerifiedSigner| snapshot.readers().contains(&proof.insertion));
+        presentations.observe(&snapshot);
         let Some(mut readers) = PcscReaders::discover(context, &snapshot, &mut signers) else {
             wait_for_change_or(context, &snapshot, retry.pause(&snapshot))?;
             continue;
@@ -195,10 +197,18 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
             Some(Pass::Judged { gaps, .. } | Pass::Deferred { gaps, .. }) => gaps.as_slice(),
             _ => &[],
         };
+        if !readers.bindings_current() {
+            wait_for_change_or(context, &snapshot, retry.pause(&snapshot))?;
+            continue;
+        }
         if let Some(seen) = judged.as_ref().and_then(Pass::readers)
-            && presentations.present(seen, gaps, readers.discovery.registry(), || {
-                inventory(context).as_ref() == Some(seen)
-            }) == crate::card_cas::Publication::Retry
+            && presentations.present(
+                seen,
+                gaps,
+                readers.discovery.registry(),
+                &readers.bindings,
+                || inventory(context).as_ref() == Some(seen) && readers.bindings_current(),
+            ) == crate::card_cas::Publication::Retry
         {
             wait_for_change_or(context, seen, retry.pause(seen))?;
             continue;
@@ -213,12 +223,17 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
                         .map_or(REGISTRATION_REFRESH, |expiry| {
                             expiry.min(REGISTRATION_REFRESH)
                         });
-                    wait_for_change_or(context, &seen, delay)?;
+                    wait_until(
+                        context,
+                        &seen,
+                        Some(Instant::now() + delay),
+                        readers.registrations.as_ref(),
+                    )?;
                 } else {
                     let deadline = empty_checks
                         .next_pause()
                         .map(|delay| Instant::now() + delay);
-                    if let Some(slot) = wait_until(context, &seen, deadline)? {
+                    if let Some(slot) = wait_until(context, &seen, deadline, None)? {
                         empty_checks = EmptyChecks::default();
                         on_arrival(context, &slot, presentations.returning.as_ref())?;
                     }
@@ -297,7 +312,7 @@ fn wait_for_change_or(
     seen: &ReadersReading,
     pause: Duration,
 ) -> Result<(), Interrupted> {
-    wait_until(context, seen, Some(Instant::now() + pause))?;
+    wait_until(context, seen, Some(Instant::now() + pause), None)?;
     Ok(())
 }
 
@@ -307,15 +322,9 @@ fn wait_until(
     context: &Context,
     seen: &ReadersReading,
     deadline: Option<Instant>,
+    registrations: Option<&RegistrationWatch>,
 ) -> Result<Option<ReaderReading>, Interrupted> {
     loop {
-        let remaining = match deadline {
-            Some(deadline) => match deadline.checked_duration_since(Instant::now()) {
-                Some(remaining) if !remaining.is_zero() => Some(remaining.min(MAX_STATUS_WAIT)),
-                _ => return Ok(None),
-            },
-            None => None,
-        };
         // Subscribe to changes in the set of readers before enumerating.
         // Otherwise an attached reader can fall between the two baselines.
         let mut pnp = ReaderState::new(PNP_NOTIFICATION(), State::UNAWARE);
@@ -329,7 +338,28 @@ fn wait_until(
             state.sync_current_state();
         }
         mark(Stage::Waiting);
-        let wake = context.get_status_change(remaining, &mut states);
+        // PC/SC cannot wait on a registry event. With a card seated, check
+        // the latched event at the existing retry interval without scanning
+        // the card. Reader changes still interrupt each wait immediately.
+        let wake = loop {
+            if registrations.is_some_and(|watch| !watch.unchanged()) {
+                return Ok(None);
+            }
+            let limit = if registrations.is_some() {
+                RETRY_PAUSE
+            } else {
+                MAX_STATUS_WAIT
+            };
+            let remaining =
+                deadline.map(|end| end.saturating_duration_since(Instant::now()).min(limit));
+            if remaining == Some(Duration::ZERO) {
+                return Ok(None);
+            }
+            match context.get_status_change(remaining, &mut states) {
+                Err(PcscError::Timeout) => {}
+                result => break result,
+            }
+        };
         mark(Stage::Wake);
         check_wait(wake)?;
         // The wait array only describes previously known slots. A newly
@@ -398,30 +428,87 @@ struct VerifiedSigner {
     signing: CardCertificate,
 }
 
+/// An unreadable provider must not hide a different reader's document.
+#[derive(Default, PartialEq, Eq)]
+pub struct Bindings<'a> {
+    pub(super) registered: Vec<(&'a str, &'a refineid_atr::Atr)>,
+    pub(super) uncertain: Vec<&'a ReaderName>,
+}
+
+impl<'a> Bindings<'a> {
+    pub(super) fn unread(&self, name: &ReaderName) -> bool {
+        self.uncertain.contains(&name)
+    }
+
+    fn read(
+        snapshot: &'a ReadersReading,
+        mut lookup: impl FnMut(&AnswerToReset) -> Option<bool>,
+    ) -> Self {
+        let mut bindings = Self::default();
+        for reader in snapshot.readers() {
+            if let Some(atr @ AnswerToReset::Reported(response)) = &reader.card {
+                match (lookup(atr), reader.name.as_str()) {
+                    (Some(true), Some(name)) => bindings.registered.push((name, response)),
+                    (Some(false), _) => {}
+                    _ => bindings.uncertain.push(&reader.name),
+                }
+            }
+        }
+        bindings
+    }
+}
+
+#[test]
+fn an_unreadable_provider_does_not_hide_another_slot() {
+    let slots = ReadersReading::new(
+        ["A", "B"]
+            .map(|name| ReaderReading {
+                name: ReaderName::try_from(name.to_owned()).expect("reader"),
+                card: Some(AnswerToReset::Reported(
+                    refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("fixture ATR"),
+                )),
+                card_events: 1,
+            })
+            .into(),
+    );
+    let mut answers = [None, Some(true)].into_iter();
+    let bindings = Bindings::read(&slots, |_| answers.next().expect("two readers"));
+    assert!(bindings.unread(&slots.readers()[0].name));
+    assert!(!bindings.unread(&slots.readers()[1].name));
+    assert_eq!(bindings.registered.len(), 1);
+    assert_eq!(bindings.registered[0].0, "B");
+}
+
 /// One Core publication snapshot, bound to the PC/SC inventory used to
 /// admit its sources. Never reuse it across insertion events.
 struct PcscReaders<'a> {
     context: &'a Context,
+    registrations: Option<RegistrationWatch>,
+    bindings: Bindings<'a>,
     snapshot: &'a ReadersReading,
     signers: &'a mut Vec<VerifiedSigner>,
     discovery: LocalDocumentReader<PcscBackend>,
 }
 
 impl<'a> PcscReaders<'a> {
+    fn bindings_current(&self) -> bool {
+        self.registrations.as_ref().map_or_else(
+            // Restricted registry access must not turn a failed subscription
+            // into proof that the bindings used for discovery still hold.
+            || Bindings::read(self.snapshot, served_by_card_module) == self.bindings,
+            RegistrationWatch::unchanged,
+        )
+    }
+
     fn discover(
         context: &'a Context,
         snapshot: &'a ReadersReading,
         signers: &'a mut Vec<VerifiedSigner>,
     ) -> Option<Self> {
+        let registrations = RegistrationWatch::observe();
         let mut discovery = LocalDocumentReader::new(PcscBackend);
-        let mut registered = Vec::new();
-        for reader in snapshot.readers() {
-            if let Some(atr @ AnswerToReset::Reported(response)) = &reader.card
-                && served_by_card_module(atr) == Some(true)
-            {
-                registered.push((reader.name.as_str()?, response));
-            }
-        }
+        let bindings = Bindings::read(snapshot, served_by_card_module);
+        let registered = &bindings.registered;
         if !registered.is_empty() {
             mark(Stage::Discovery);
             discovery
@@ -439,6 +526,8 @@ impl<'a> PcscReaders<'a> {
         }
         Some(Self {
             context,
+            registrations,
+            bindings,
             snapshot,
             signers,
             discovery,
@@ -497,14 +586,23 @@ fn inventory(context: &Context) -> Option<ReadersReading> {
 
 impl CardReaders for PcscReaders<'_> {
     fn reading(&mut self) -> Option<ReadersReading> {
-        inventory(self.context).filter(|live| live == self.snapshot)
+        inventory(self.context).filter(|live| live == self.snapshot && self.bindings_current())
     }
 
     fn certificates(&mut self, reader: &ReaderName, card: &AnswerToReset) -> CardRead {
-        match served_by_card_module(card) {
-            Some(false) => return CardRead::NotServed,
-            None => return CardRead::Unread,
-            Some(true) => {}
+        if self.bindings.unread(reader) {
+            return CardRead::Unread;
+        }
+        match card {
+            AnswerToReset::Malformed => return CardRead::Unread,
+            AnswerToReset::Reported(atr)
+                if self
+                    .bindings
+                    .registered
+                    .iter()
+                    .any(|(name, response)| Some(*name) == reader.as_str() && *response == atr) => {
+            }
+            _ => return CardRead::NotServed,
         }
         let registry = self.discovery.registry();
         let Some(source) = registry

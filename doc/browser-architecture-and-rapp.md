@@ -469,7 +469,7 @@ Packaging is implemented natively in Rust via `crates/refineid-msi`:
   through two custom actions in the DLL itself (section 6), removes the
   registration on uninstall, and rolls it back when an installation fails
   after it.
-- Automatically notifies and restarts `SCardSvr` upon installation.
+- Leaves the shared Windows Smart Card service running during upgrades.
 - When given a signed driver package, installs `refineid_card.inf` and its
   catalog beside the agent and adds them to the driver store (section 4).
 - Replaces every installed package of an earlier or the same version,

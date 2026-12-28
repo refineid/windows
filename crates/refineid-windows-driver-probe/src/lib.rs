@@ -14,6 +14,9 @@ use refineid_pcsc::{PcscBackend, ReaderBackend as _};
 #[cfg(windows)]
 mod calais;
 
+#[cfg(windows)]
+pub use calais::RegistrationWatch;
+
 /// Local integration observed by the app. A failed probe is inconclusive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocalCardSupport {

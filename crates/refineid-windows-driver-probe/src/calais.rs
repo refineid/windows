@@ -25,6 +25,7 @@ use super::Registration;
 // Microsoft, Registry Element Size Limits: 255 UTF-16 units plus the NUL.
 const KEY_NAME_UNITS: usize = 256;
 
+#[derive(Debug)]
 struct Calais(HKEY);
 
 impl Drop for Calais {
@@ -34,37 +35,56 @@ impl Drop for Calais {
     }
 }
 
-pub fn registration() -> Registration {
-    let Some(changes) = change_event() else {
-        return Registration::Unknown;
-    };
-    let path = w!(r"SOFTWARE\Microsoft\Cryptography\Calais\SmartCards");
-    let mut key = null_mut();
-    // SAFETY: static NUL-terminated key path and live output storage.
-    match unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &raw mut key) } {
-        ERROR_FILE_NOT_FOUND => Registration::Missing,
-        ERROR_SUCCESS => {
-            let calais = Calais(key);
-            let filter =
-                REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC;
-            // SAFETY: both handles are live. Closing Calais ends the asynchronous
-            // subscription before the event is dropped. No callback or thread.
-            let armed = unsafe {
-                RegNotifyChangeKeyValue(calais.0, TRUE, filter, changes.as_raw_handle(), TRUE)
-            };
-            if armed != ERROR_SUCCESS {
-                return Registration::Unknown;
-            }
-            stable_scan(
-                |index| calais.entry(index),
-                || {
-                    // SAFETY: poll the live event without waiting. A failed poll
-                    // is no evidence that the registrations stayed the same.
-                    unsafe { WaitForSingleObject(changes.as_raw_handle(), 0) == WAIT_TIMEOUT }
-                },
-            )
+/// A one-shot record of changes to the card database. Drop the key before
+/// the event so Windows ends the subscription while both handles are live.
+#[derive(Debug)]
+pub struct RegistrationWatch {
+    calais: Calais,
+    changes: OwnedHandle,
+}
+
+impl RegistrationWatch {
+    /// Subscribe before taking a reader snapshot. No thread or callback.
+    #[must_use]
+    pub fn observe() -> Option<Self> {
+        Self::open().ok()
+    }
+
+    fn open() -> Result<Self, Registration> {
+        let changes = change_event().ok_or(Registration::Unknown)?;
+        let path = w!(r"SOFTWARE\Microsoft\Cryptography\Calais\SmartCards");
+        let mut key = null_mut();
+        // SAFETY: static NUL-terminated key path and live output storage.
+        match unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &raw mut key) } {
+            ERROR_FILE_NOT_FOUND => return Err(Registration::Missing),
+            ERROR_SUCCESS => {}
+            _ => return Err(Registration::Unknown),
         }
-        _ => Registration::Unknown,
+        let calais = Calais(key);
+        let filter =
+            REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC;
+        // SAFETY: both handles remain live until the watch is dropped.
+        let armed = unsafe {
+            RegNotifyChangeKeyValue(calais.0, TRUE, filter, changes.as_raw_handle(), TRUE)
+        };
+        if armed != ERROR_SUCCESS {
+            return Err(Registration::Unknown);
+        }
+        Ok(Self { calais, changes })
+    }
+
+    /// A change stays visible for the rest of the snapshot's lifetime.
+    #[must_use]
+    pub fn unchanged(&self) -> bool {
+        // SAFETY: poll the live manual-reset event. A failed poll is inconclusive.
+        unsafe { WaitForSingleObject(self.changes.as_raw_handle(), 0) == WAIT_TIMEOUT }
+    }
+}
+
+pub fn registration() -> Registration {
+    match RegistrationWatch::open() {
+        Ok(watch) => stable_scan(|index| watch.calais.entry(index), || watch.unchanged()),
+        Err(status) => status,
     }
 }
 
