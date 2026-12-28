@@ -5,13 +5,6 @@ namespace RefineID;
 
 using System.Text.Json.Serialization;
 
-/// <summary>The two user PINs of a FINEID card, as the native layer numbers them.</summary>
-internal enum PinSlot : byte
-{
-    Pin1 = 1,
-    Pin2 = 2,
-}
-
 /// <summary>The document formats the card signs, as the native service numbers them.</summary>
 internal enum DocumentFormat : byte
 {

@@ -839,7 +839,6 @@ internal sealed partial class MainPage : Page
 
         this.inspectedReaders = null;
         string? targetReader = null;
-        string? promptReader = null;
         try
         {
             if (this.selectedReader is not null)
@@ -925,7 +924,6 @@ internal sealed partial class MainPage : Page
             this.inspectedReaders = readers;
             this.AbortActivePinPrompt();
             this.RefreshUi();
-            promptReader = targetReader;
         }
         catch (NativeRappException)
         {
@@ -945,11 +943,6 @@ internal sealed partial class MainPage : Page
             this.ClearLocalCardState();
             this.retryAt = DateTimeOffset.UtcNow + RetryInterval;
             this.ShowStatusError(Strings.Get("CardServiceNotInstalled"));
-        }
-
-        if (promptReader is string reader && generation == this.inspectionGeneration)
-        {
-            await this.PromptAccessNumberAsync(reader).ConfigureAwait(true);
         }
     }
 
@@ -1973,7 +1966,7 @@ internal sealed partial class MainPage : Page
         this.StatusOkButton.Visibility = Visibility.Collapsed;
     }
 
-    private void ShowStatusError(string message)
+    internal void ShowStatusError(string message)
     {
         this.CancelOutcomeAutoClear();
         this.pendingFailure = message;

@@ -14,6 +14,7 @@
 )]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod scs;
 mod verification;
 
 use core::ffi::c_char;
@@ -809,7 +810,7 @@ pub unsafe extern "C" fn refineid_settings_inspect(
         let filter = service::reader_filter(reader);
         match service::inspect(Some(&filter)) {
             Ok(snapshot) => Ok(CardSnapshotDto::from(snapshot)),
-            Err(contact_error) => inspect_over_contactless(&filter, &contact_error.to_string()),
+            Err(contact_error) => inspect_over_contactless(&filter, &contact_error),
         }
     })
 }
@@ -820,12 +821,13 @@ pub unsafe extern "C" fn refineid_settings_inspect(
 /// card at all the contact inspection's own failure stands.
 fn inspect_over_contactless(
     filter: &service::ReaderFilter,
-    contact_error: &str,
+    contact_error: &CardPinError,
 ) -> Result<CardSnapshotDto, ApiFailure> {
-    let contact_failure = || ApiFailure::new("card_inspection_failed", contact_error.to_owned());
-    let Some(atr) = service::contactless_lookup_atr(Some(filter)).map_err(|_| contact_failure())?
-    else {
-        return Err(contact_failure());
+    let Some(atr) = service::contactless_after_inspection(filter, contact_error) else {
+        return Err(ApiFailure::new(
+            "card_inspection_failed",
+            contact_error.to_string(),
+        ));
     };
     match read_can(&atr.to_wire_bytes()) {
         // A stored CAN the card refuses belongs to another card of the same

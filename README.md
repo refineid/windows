@@ -404,6 +404,21 @@ powershell -NoProfile -ExecutionPolicy Bypass `
 A Card Module that a running program has loaded is deleted when Windows
 restarts; the script says when that is needed.
 
+## Signature Creation Service (SCS)
+
+Open **Settings** (gear) → **Signature service (SCS)**. The service is
+off by default. When enabled, it runs while the app is open. The first
+use asks Windows to trust a dedicated localhost certificate authority
+for the current user. Turning the switch off removes that trust and
+the server key. Turn it off before uninstalling.
+
+Use one activated Finnish citizen or organizational card in a local
+contact reader. Approve only operations you started. Check the site
+reported in the request against your browser. A local application
+can also supply that address.
+PIN1 authenticates, PIN2 signs. A website never needs your card PIN.
+See the [Windows acceptance checks](doc/windows-release-checks.md#scs).
+
 ## Remote authorization (RAPP)
 
 `crates/refineid-rapp-core` implements the requester role of the Remote

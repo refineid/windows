@@ -403,10 +403,10 @@
     <value>Connect remote reader</value>
   </data>
   <data name="ContactlessAccessNumber" xml:space="preserve">
-    <value>Enable contactless use</value>
+    <value>Enter card access number (CAN)</value>
   </data>
   <data name="AccessNumberDialog.Title" xml:space="preserve">
-    <value>Contactless (NFC)</value>
+    <value>Card access number (CAN)</value>
   </data>
   <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
     <value>Cancel</value>
@@ -575,5 +575,86 @@
   </data>
   <data name="VerifyUnavailable" xml:space="preserve">
     <value>Unavailable</value>
+  </data>
+  <data name="SettingsButton.AutomationProperties.Name" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="SettingsButton.ToolTipService.ToolTip" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="SettingsTitle.Text" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="AboutRefineID.Header" xml:space="preserve">
+    <value>About RefineID</value>
+  </data>
+  <data name="ScsToggle.Header" xml:space="preserve">
+    <value>Signature service (SCS)</value>
+  </data>
+  <data name="ScsToggle.OffContent" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="ScsRunning" xml:space="preserve">
+    <value>Running</value>
+  </data>
+  <data name="ScsStopped" xml:space="preserve">
+    <value>Stopped</value>
+  </data>
+  <data name="RetryScsButton.Content" xml:space="preserve">
+    <value>Try again</value>
+  </data>
+  <data name="ScsService" xml:space="preserve">
+    <value>Enable SCS?</value>
+  </data>
+  <data name="ScsTrust" xml:space="preserve">
+    <value>Websites can request signatures while RefineID is open. Windows will ask you to trust a local certificate for this user.</value>
+  </data>
+  <data name="ScsEnable" xml:space="preserve">
+    <value>Enable</value>
+  </data>
+  <data name="ScsPortBusy" xml:space="preserve">
+    <value>Another service is using the SCS port.</value>
+  </data>
+  <data name="ScsRemoveFailed" xml:space="preserve">
+    <value>Couldn’t remove the local certificate or key.</value>
+  </data>
+  <data name="ScsStartFailed" xml:space="preserve">
+    <value>Couldn’t start SCS. Check the local certificate.</value>
+  </data>
+  <data name="ScsHandshake" xml:space="preserve">
+    <value>Approve session</value>
+  </data>
+  <data name="ScsReportedSite" xml:space="preserve">
+    <value>Reported site · {site}</value>
+  </data>
+  <data name="ScsApprove" xml:space="preserve">
+    <value>Approve</value>
+  </data>
+  <data name="ScsInvalidPin" xml:space="preserve">
+    <value>Check the PIN format.</value>
+  </data>
+  <data name="ScsWrongPin" xml:space="preserve">
+    <value>Incorrect PIN. Attempts left · {count}</value>
+  </data>
+  <data name="ScsBlockedPin" xml:space="preserve">
+    <value>PIN blocked.</value>
+  </data>
+  <data name="ScsProtectedPin" xml:space="preserve">
+    <value>PIN withheld. Attempts left · {count}</value>
+  </data>
+  <data name="ScsPinUnavailable" xml:space="preserve">
+    <value>Couldn’t verify the PIN. Check the card.</value>
+  </data>
+  <data name="ScsCmsSignature" xml:space="preserve">
+    <value>Document signature (CMS/PAdES)</value>
+  </data>
+  <data name="ScsSignature" xml:space="preserve">
+    <value>Signature request</value>
+  </data>
+  <data name="ScsAuthenticate" xml:space="preserve">
+    <value>Authenticate</value>
+  </data>
+  <data name="ScsSign" xml:space="preserve">
+    <value>Sign</value>
   </data>
 </root>

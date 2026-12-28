@@ -40,9 +40,64 @@
             BackRequested="AppTitleBar_BackRequested"
             IsBackButtonVisible="False"
         >
+            <TitleBar.Resources>
+                <x:Double x:Key="TitleBarMinDragRegionWidth">0</x:Double>
+            </TitleBar.Resources>
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="Assets/AppIcon.ico" />
             </TitleBar.IconSource>
+            <TitleBar.RightHeader>
+                <Button
+                    x:Name="SettingsButton"
+                    x:Uid="SettingsButton"
+                    AutomationProperties.AutomationId="SettingsButton"
+                    Style="{StaticResource SubtleButtonStyle}"
+                >
+                    <FontIcon FontSize="16" Glyph="&#xE713;" />
+                    <Button.Flyout>
+                        <Flyout x:Name="SettingsFlyout" Placement="BottomEdgeAlignedRight">
+                            <StackPanel Width="316" Spacing="12">
+                                <TextBlock
+                                    x:Uid="SettingsTitle"
+                                    Style="{StaticResource SubtitleTextBlockStyle}"
+                                />
+                                <Border
+                                    Padding="16"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                >
+                                    <StackPanel Spacing="8">
+                                        <ToggleSwitch
+                                            x:Name="ScsToggle"
+                                            x:Uid="ScsToggle"
+                                            AutomationProperties.AutomationId="ScsToggle"
+                                            Toggled="ScsToggle_Toggled"
+                                        />
+                                        <TextBlock
+                                            x:Name="ScsError"
+                                            AutomationProperties.LiveSetting="Polite"
+                                            TextWrapping="Wrap"
+                                            Visibility="Collapsed"
+                                        />
+                                        <Button
+                                            x:Name="RetryScsButton"
+                                            x:Uid="RetryScsButton"
+                                            AutomationProperties.AutomationId="RetryScsButton"
+                                            Click="RetryScs_Click"
+                                            Visibility="Collapsed"
+                                        />
+                                    </StackPanel>
+                                </Border>
+                                <Expander x:Uid="AboutRefineID" HorizontalAlignment="Stretch">
+                                    <TextBlock x:Name="AppVersion" IsTextSelectionEnabled="True" />
+                                </Expander>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </TitleBar.RightHeader>
         </TitleBar>
 
         <Frame x:Name="RootFrame" Grid.Row="1" />

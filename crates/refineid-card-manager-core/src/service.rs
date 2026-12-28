@@ -8,12 +8,12 @@ use crate::card_pin::{
     ActivateOptions, ActivateReport, CardPinError, ChangePinOptions, ChangePinReport,
     UnblockPinOptions, UnblockPinReport,
 };
-use refineid_atr::Atr;
+use refineid_atr::{Atr, Convention, TdByte};
 pub use refineid_card_ops::inspect::{CardSnapshot, ContactlessSnapshot};
 use refineid_card_ops::{ChipSerial, document::DocumentRegistry, inspect as cards, pin};
 use refineid_pace::Can;
 pub use refineid_pcsc::ReaderFilter;
-use refineid_pcsc::{PcscBackend, PcscError, ReaderId};
+use refineid_pcsc::{PcscBackend, PcscError, ReaderId, ReaderPickError};
 
 /// Return the current card readers for the picker.
 ///
@@ -30,6 +30,42 @@ pub fn present_readers() -> Result<Vec<String>, PcscError> {
 pub fn inspect(reader_filter: Option<&ReaderFilter>) -> Result<CardSnapshot, CardPinError> {
     cards::inspect(&PcscBackend, reader_filter)
         .inspect_err(|error| refineid_dev_errors::report!(CardService, "inspection failed", error))
+}
+
+/// A failed contact probe and EF.CardAccess alone do not identify NFC.
+#[must_use]
+pub fn contactless_after_inspection(filter: &ReaderFilter, failure: &CardPinError) -> Option<Atr> {
+    let CardPinError::ReaderPick(miss) = failure else {
+        return None;
+    };
+    if !contact_absent(miss) {
+        return None;
+    }
+    let atr = contactless_lookup_atr(Some(filter)).ok()??;
+    windows_contactless(&atr).then_some(atr)
+}
+
+// Windows PC/SC, “ATR format for ISO14443-4 cards”. The reader supplies
+// the same two interface groups regardless of the ATS historical bytes.
+// https://learn.microsoft.com/windows-hardware/drivers/nfc/pc-sc-interface
+fn windows_contactless(atr: &Atr) -> bool {
+    let [first, second] = atr.interface_groups() else {
+        return false;
+    };
+    atr.convention() == Convention::Direct
+        && atr
+            .interface_groups()
+            .iter()
+            .all(|group| group.ta().is_none() && group.tb().is_none() && group.tc().is_none())
+        && first.td().map(TdByte::protocol_indicator) == Some(0)
+        && second.td().map(TdByte::protocol_indicator) == Some(1)
+}
+
+const fn contact_absent(error: &ReaderPickError) -> bool {
+    matches!(
+        error,
+        ReaderPickError::NoFineidCard { .. } | ReaderPickError::NoMatchingReader { .. }
+    )
 }
 
 /// Resolve the contactless ATR for a local Credential Manager lookup.
@@ -126,4 +162,45 @@ pub fn unblock_pin(
 #[must_use]
 pub fn reader_filter(reader: String) -> ReaderFilter {
     ReaderFilter::new(reader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReaderPickError, contact_absent, windows_contactless};
+    use refineid_atr::fineid::FineidCardModel;
+
+    #[test]
+    fn card_access_on_a_contact_card_is_not_evidence_of_nfc() {
+        for model in FineidCardModel::all_known() {
+            for atr in model.contact_atrs() {
+                assert!(!windows_contactless(&atr));
+            }
+        }
+        let contactless = FineidCardModel::FinnishPassport.contactless_atrs();
+        assert!(!contactless.is_empty());
+        assert!(contactless.iter().all(windows_contactless));
+    }
+
+    #[test]
+    fn only_a_missing_contact_identity_permits_contactless_discovery() {
+        assert!(contact_absent(&ReaderPickError::NoFineidCard {
+            available: vec!["test slot".into()],
+        }));
+        assert!(contact_absent(&ReaderPickError::NoMatchingReader {
+            filter: "test slot".into(),
+            available: vec!["other slot".into()],
+        }));
+        for error in [
+            ReaderPickError::NoReaders,
+            ReaderPickError::NoCardPresent,
+            ReaderPickError::CardMute { available: vec![] },
+            ReaderPickError::MultipleReadersNoFilter { available: vec![] },
+            ReaderPickError::AmbiguousFilter {
+                filter: "slot".into(),
+                matched: vec!["slot A".into(), "slot B".into()],
+            },
+        ] {
+            assert!(!contact_absent(&error));
+        }
+    }
 }

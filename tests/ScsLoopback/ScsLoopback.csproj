@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Windows-only integration test against the built settings DLL. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../apps/RefineID-winui/PinSlot.cs" Link="PinSlot.cs" />
+    <Compile Include="../../apps/RefineID-winui/ScsNative.cs" Link="ScsNative.cs" />
+    <Compile Include="../../apps/RefineID-winui/ScsHost.cs" Link="ScsHost.cs" />
+    <Compile Include="../../apps/RefineID-winui/ScsIdentity.cs" Link="ScsIdentity.cs" />
+  </ItemGroup>
+</Project>

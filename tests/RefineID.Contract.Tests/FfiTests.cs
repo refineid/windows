@@ -23,7 +23,7 @@ public sealed partial class FfiTests
     private static partial Regex Import();
 
     [GeneratedRegex(
-        @"#\[unsafe\(no_mangle\)\]\s*(?:#\[[^\]]*\]\s*)*pub\s+(?:unsafe\s+)?extern\s+""C""\s+fn\s+(\w+)"
+        @"#\[unsafe\(no_mangle\)\]\s*(?:#\[[^\]]*\]\s*)*pub\s+(?:const\s+)?(?:unsafe\s+)?extern\s+""C""\s+fn\s+(\w+)"
     )]
     private static partial Regex ExportedFunction();
 
