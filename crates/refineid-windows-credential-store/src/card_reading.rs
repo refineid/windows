@@ -40,6 +40,31 @@ pub(crate) use windows_reading::authentication;
 #[cfg(windows)]
 pub use windows_reading::served_by_card_module;
 
+// A card can stay in its reader while MSI removes and rewrites Calais
+// registrations. Confirm a FINEID miss across an idle installer before
+// withdrawing certificates. Other cards must not stall removal in another slot.
+fn binding(
+    atr: &refineid_atr::Atr,
+    mut lookup: impl FnMut() -> Option<bool>,
+    mut idle: impl FnMut() -> bool,
+) -> Option<bool> {
+    use refineid_atr::fineid::{CardType, FineidCardModel};
+
+    if lookup()? {
+        return Some(true);
+    }
+    if !FineidCardModel::from_atr(atr)
+        .is_ok_and(|model| model.card_type() != CardType::TravelDocument)
+    {
+        return Some(false);
+    }
+    if !idle() {
+        return None;
+    }
+    let confirmed = lookup()?;
+    idle().then_some(confirmed)
+}
+
 #[cfg(windows)]
 mod windows_reading {
     use windows_sys::Win32::Foundation::S_OK;
@@ -56,6 +81,7 @@ mod windows_reading {
     use crate::card_certificates::{
         AnswerToReset, FINEID_AUTHENTICATION_CONTAINER, KSP, is_fineid_entry,
     };
+    use crate::card_service::installer_idle;
 
     /// `SCARD_S_SUCCESS` (`winscard.h`): a smart card call succeeded.
     const SCARD_S_SUCCESS: i32 = 0;
@@ -81,14 +107,19 @@ mod windows_reading {
     }
 
     /// Whether Windows' card database gives a card with `card` as its
-    /// answer to reset to the Card Module; `None` when it does not answer.
+    /// answer to reset to the Card Module; `None` for an inconclusive lookup.
     #[must_use]
     pub fn served_by_card_module(card: &AnswerToReset) -> Option<bool> {
-        let atr = match card {
-            AnswerToReset::Reported(response) => response.to_wire_bytes(),
+        let response = match card {
+            AnswerToReset::Reported(response) => response,
             AnswerToReset::Missing => return Some(false),
             AnswerToReset::Malformed => return None,
         };
+        super::binding(response, || lookup(response), installer_idle)
+    }
+
+    fn lookup(response: &refineid_atr::Atr) -> Option<bool> {
+        let atr = response.to_wire_bytes();
         let mut units = 0u32;
         // SAFETY: a size query with no context, a readable answer to reset
         // and no output buffer.
@@ -242,6 +273,30 @@ mod windows_reading {
 mod tests {
     use super::*;
     use crate::card_certificates::{FINEID_AUTHENTICATION_CONTAINER, FINEID_QUALIFIED_CONTAINER};
+
+    #[test]
+    fn only_a_confirmed_miss_can_withdraw_a_fineid_registration() {
+        use refineid_atr::fineid::FineidCardModel;
+
+        let atr = &FineidCardModel::IdemiaCosmoX.contact_atrs()[0];
+        for observations in [[false, true], [true, false], [false, false]] {
+            let mut idle = observations.into_iter();
+            assert_eq!(
+                binding(
+                    atr,
+                    || Some(false),
+                    || idle.next().expect("installer observation")
+                ),
+                None
+            );
+        }
+        let mut results = [false, true].into_iter();
+        assert_eq!(binding(atr, || results.next(), || true), Some(true));
+        assert_eq!(binding(atr, || Some(false), || true), Some(false));
+        assert_eq!(binding(atr, || Some(true), || false), Some(true));
+        let other = refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("other card");
+        assert_eq!(binding(&other, || Some(false), || false), Some(false));
+    }
 
     #[test]
     fn the_module_is_named_bare_or_at_the_end_of_a_path_in_any_case() {

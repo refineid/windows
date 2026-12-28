@@ -416,8 +416,6 @@ pub struct Package<'a> {
     pub strays: Strays<'a>,
     /// Entry points of the module the installer calls.
     pub custom_actions: &'a [CustomAction<'a>],
-    /// A service stopped before installation and started afterwards.
-    pub restart_service: Option<&'a str>,
 }
 
 /// Building a package failed.
@@ -633,7 +631,6 @@ pub fn build(package: &Package<'_>, output: &Path, scratch: &Path) -> Result<(),
         ],
     )?;
     write_custom_actions(&database, package)?;
-    write_service(&database, package)?;
     write_upgrade_rules(&database, package, &upgrade_code, &version)?;
     write_sequences(&database)?;
 
@@ -1203,32 +1200,6 @@ fn write_custom_actions(database: &Database, package: &Package<'_>) -> Result<()
             ],
         )?;
     }
-    Ok(())
-}
-
-/// Writes the service restart, if the package asks for one.
-fn write_service(database: &Database, package: &Package<'_>) -> Result<(), BuildError> {
-    if let Some(service) = package.restart_service {
-        insert(
-            database,
-            "INSERT INTO `ServiceControl` \
-                (`ServiceControl`,`Name`,`Event`,`Arguments`,`Wait`,`Component_`) \
-                VALUES (?,?,?,?,?,?)",
-            &[
-                Value::Text("RestartCardService"),
-                Value::Text(service),
-                Value::Integer(
-                    schema::SERVICE_EVENT_START
-                        | schema::SERVICE_EVENT_STOP
-                        | schema::SERVICE_EVENT_UNINSTALL_STOP,
-                ),
-                Value::Text(""),
-                Value::Integer(1),
-                Value::Text(COMPONENT_FILE),
-            ],
-        )?;
-    }
-
     Ok(())
 }
 

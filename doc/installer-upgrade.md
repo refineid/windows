@@ -75,7 +75,6 @@ restart finish it. Never force a reboot or reinstall for an acceptance test.
 | The `RefineIDAgent` value under `HKLM\...\CurrentVersion\Run`, which starts the agent at every sign-in | its `Registry` row |
 | The `RefineID Key Storage Provider` CNG registration | `RefineIdUnregisterKeyStorageProvider` |
 | The driver package in the driver store | `RefineIdUninstallCardDriver` |
-| `SCardSvr` | stopped and started again, so the card database is reread |
 
 ## Installing removes what installations outside the package left
 
@@ -136,15 +135,38 @@ the packaged Card Module.
 
 ### Smart-card service and watcher handoff
 
+Windows owns the shared Smart Card service (`SCardSvr`). The MSI updates
+the [card registrations](https://learn.microsoft.com/en-us/windows-hardware/drivers/smartcard/minidriver-registration)
+without stopping or starting that service. The old package removes its keys
+before the new package writes them. For a known FINEID card, the watcher
+confirms a missing binding with a second lookup bracketed by idle installer
+observations. If installer status remains inaccessible, a missing FINEID
+binding stays inconclusive while the card is seated. An unrelated card
+does not need installer status.
+
+The watcher and app each use a one-shot Calais subscription with
+[`RegNotifyChangeKeyValue`](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regnotifychangekeyvalue).
+A change invalidates the registration snapshot before certificate cleanup.
+With a card seated, the watcher also checks that event at least once per
+retry interval during a long PC/SC wait. No card read is needed to check
+the event. Card insertion and removal still interrupt the wait immediately.
+If the subscription is unavailable, the watcher rechecks the bindings
+before cleanup and keeps the periodic full refresh.
+
+An upgrade also runs the **cached** package's uninstall sequence.
+Older packages request a stop on uninstall through
+[`ServiceControl`](https://learn.microsoft.com/en-us/windows/win32/msi/servicecontrol-table).
+That stop can still run on the first upgrade from such a package. A client
+that reopens the service during the stop can prolong the wait.
+
 The per-user watcher keeps its reader inventory, insertion counters and
 cached presentations within one PC/SC context. Losing that context ends
 the observation. Only a live inventory can establish absence. Service
 loss alone never removes the card's certificates (W-R-22 and W-R-26).
 
-Opening a new context can start `SCardSvr` while the cached MSI is still
-waiting for it to stop. Before opening one the watcher queries SCM without
-starting a service. It defers during service transitions and while Windows
-Installer reports an [active execute sequence](https://learn.microsoft.com/en-us/windows/win32/msi/-msiexecute-mutex).
+Opening a new context can start `SCardSvr`. Before opening one the watcher
+queries SCM without starting a service. It defers during service transitions
+and while Windows Installer reports an [active execute sequence](https://learn.microsoft.com/en-us/windows/win32/msi/-msiexecute-mutex).
 A resident idle installer allows ordinary demand start. If installer
 status cannot be read and the resource manager is not known to be
 running, the watcher backs off as for a failed demand start and checks
@@ -188,13 +210,15 @@ Check the MSI log for file dialogs, failed actions and the exit code.
 The live browser check should continue to reject the earlier mappings
 until the browsers exit normally.
 
-For a timing comparison, keep a test card seated through consecutive
-upgrades. Sample service status and process IDs for `SCardSvr` and
-`msiserver` with `QueryServiceStatusEx` only. A PC/SC probe can itself
-restart the service. Measure each `ServiceControl` stop to the next
-operation in the verbose MSI log. During the stop the service should stay
-down until `StartServices`. After exit verify both provider links and
-compare all three installed images against the packaged payloads.
+For a timing comparison, keep a test card seated through two upgrades.
+During removal of a legacy MSI observe service state and process IDs with
+`QueryServiceStatusEx` only. A PC/SC probe can itself restart the service.
+Measure each `ServiceControl` stop to the next operation in the verbose log.
+Between two current packages, hold a shared card handle across the upgrade.
+Check for zero service controls, an unchanged service PID, a valid original
+context and handle, and all three ATR-to-module bindings through
+`SCardListCards` and `SCardGetCardTypeProviderName`. Verify the installed
+files and running watcher against the new package.
 
 ## Per-user state
 
