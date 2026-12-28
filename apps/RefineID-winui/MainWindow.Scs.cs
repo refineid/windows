@@ -22,7 +22,6 @@ internal sealed partial class MainWindow
 
     private void InitializeScs()
     {
-        this.AppVersion.Text = $"RefineID {typeof(MainWindow).Assembly.GetName().Version}";
         this.Closed += this.OnScsClosed;
         this.AppWindow.Closing += (_, e) =>
         {
@@ -303,6 +302,9 @@ internal sealed partial class MainWindow
         return await result.Task.ConfigureAwait(false);
     }
 
+    private static string PinLabel(PinSlot slot) =>
+        Strings.Get(slot == PinSlot.Pin1 ? "Pin1Label" : "Pin2Label");
+
     private void ReportPinFailure(PinSlot slot, ScsFeedback status, byte remaining)
     {
         this.DispatcherQueue.TryEnqueue(async () =>
@@ -322,7 +324,7 @@ internal sealed partial class MainWindow
             var warning = new ContentDialog
             {
                 XamlRoot = this.RootFrame.XamlRoot,
-                Title = slot == PinSlot.Pin1 ? "PIN1" : "PIN2",
+                Title = PinLabel(slot),
                 Content = Strings
                     .Get(message)
                     .Replace(
@@ -361,7 +363,7 @@ internal sealed partial class MainWindow
     {
         var pin = new PasswordBox
         {
-            Header = request.PinSlot == PinSlot.Pin1 ? "PIN1" : "PIN2",
+            Header = PinLabel(request.PinSlot),
             PasswordRevealMode = PasswordRevealMode.Hidden,
             MaxLength = request.PinCapacity,
         };
@@ -369,9 +371,7 @@ internal sealed partial class MainWindow
         body.Children.Add(
             new TextBlock
             {
-                Text = Strings
-                    .Get("ScsReportedSite")
-                    .Replace("{site}", request.Origin, StringComparison.Ordinal),
+                Text = request.Origin,
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
             }

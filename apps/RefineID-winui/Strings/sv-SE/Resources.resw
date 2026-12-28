@@ -58,13 +58,13 @@
     <value>Fjärråtkomst</value>
   </data>
   <data name="Pin2ChangeRequiredNotice.Text" xml:space="preserve">
-    <value>Byt PIN 2 för att kunna underteckna dokument.</value>
+    <value>Byt PIN&#160;2 för att kunna underteckna dokument.</value>
   </data>
   <data name="CardPagePin2Notice.Text" xml:space="preserve">
-    <value>Byt PIN 2 för att kunna underteckna dokument.</value>
+    <value>Byt PIN&#160;2 för att kunna underteckna dokument.</value>
   </data>
   <data name="Pin2ChangeRequiredText" xml:space="preserve">
-    <value>Byt PIN 2 för att kunna underteckna dokument.</value>
+    <value>Byt PIN&#160;2 för att kunna underteckna dokument.</value>
   </data>
   <data name="ChooseDocumentsButton.Content" xml:space="preserve">
     <value>Välj…</value>
@@ -92,9 +92,6 @@
   </data>
   <data name="CancelAction" xml:space="preserve">
     <value>Avbryt</value>
-  </data>
-  <data name="EnterSignaturePin2" xml:space="preserve">
-    <value>Ange signaturkod 2</value>
   </data>
   <data name="DropDocumentsSignOrVerify" xml:space="preserve">
     <value>Släpp dokument här för att underteckna eller granska dem.</value>
@@ -196,28 +193,28 @@
     <value>Kortläsare</value>
   </data>
   <data name="ChangePin1Tab.Content" xml:space="preserve">
-    <value>Byt PIN 1</value>
+    <value>Byt PIN&#160;1</value>
   </data>
   <data name="ChangePin1Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Byt PIN 1</value>
+    <value>Byt PIN&#160;1</value>
   </data>
   <data name="ChangePin2Tab.Content" xml:space="preserve">
-    <value>Byt PIN 2</value>
+    <value>Byt PIN&#160;2</value>
   </data>
   <data name="ChangePin2Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Byt PIN 2</value>
+    <value>Byt PIN&#160;2</value>
   </data>
   <data name="ResetPin1Tab.Content" xml:space="preserve">
-    <value>Återställ PIN 1</value>
+    <value>Återställ PIN&#160;1</value>
   </data>
   <data name="ResetPin1Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Återställ PIN 1</value>
+    <value>Återställ PIN&#160;1</value>
   </data>
   <data name="ResetPin2Tab.Content" xml:space="preserve">
-    <value>Återställ PIN 2</value>
+    <value>Återställ PIN&#160;2</value>
   </data>
   <data name="ResetPin2Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Återställ PIN 2</value>
+    <value>Återställ PIN&#160;2</value>
   </data>
   <data name="AttemptsLeftLabel.Text" xml:space="preserve">
     <value>Försök kvar:</value>
@@ -229,13 +226,13 @@
     <value>okänd</value>
   </data>
   <data name="Pin1Label" xml:space="preserve">
-    <value>Grund PIN 1</value>
+    <value>Grund PIN&#160;1</value>
   </data>
   <data name="Pin2Label" xml:space="preserve">
-    <value>Signaturkod 2</value>
+    <value>Signaturkod&#160;2</value>
   </data>
   <data name="CurrentPin1Field" xml:space="preserve">
-    <value>Nuvarande grund PIN 1</value>
+    <value>Nuvarande grund PIN&#160;1</value>
   </data>
   <data name="CurrentPin2Field" xml:space="preserve">
     <value>Nuvarande signaturkod 2</value>
@@ -244,34 +241,34 @@
     <value>PUK</value>
   </data>
   <data name="NewPin1Field" xml:space="preserve">
-    <value>Ny grund PIN 1</value>
+    <value>Ny grund PIN&#160;1</value>
   </data>
   <data name="NewPin2Field" xml:space="preserve">
     <value>Ny signaturkod 2</value>
   </data>
   <data name="RepeatPin1Field" xml:space="preserve">
-    <value>Grund PIN 1 igen</value>
+    <value>Grund PIN&#160;1 igen</value>
   </data>
   <data name="RepeatPin2Field" xml:space="preserve">
     <value>Signaturkod 2 igen</value>
   </data>
   <data name="ChangePin1Action" xml:space="preserve">
-    <value>Byt grund PIN 1</value>
+    <value>Byt grund PIN&#160;1</value>
   </data>
   <data name="ChangePin2Action" xml:space="preserve">
     <value>Byt signaturkod 2</value>
   </data>
   <data name="ResetPin1Action" xml:space="preserve">
-    <value>Återställ grund PIN 1</value>
+    <value>Återställ grund PIN&#160;1</value>
   </data>
   <data name="ResetPin2Action" xml:space="preserve">
     <value>Återställ signaturkod 2</value>
   </data>
   <data name="RecoveryPin1Line1" xml:space="preserve">
-    <value>RefineID använder inte grund PIN 1 på det sista försöket.</value>
+    <value>RefineID använder inte grund PIN&#160;1 på det sista försöket.</value>
   </data>
   <data name="RecoveryPin1Line2" xml:space="preserve">
-    <value>Återställ grund PIN 1 med PUK-koden eller använd annan programvara.</value>
+    <value>Återställ grund PIN&#160;1 med PUK-koden eller använd annan programvara.</value>
   </data>
   <data name="RecoveryPin2Line1" xml:space="preserve">
     <value>RefineID använder inte signaturkod 2 på det sista försöket.</value>
@@ -304,16 +301,16 @@
     <value>Aktiveringskod från brevet</value>
   </data>
   <data name="ActivationPin1Box.Header" xml:space="preserve">
-    <value>Ny grund PIN 1</value>
+    <value>Ny grund PIN&#160;1</value>
   </data>
   <data name="ActivationPin1Box.AutomationProperties.Name" xml:space="preserve">
-    <value>Ny grund PIN 1</value>
+    <value>Ny grund PIN&#160;1</value>
   </data>
   <data name="ActivationPin1ConfirmationBox.Header" xml:space="preserve">
-    <value>Grund PIN 1 igen</value>
+    <value>Grund PIN&#160;1 igen</value>
   </data>
   <data name="ActivationPin1ConfirmationBox.AutomationProperties.Name" xml:space="preserve">
-    <value>Grund PIN 1 igen</value>
+    <value>Grund PIN&#160;1 igen</value>
   </data>
   <data name="ActivationPin2Box.Header" xml:space="preserve">
     <value>Ny signaturkod 2</value>
@@ -585,9 +582,6 @@
   <data name="SettingsTitle.Text" xml:space="preserve">
     <value>Inställningar</value>
   </data>
-  <data name="AboutRefineID.Header" xml:space="preserve">
-    <value>Om RefineID</value>
-  </data>
   <data name="ScsToggle.Header" xml:space="preserve">
     <value>Signeringstjänst (SCS)</value>
   </data>
@@ -623,9 +617,6 @@
   </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Godkänn session</value>
-  </data>
-  <data name="ScsReportedSite" xml:space="preserve">
-    <value>Angiven webbplats · {site}</value>
   </data>
   <data name="ScsApprove" xml:space="preserve">
     <value>Godkänn</value>

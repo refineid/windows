@@ -187,26 +187,26 @@
                             </StackPanel>
 
                             <!--  Attempts left footer: shown only when any counter is below full  -->
-                            <StackPanel
+                            <Grid
                                 x:Name="AttemptsPanel"
                                 AutomationProperties.AutomationId="AttemptsPanel"
-                                Orientation="Horizontal"
-                                Spacing="10"
+                                ColumnSpacing="10"
                                 Visibility="Collapsed"
                             >
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
                                 <TextBlock
                                     x:Name="AttemptsLeftLabel"
                                     x:Uid="AttemptsLeftLabel"
+                                    VerticalAlignment="Top"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Text="Attempts left:"
                                 />
-                                <StackPanel
-                                    x:Name="AttemptsEntriesPanel"
-                                    Orientation="Horizontal"
-                                    Spacing="10"
-                                />
-                            </StackPanel>
+                                <StackPanel x:Name="AttemptsEntriesPanel" Grid.Column="1" />
+                            </Grid>
                         </StackPanel>
                     </Border>
 
