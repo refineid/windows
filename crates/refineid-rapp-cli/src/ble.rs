@@ -296,6 +296,7 @@ pub fn ble_session(arguments: &[String]) -> Result<(), String> {
 fn summary(outcome: &OperationOutcome) -> String {
     match outcome {
         OperationOutcome::Completed(result) => match result {
+            CardOperationResult::TravelDocument(_) => "ok: travel document (not shown)".to_owned(),
             CardOperationResult::Inspection(inspection) => format!(
                 "ok: answer to reset, {} bytes",
                 inspection.answer_to_reset.len()

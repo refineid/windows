@@ -422,7 +422,7 @@ See the [Windows acceptance checks](doc/windows-release-checks.md#scs).
 ## Remote authorization (RAPP)
 
 `crates/refineid-rapp-core` implements the requester role of the Remote
-Authorization Proxy Protocol, [RAPP v26.12.27](core/Documentation/protocols/rapp-v26.12.27.md), through the `refineid_rapp` engine.
+Authorization Proxy Protocol, [RAPP v26.12.28](core/Documentation/protocols/rapp-v26.12.28.md), through the `refineid_rapp` engine.
 RAPP lets this Windows machine use an identity card held by the holder's
 phone: pairing takes the six-character code the phone shows (`CPace`,
 then `Noise_XXpsk3`), every session is a mutually authenticated

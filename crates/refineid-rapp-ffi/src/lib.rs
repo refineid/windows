@@ -387,7 +387,7 @@ pub extern "C" fn refineid_rapp_open_pairing() -> *mut c_char {
 /// Begin a pairing with the code the phone shows.
 ///
 /// Returns `{ handle }` immediately, or `invalid_code` when the input is not
-/// a six-character pairing code (RAPP v26.12.27 section 3.1). The background
+/// a six-character pairing code (RAPP v26.12.28 section 3.1). The background
 /// thread finds the phone in pairing mode, dials it, reads its offer, and
 /// runs the pairing handshake; the caller drives confirmation through
 /// [`refineid_rapp_poll_pairing`] and [`refineid_rapp_confirm_pairing`].
@@ -1057,6 +1057,7 @@ fn hold_offering_session(
             Some(CardStatusMessage {
                 card: CardPresence::Absent,
                 reader,
+                ..
             }) => {
                 // The offer stands through the grace (section 8.4 item 3).
                 offer.checked = None;
@@ -1937,6 +1938,7 @@ mod tests {
         let id = read().fingerprint;
         let present = |card| {
             Some(CardStatusMessage {
+                travel: false,
                 card: CardPresence::Present(
                     card,
                     refineid_rapp::RappSigningAvailability::Unavailable,
@@ -1961,10 +1963,12 @@ mod tests {
         let id = CertificateFingerprint::of_certificate(AUTHENTICATION_CERTIFICATE_DER);
         let other = CertificateFingerprint::of_certificate(DUAL_USAGE_CERTIFICATE_DER);
         let present = CardStatusMessage {
+            travel: false,
             card: CardPresence::Present(id, refineid_rapp::RappSigningAvailability::Available),
             reader: CardReader::Attached,
         };
         let absent = CardStatusMessage {
+            travel: false,
             card: CardPresence::Absent,
             reader: CardReader::Attached,
         };
@@ -1983,6 +1987,7 @@ mod tests {
     #[test]
     fn the_certificate_the_phone_names_is_chosen_whatever_its_place() {
         let card = CardStatusMessage {
+            travel: false,
             card: CardPresence::Present(
                 CertificateFingerprint::of_certificate(AUTHENTICATION_CERTIFICATE_DER),
                 refineid_rapp::RappSigningAvailability::Pin2ChangeRequired,

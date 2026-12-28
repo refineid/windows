@@ -230,6 +230,7 @@ fn test_mock_proxy_pairing_and_card_operations() {
     assert_eq!(
         session.card_status(),
         Some(CardStatusMessage {
+            travel: false,
             card: CardPresence::Present(
                 CertificateFingerprint::of_certificate(&der),
                 refineid_rapp::RappSigningAvailability::Available
@@ -361,6 +362,7 @@ fn an_absent_card_answers_card_error() {
     assert_eq!(
         session.card_status(),
         Some(CardStatusMessage {
+            travel: false,
             card: CardPresence::Absent,
             reader: CardReader::Absent,
         })

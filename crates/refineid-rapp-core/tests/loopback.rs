@@ -5,7 +5,7 @@
 //!
 //! The custodian here is test scaffolding, not a product: the real
 //! custodians are the holder's phones. It speaks the exact wire of RAPP
-//! v26.12.27 so the requester is exercised end to end: code pairing through
+//! v26.12.28 so the requester is exercised end to end: code pairing through
 //! `CPace` KC2 and `Noise_XXpsk3` with grant agreement and the storage
 //! confirmation, `Noise_KK` sessions with the Custodian's `session.ready`
 //! and card status, operations and their results inside their session,
@@ -135,6 +135,7 @@ fn card_fingerprint() -> CertificateFingerprint {
 /// reader attached.
 fn card_present() -> CardStatusMessage {
     CardStatusMessage {
+        travel: false,
         card: CardPresence::Present(
             card_fingerprint(),
             refineid_rapp::RappSigningAvailability::Unavailable,
@@ -147,6 +148,7 @@ fn card_present() -> CardStatusMessage {
 /// stands.
 const fn card_absent(reader: CardReader) -> CardStatusMessage {
     CardStatusMessage {
+        travel: false,
         card: CardPresence::Absent,
         reader,
     }
@@ -180,7 +182,7 @@ fn custodian_offer_with(offer_id: OfferId) -> PairingOffer {
     .unwrap()
 }
 
-/// Serves a random offer's bootstrap (RAPP v26.12.27 section 4.2) and
+/// Serves a random offer's bootstrap (RAPP v26.12.28 section 4.2) and
 /// returns the offer and its `CPace` context.
 fn serve_offer<T: FrameTransport>(transport: &mut T) -> (PairingOffer, Vec<u8>) {
     let offer = custodian_offer();
@@ -632,6 +634,7 @@ fn progress_for_another_operation_is_not_shown() {
 
 fn signing_report(availability: refineid_rapp::RappSigningAvailability) -> CardStatusMessage {
     CardStatusMessage {
+        travel: false,
         card: CardPresence::Present(card_fingerprint(), availability),
         reader: CardReader::Absent,
     }
@@ -755,6 +758,95 @@ fn a_queued_withdrawal_is_observed_before_sending_a_qualified_read() {
     assert_eq!(session.document_card(), None);
     requester.disconnect(&mut session, CloseReason::UserDisconnect);
     assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+}
+
+#[test]
+fn travel_selection_honors_queued_scanner_and_card_changes_before_sending() {
+    use refineid_rapp::TravelRequest;
+
+    let ready = CardStatusMessage {
+        travel: true,
+        ..card_present()
+    };
+    let removed = CardStatusMessage {
+        travel: true,
+        ..card_absent(CardReader::Absent)
+    };
+    let scan = TravelRequest::reconstruct(
+        TravelRequest::PORTRAIT | TravelRequest::SIGNATURE,
+        Some(card_fingerprint()),
+    )
+    .unwrap();
+    for (status, error) in [
+        (card_present(), ResultError::UnsupportedParameter),
+        (removed, ResultError::CardError),
+    ] {
+        let mut requester = test_requester();
+        let (pair_id, record) = paired(&mut requester, &[ProfileName::CardStatus]);
+        let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+        let (sent, queued) = std::sync::mpsc::channel();
+        let proxy = std::thread::spawn(move || {
+            let mut session = proxy_accept_session_with_card(&record, there, ready);
+            session.send(&TypedMessage::CardStatus(status));
+            sent.send(()).unwrap();
+            session.receive_close()
+        });
+        let mut session = requester.connect(pair_id, here).unwrap();
+        queued.recv_timeout(DEADLINE).unwrap();
+        requester.keep_alive(&mut session).unwrap();
+        assert_eq!(session.card_status(), Some(ready));
+        assert_eq!(
+            requester
+                .execute(
+                    &mut session,
+                    &CardOperation::ReadTravelDocument(scan),
+                    OPERATION_LIFETIME_MS
+                )
+                .unwrap(),
+            OperationOutcome::Rejected(error)
+        );
+        assert_eq!(session.card_status(), Some(status));
+        requester.disconnect(&mut session, CloseReason::UserDisconnect);
+        assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+    }
+}
+
+#[test]
+fn standalone_travel_waits_for_the_scanner_and_checks_withdrawal_on_receipt() {
+    use refineid_rapp::TravelRequest;
+
+    let withdrawal = Withdrawal::new();
+    let mut requester = withdrawing_requester(&withdrawal);
+    let (pair_id, record) = paired(&mut requester, &[ProfileName::CardStatus]);
+    let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let scan = TravelRequest::reconstruct(TravelRequest::PORTRAIT, None).unwrap();
+    let proxy = std::thread::spawn(move || {
+        let scanner = CardStatusMessage {
+            travel: true,
+            ..card_absent(CardReader::Absent)
+        };
+        let mut session = proxy_accept_session_with_card(&record, there, scanner);
+        let request = session.receive_request();
+        assert_eq!(request.operation, CardOperation::ReadTravelDocument(scan));
+        withdrawal.raise();
+        session.send(&TypedMessage::OperationResult(
+            OperationResultMessage::failure(request.operation_id, ProxyFailure::UserDenied),
+        ));
+        session.receive_close()
+    });
+    let mut session = requester.connect(pair_id, here).unwrap();
+    assert_eq!(session.card_status(), None);
+    assert_eq!(
+        requester
+            .execute(
+                &mut session,
+                &CardOperation::ReadTravelDocument(scan),
+                OPERATION_LIFETIME_MS
+            )
+            .unwrap(),
+        OperationOutcome::Lost
+    );
+    assert_eq!(proxy.join().unwrap(), CloseReason::ServiceWithdrawn);
 }
 
 #[test]
@@ -1049,7 +1141,7 @@ fn forgetting_while_disconnected_removes_the_pairing_immediately() {
     ));
 }
 
-/// The quit bound of RAPP v26.12.27 section 4.5 item 8.
+/// The quit bound of RAPP v26.12.28 section 4.5 item 8.
 const QUIT_BOUND: Duration = Duration::from_millis(QUIT_WITHDRAWAL_BOUND_MS);
 
 /// A requester that follows `withdrawal`.

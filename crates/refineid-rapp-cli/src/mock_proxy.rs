@@ -190,6 +190,7 @@ impl MockProxyOptions {
             )
         };
         CardStatusMessage {
+            travel: false,
             card,
             reader: CardReader::Absent,
         }
@@ -835,9 +836,8 @@ fn serve_one_session(
         runtime: EstablishedSessionRuntime::new(endpoint, continuous_ms()),
         operations: ProxyOperationEngine::new(pairing.record.profiles().to_vec()),
     };
-    session.send(&ProxyOperationEngine::report_card_status(
-        options.card_status(),
-    ))?;
+    let (status, _) = session.operations.report_card_status(options.card_status());
+    session.send(&status)?;
     println!("session ready; awaiting operation requests...");
     let outcome = serve_messages(&mut session, options);
     session.operations.session_closed();
@@ -1051,6 +1051,7 @@ fn perform(
         CardOperation::InspectCard => CardOperationResult::Inspection(CardInspection {
             answer_to_reset: Vec::new(),
         }),
+        CardOperation::ReadTravelDocument(_) => return Err("mock has no travel scanner".to_owned()),
         CardOperation::ReadIdentity => CardOperationResult::Identity(
             CardIdentity::reconstruct(
                 options.identity_name.clone(),
