@@ -220,6 +220,13 @@ context and handle, and all three ATR-to-module bindings through
 `SCardListCards` and `SCardGetCardTypeProviderName`. Verify the installed
 files and running watcher against the new package.
 
+Keep the same shared handle open after the MSI exits. Install the matching
+desktop from the same `build-dev.ps1` output and check the running app with
+[`install-dev-app.ps1 -VerifyOnly`](windows-development.md). Check the
+original handle after the app displays the contact card and after a second
+launch without the installer. Leave the card seated throughout. Reconnecting
+would hide a reset. Treat `SCARD_W_RESET_CARD` at any point as a failure.
+
 ## Per-user state
 
 A per-machine package does not reach into user profiles. The protected

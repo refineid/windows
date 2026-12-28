@@ -28,7 +28,8 @@ pub fn present_readers() -> Result<Vec<String>, PcscError> {
 /// # Errors
 /// Returns Core selection and inspection failures.
 pub fn inspect(reader_filter: Option<&ReaderFilter>) -> Result<CardSnapshot, CardPinError> {
-    cards::inspect(&PcscBackend, reader_filter)
+    DocumentRegistry::default()
+        .inspect_contact(&PcscBackend, reader_filter)
         .inspect_err(|error| refineid_dev_errors::report!(CardService, "inspection failed", error))
 }
 
@@ -191,6 +192,9 @@ mod tests {
             available: vec!["other slot".into()],
         }));
         for error in [
+            ReaderPickError::ReadFailed {
+                reader: super::ReaderId::new("contact slot".into()),
+            },
             ReaderPickError::NoReaders,
             ReaderPickError::NoCardPresent,
             ReaderPickError::CardMute { available: vec![] },
