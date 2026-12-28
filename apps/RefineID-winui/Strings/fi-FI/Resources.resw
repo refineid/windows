@@ -58,13 +58,13 @@
     <value>Etäkäyttö</value>
   </data>
   <data name="Pin2ChangeRequiredNotice.Text" xml:space="preserve">
-    <value>Vaihda PIN 2, niin voit allekirjoittaa asiakirjoja.</value>
+    <value>Vaihda PIN&#160;2, niin voit allekirjoittaa asiakirjoja.</value>
   </data>
   <data name="CardPagePin2Notice.Text" xml:space="preserve">
-    <value>Vaihda PIN 2, niin voit allekirjoittaa asiakirjoja.</value>
+    <value>Vaihda PIN&#160;2, niin voit allekirjoittaa asiakirjoja.</value>
   </data>
   <data name="Pin2ChangeRequiredText" xml:space="preserve">
-    <value>Vaihda PIN 2, niin voit allekirjoittaa asiakirjoja.</value>
+    <value>Vaihda PIN&#160;2, niin voit allekirjoittaa asiakirjoja.</value>
   </data>
   <data name="ChooseDocumentsButton.Content" xml:space="preserve">
     <value>Valitse…</value>
@@ -92,9 +92,6 @@
   </data>
   <data name="CancelAction" xml:space="preserve">
     <value>Peruuta</value>
-  </data>
-  <data name="EnterSignaturePin2" xml:space="preserve">
-    <value>Syötä allekirjoitustunnusluku 2</value>
   </data>
   <data name="DropDocumentsSignOrVerify" xml:space="preserve">
     <value>Pudota asiakirjat tähän allekirjoitettavaksi tai tarkastettavaksi.</value>
@@ -196,28 +193,28 @@
     <value>Kortinlukija</value>
   </data>
   <data name="ChangePin1Tab.Content" xml:space="preserve">
-    <value>Vaihda PIN 1</value>
+    <value>Vaihda PIN&#160;1</value>
   </data>
   <data name="ChangePin1Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Vaihda PIN 1</value>
+    <value>Vaihda PIN&#160;1</value>
   </data>
   <data name="ChangePin2Tab.Content" xml:space="preserve">
-    <value>Vaihda PIN 2</value>
+    <value>Vaihda PIN&#160;2</value>
   </data>
   <data name="ChangePin2Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Vaihda PIN 2</value>
+    <value>Vaihda PIN&#160;2</value>
   </data>
   <data name="ResetPin1Tab.Content" xml:space="preserve">
-    <value>Palauta PIN 1</value>
+    <value>Palauta PIN&#160;1</value>
   </data>
   <data name="ResetPin1Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Palauta PIN 1</value>
+    <value>Palauta PIN&#160;1</value>
   </data>
   <data name="ResetPin2Tab.Content" xml:space="preserve">
-    <value>Palauta PIN 2</value>
+    <value>Palauta PIN&#160;2</value>
   </data>
   <data name="ResetPin2Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Palauta PIN 2</value>
+    <value>Palauta PIN&#160;2</value>
   </data>
   <data name="AttemptsLeftLabel.Text" xml:space="preserve">
     <value>Yrityksiä jäljellä:</value>
@@ -229,10 +226,10 @@
     <value>tuntematon</value>
   </data>
   <data name="Pin1Label" xml:space="preserve">
-    <value>Perustunnusluku 1</value>
+    <value>Perustunnusluku PIN&#160;1</value>
   </data>
   <data name="Pin2Label" xml:space="preserve">
-    <value>Allekirjoitustunnusluku 2</value>
+    <value>Allekirjoitustunnusluku PIN&#160;2</value>
   </data>
   <data name="CurrentPin1Field" xml:space="preserve">
     <value>Nykyinen perustunnusluku 1</value>
@@ -585,9 +582,6 @@
   <data name="SettingsTitle.Text" xml:space="preserve">
     <value>Asetukset</value>
   </data>
-  <data name="AboutRefineID.Header" xml:space="preserve">
-    <value>Tietoja RefineID:stä</value>
-  </data>
   <data name="ScsToggle.Header" xml:space="preserve">
     <value>Allekirjoituspalvelu (SCS)</value>
   </data>
@@ -623,9 +617,6 @@
   </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Hyväksy istunto</value>
-  </data>
-  <data name="ScsReportedSite" xml:space="preserve">
-    <value>Ilmoitettu sivusto · {site}</value>
   </data>
   <data name="ScsApprove" xml:space="preserve">
     <value>Hyväksy</value>

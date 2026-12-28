@@ -90,9 +90,6 @@
                                         />
                                     </StackPanel>
                                 </Border>
-                                <Expander x:Uid="AboutRefineID" HorizontalAlignment="Stretch">
-                                    <TextBlock x:Name="AppVersion" IsTextSelectionEnabled="True" />
-                                </Expander>
                             </StackPanel>
                         </Flyout>
                     </Button.Flyout>

@@ -24,9 +24,9 @@ public sealed partial class ResourceTests
     [GeneratedRegex(@"\{(\d+)[^}]*\}")]
     private static partial Regex Placeholder();
 
-    /// <summary>PIN 1 and PIN 2 are written with the space (DVV's terms).</summary>
-    [GeneratedRegex(@"\b(?:PIN|PUK)\d", RegexOptions.IgnoreCase)]
-    private static partial Regex UnspacedPinName();
+    /// <summary>Keep the number on the same line as the code name.</summary>
+    [GeneratedRegex(@"\b(?:PIN|PUK)(?!\u00A0)\s*\d", RegexOptions.IgnoreCase)]
+    private static partial Regex InvalidPinSpacing();
 
     public static TheoryData<string> OtherLanguages()
     {
@@ -91,12 +91,12 @@ public sealed partial class ResourceTests
 
     [Theory]
     [MemberData(nameof(AllLanguages))]
-    public void A_pin_is_named_with_the_space(string language)
+    public void Pin_numbers_use_a_nonbreaking_space(string language)
     {
         Assert.Empty(
             Repository
                 .Resources(language)
-                .Where(text => UnspacedPinName().IsMatch(text.Value))
+                .Where(text => InvalidPinSpacing().IsMatch(text.Value))
                 .Select(text => text.Key)
         );
     }

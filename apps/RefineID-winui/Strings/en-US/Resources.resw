@@ -58,13 +58,13 @@
     <value>Remote Access</value>
   </data>
   <data name="Pin2ChangeRequiredNotice.Text" xml:space="preserve">
-    <value>Change PIN 2 so you can sign documents.</value>
+    <value>Change PIN&#160;2 so you can sign documents.</value>
   </data>
   <data name="CardPagePin2Notice.Text" xml:space="preserve">
-    <value>Change PIN 2 so you can sign documents.</value>
+    <value>Change PIN&#160;2 so you can sign documents.</value>
   </data>
   <data name="Pin2ChangeRequiredText" xml:space="preserve">
-    <value>Change PIN 2 so you can sign documents.</value>
+    <value>Change PIN&#160;2 so you can sign documents.</value>
   </data>
   <data name="ChooseDocumentsButton.Content" xml:space="preserve">
     <value>Choose…</value>
@@ -92,9 +92,6 @@
   </data>
   <data name="CancelAction" xml:space="preserve">
     <value>Cancel</value>
-  </data>
-  <data name="EnterSignaturePin2" xml:space="preserve">
-    <value>Enter Signature PIN 2</value>
   </data>
   <data name="DropDocumentsSignOrVerify" xml:space="preserve">
     <value>Drop documents here to sign or verify them.</value>
@@ -196,28 +193,28 @@
     <value>Card reader</value>
   </data>
   <data name="ChangePin1Tab.Content" xml:space="preserve">
-    <value>Change PIN 1</value>
+    <value>Change PIN&#160;1</value>
   </data>
   <data name="ChangePin1Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Change PIN 1</value>
+    <value>Change PIN&#160;1</value>
   </data>
   <data name="ChangePin2Tab.Content" xml:space="preserve">
-    <value>Change PIN 2</value>
+    <value>Change PIN&#160;2</value>
   </data>
   <data name="ChangePin2Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Change PIN 2</value>
+    <value>Change PIN&#160;2</value>
   </data>
   <data name="ResetPin1Tab.Content" xml:space="preserve">
-    <value>Reset PIN 1</value>
+    <value>Reset PIN&#160;1</value>
   </data>
   <data name="ResetPin1Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Reset PIN 1</value>
+    <value>Reset PIN&#160;1</value>
   </data>
   <data name="ResetPin2Tab.Content" xml:space="preserve">
-    <value>Reset PIN 2</value>
+    <value>Reset PIN&#160;2</value>
   </data>
   <data name="ResetPin2Tab.AutomationProperties.Name" xml:space="preserve">
-    <value>Reset PIN 2</value>
+    <value>Reset PIN&#160;2</value>
   </data>
   <data name="AttemptsLeftLabel.Text" xml:space="preserve">
     <value>Attempts left:</value>
@@ -229,55 +226,55 @@
     <value>unknown</value>
   </data>
   <data name="Pin1Label" xml:space="preserve">
-    <value>Basic PIN 1</value>
+    <value>Basic PIN&#160;1</value>
   </data>
   <data name="Pin2Label" xml:space="preserve">
-    <value>Signature PIN 2</value>
+    <value>Signature PIN&#160;2</value>
   </data>
   <data name="CurrentPin1Field" xml:space="preserve">
-    <value>Current Basic PIN 1</value>
+    <value>Current Basic PIN&#160;1</value>
   </data>
   <data name="CurrentPin2Field" xml:space="preserve">
-    <value>Current Signature PIN 2</value>
+    <value>Current Signature PIN&#160;2</value>
   </data>
   <data name="PukField" xml:space="preserve">
     <value>PUK</value>
   </data>
   <data name="NewPin1Field" xml:space="preserve">
-    <value>New Basic PIN 1</value>
+    <value>New Basic PIN&#160;1</value>
   </data>
   <data name="NewPin2Field" xml:space="preserve">
-    <value>New Signature PIN 2</value>
+    <value>New Signature PIN&#160;2</value>
   </data>
   <data name="RepeatPin1Field" xml:space="preserve">
-    <value>Basic PIN 1 again</value>
+    <value>Basic PIN&#160;1 again</value>
   </data>
   <data name="RepeatPin2Field" xml:space="preserve">
-    <value>Signature PIN 2 again</value>
+    <value>Signature PIN&#160;2 again</value>
   </data>
   <data name="ChangePin1Action" xml:space="preserve">
-    <value>Change Basic PIN 1</value>
+    <value>Change Basic PIN&#160;1</value>
   </data>
   <data name="ChangePin2Action" xml:space="preserve">
-    <value>Change Signature PIN 2</value>
+    <value>Change Signature PIN&#160;2</value>
   </data>
   <data name="ResetPin1Action" xml:space="preserve">
-    <value>Reset Basic PIN 1</value>
+    <value>Reset Basic PIN&#160;1</value>
   </data>
   <data name="ResetPin2Action" xml:space="preserve">
-    <value>Reset Signature PIN 2</value>
+    <value>Reset Signature PIN&#160;2</value>
   </data>
   <data name="RecoveryPin1Line1" xml:space="preserve">
-    <value>RefineID does not use Basic PIN 1 on the last attempt.</value>
+    <value>RefineID does not use Basic PIN&#160;1 on the last attempt.</value>
   </data>
   <data name="RecoveryPin1Line2" xml:space="preserve">
-    <value>Reset Basic PIN 1 with the PUK, or use other software.</value>
+    <value>Reset Basic PIN&#160;1 with the PUK, or use other software.</value>
   </data>
   <data name="RecoveryPin2Line1" xml:space="preserve">
-    <value>RefineID does not use Signature PIN 2 on the last attempt.</value>
+    <value>RefineID does not use Signature PIN&#160;2 on the last attempt.</value>
   </data>
   <data name="RecoveryPin2Line2" xml:space="preserve">
-    <value>Reset Signature PIN 2 with the PUK, or use other software.</value>
+    <value>Reset Signature PIN&#160;2 with the PUK, or use other software.</value>
   </data>
   <data name="RecoveryPukLine1" xml:space="preserve">
     <value>Use other software to recover the card.</value>
@@ -304,28 +301,28 @@
     <value>Activation PIN from letter</value>
   </data>
   <data name="ActivationPin1Box.Header" xml:space="preserve">
-    <value>New Basic PIN 1</value>
+    <value>New Basic PIN&#160;1</value>
   </data>
   <data name="ActivationPin1Box.AutomationProperties.Name" xml:space="preserve">
-    <value>New Basic PIN 1</value>
+    <value>New Basic PIN&#160;1</value>
   </data>
   <data name="ActivationPin1ConfirmationBox.Header" xml:space="preserve">
-    <value>Basic PIN 1 again</value>
+    <value>Basic PIN&#160;1 again</value>
   </data>
   <data name="ActivationPin1ConfirmationBox.AutomationProperties.Name" xml:space="preserve">
-    <value>Basic PIN 1 again</value>
+    <value>Basic PIN&#160;1 again</value>
   </data>
   <data name="ActivationPin2Box.Header" xml:space="preserve">
-    <value>New Signature PIN 2</value>
+    <value>New Signature PIN&#160;2</value>
   </data>
   <data name="ActivationPin2Box.AutomationProperties.Name" xml:space="preserve">
-    <value>New Signature PIN 2</value>
+    <value>New Signature PIN&#160;2</value>
   </data>
   <data name="ActivationPin2ConfirmationBox.Header" xml:space="preserve">
-    <value>Signature PIN 2 again</value>
+    <value>Signature PIN&#160;2 again</value>
   </data>
   <data name="ActivationPin2ConfirmationBox.AutomationProperties.Name" xml:space="preserve">
-    <value>Signature PIN 2 again</value>
+    <value>Signature PIN&#160;2 again</value>
   </data>
   <data name="ActivateButton.Content" xml:space="preserve">
     <value>Activate identity card</value>
@@ -585,9 +582,6 @@
   <data name="SettingsTitle.Text" xml:space="preserve">
     <value>Settings</value>
   </data>
-  <data name="AboutRefineID.Header" xml:space="preserve">
-    <value>About RefineID</value>
-  </data>
   <data name="ScsToggle.Header" xml:space="preserve">
     <value>Signature service (SCS)</value>
   </data>
@@ -623,9 +617,6 @@
   </data>
   <data name="ScsHandshake" xml:space="preserve">
     <value>Approve session</value>
-  </data>
-  <data name="ScsReportedSite" xml:space="preserve">
-    <value>Reported site · {site}</value>
   </data>
   <data name="ScsApprove" xml:space="preserve">
     <value>Approve</value>

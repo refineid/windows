@@ -886,6 +886,7 @@ internal sealed partial class CardPage : Page
             TextBlock entryBlock = new()
             {
                 Text = text,
+                TextWrapping = TextWrapping.Wrap,
                 Foreground = critical ? criticalBrush : secondaryBrush,
             };
             if (captionStyle is not null)

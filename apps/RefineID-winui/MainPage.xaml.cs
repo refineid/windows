@@ -1849,7 +1849,8 @@ internal sealed partial class MainPage : Page
             Width = 240,
             HorizontalAlignment = HorizontalAlignment.Left,
         };
-        AutomationProperties.SetName(pinBox, Strings.Get("EnterSignaturePin2"));
+        string pinLabel = Strings.Get("Pin2Label");
+        AutomationProperties.SetName(pinBox, pinLabel);
 
         StackPanel content = new() { Spacing = 8 };
         content.Children.Add(summaryText);
@@ -1857,7 +1858,7 @@ internal sealed partial class MainPage : Page
 
         ContentDialog dialog = new()
         {
-            Title = Strings.Get("EnterSignaturePin2"),
+            Title = pinLabel,
             Content = content,
             PrimaryButtonText = Strings.Get("SignActionPlain"),
             CloseButtonText = Strings.Get("CancelAction"),
