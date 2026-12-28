@@ -132,6 +132,20 @@ loaded. A version read from disk alone can describe the replacement
 while a process is still running the old file. A browser may load the
 minidriver only during use. Repeat the check after the attempt.
 
+The desktop installer moves each verified file from `Incoming` to its
+final path in `Desktop`, publishing `RefineID.exe` last. On Windows,
+renaming the parent directory can leave the staging path on a newly
+mapped image. Launch the returned executable directly. No delay is
+needed. Treat a mapping mismatch as a failed check.
+
+After an interrupted file move, rerun the installer. It rolls back
+the partial copy only if both directories together match the saved
+file hashes. Unexpected content stops recovery for inspection.
+
+Run `./scripts/test-loaded-image.ps1` to check immediate mappings,
+rollback with a locked launcher and rejection of an old mapped file
+after a replacement.
+
 For driver-only work run `./scripts/check-dev-drivers.ps1 -Package $msi.FullName`.
 For screenshots or UI-only work, `-AppOnly` deploys a standalone desktop
 without proving driver readiness. Keep the trusted inputs until testing

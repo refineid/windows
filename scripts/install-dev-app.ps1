@@ -12,12 +12,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Run this on Windows.' }
+. "$PSScriptRoot/publish-dev-desktop.ps1"
 $sourcePath = (Get-Item -LiteralPath $Source).FullName
 $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RefineID\Development'
 $current = Join-Path $root 'Desktop'
 $next = Join-Path $root 'Incoming'
 $previous = Join-Path $root 'Previous'
-$manifest = '.refineid-build'
 $required = 'RefineID.exe', 'RefineID.dll', 'RefineID.pri', 'refineid_rapp_ffi.dll', 'refineid_settings_ffi.dll'
 if ($root.StartsWith($sourcePath + '\', [StringComparison]::OrdinalIgnoreCase) -or
     $sourcePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
@@ -42,38 +42,6 @@ if ($AppOnly) {
         throw "Missing $version MSI next to the desktop folder. Run scripts/build-dev.ps1 for live testing."
     }
     & "$PSScriptRoot/check-dev-drivers.ps1" -Package $package -RequireFirefoxModule:$RequireFirefoxModule
-}
-
-function Assert-PlainDirectory([string]$Path) {
-    $dir = Get-Item -LiteralPath $Path -Force
-    if ($dir.FullName -ne [IO.Path]::GetFullPath($Path)) { throw 'Unexpected build path.' }
-    if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'Development builds require a regular directory.'
-    }
-}
-
-# The manifest covers every file. An added document, changed binary or link
-# stops retirement. Never use a manifest entry as a path for deletion.
-function Get-Inventory([string]$Directory) {
-    Assert-PlainDirectory $Directory
-    Get-ChildItem -LiteralPath $Directory -Force -Recurse | Sort-Object FullName | ForEach-Object {
-        if ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in build.' }
-        $relative = [IO.Path]::GetRelativePath($Directory, $_.FullName)
-        if (-not $_.PSIsContainer -and $relative -ne $manifest) {
-            if ($_.Extension -notin '.dll','.exe','.pdb','.json','.png','.ico','.pri','.xbf','.mui','.winmd','.html') {
-                throw 'Expected a clean deployment folder containing only app files.'
-            }
-            "$((Get-FileHash -LiteralPath $_.FullName).Hash) $relative"
-        }
-    }
-}
-
-function Assert-ManagedBuild([string]$Directory) {
-    $actual = @(Get-Inventory $Directory)
-    $expected = Get-Content -LiteralPath (Join-Path $Directory $manifest)
-    if (-not $actual.Count -or (Compare-Object $actual $expected -CaseSensitive)) {
-        throw 'Development folder changed. Move any personal files out before updating.'
-    }
 }
 
 function Remove-PreviousBuild {
@@ -115,16 +83,21 @@ try {
         return
     }
 
+    Undo-DesktopPublication $next $current
     if ((Test-Path -LiteralPath $previous) -and -not (Test-Path -LiteralPath $current)) {
         Assert-ManagedBuild $previous
         Move-Item -LiteralPath $previous -Destination $current
     }
-    Remove-PreviousBuild
     if (Test-Path -LiteralPath $current) { Assert-ManagedBuild $current }
     if (Test-Path -LiteralPath $next) {
-        Assert-ManagedBuild $next
-        Remove-Item -LiteralPath $next -Recurse -Force
+        if (Test-Path -LiteralPath (Join-Path $next $manifest)) {
+            Assert-ManagedBuild $next
+            Remove-Item -LiteralPath $next -Recurse -Force
+        } else {
+            Remove-EmptyDesktop $next $current
+        }
     }
+    Remove-PreviousBuild
     if (Test-Path -LiteralPath (Join-Path $sourcePath $manifest)) { throw 'Use the original build as input.' }
     Copy-Item -LiteralPath $sourcePath -Destination $next -Recurse -Force
     $inventory | Set-Content -LiteralPath (Join-Path $next $manifest)
@@ -140,13 +113,15 @@ try {
         Move-Item -LiteralPath $current -Destination $previous
     }
     try {
-        Move-Item -LiteralPath $next -Destination $current
+        Publish-DevDesktop $next $current
     } catch {
-        if (Test-Path -LiteralPath $previous) { Move-Item -LiteralPath $previous -Destination $current }
+        if ((Test-Path -LiteralPath $previous) -and !(Test-Path -LiteralPath $current)) {
+            Move-Item -LiteralPath $previous -Destination $current
+        }
         throw
     }
-    Remove-PreviousBuild
     Assert-ManagedBuild $current
+    Remove-PreviousBuild
     $exe
 } finally {
     $lock.Dispose()
