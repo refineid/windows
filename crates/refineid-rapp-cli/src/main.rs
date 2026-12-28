@@ -567,6 +567,7 @@ fn demo_digest(algorithm: SignatureAlgorithm) -> Result<Vec<u8>, String> {
 fn report(operation: &CardOperation, outcome: &OperationOutcome) {
     match outcome {
         OperationOutcome::Completed(result) => match result {
+            CardOperationResult::TravelDocument(_) => println!("ok: travel document (not shown)"),
             CardOperationResult::Inspection(inspection) => {
                 println!(
                     "ok: answer to reset, {} bytes",
