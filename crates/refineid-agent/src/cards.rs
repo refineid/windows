@@ -185,6 +185,7 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
             continue;
         };
         signers.retain(|proof: &VerifiedSigner| snapshot.readers().contains(&proof.insertion));
+        presentations.observe(&snapshot);
         let Some(mut readers) = PcscReaders::discover(context, &snapshot, &mut signers) else {
             wait_for_change_or(context, &snapshot, retry.pause(&snapshot))?;
             continue;
@@ -205,7 +206,7 @@ fn watch_connected(context: &Context) -> Result<core::convert::Infallible, Inter
                 seen,
                 gaps,
                 readers.discovery.registry(),
-                &readers.registered,
+                &readers.bindings,
                 || inventory(context).as_ref() == Some(seen) && readers.bindings_current(),
             ) == crate::card_cas::Publication::Retry
         {
@@ -427,12 +428,63 @@ struct VerifiedSigner {
     signing: CardCertificate,
 }
 
+/// An unreadable provider must not hide a different reader's document.
+#[derive(Default, PartialEq, Eq)]
+pub struct Bindings<'a> {
+    pub(super) registered: Vec<(&'a str, &'a refineid_atr::Atr)>,
+    pub(super) uncertain: Vec<&'a ReaderName>,
+}
+
+impl<'a> Bindings<'a> {
+    pub(super) fn unread(&self, name: &ReaderName) -> bool {
+        self.uncertain.contains(&name)
+    }
+
+    fn read(
+        snapshot: &'a ReadersReading,
+        mut lookup: impl FnMut(&AnswerToReset) -> Option<bool>,
+    ) -> Self {
+        let mut bindings = Self::default();
+        for reader in snapshot.readers() {
+            if let Some(atr @ AnswerToReset::Reported(response)) = &reader.card {
+                match (lookup(atr), reader.name.as_str()) {
+                    (Some(true), Some(name)) => bindings.registered.push((name, response)),
+                    (Some(false), _) => {}
+                    _ => bindings.uncertain.push(&reader.name),
+                }
+            }
+        }
+        bindings
+    }
+}
+
+#[test]
+fn an_unreadable_provider_does_not_hide_another_slot() {
+    let slots = ReadersReading::new(
+        ["A", "B"]
+            .map(|name| ReaderReading {
+                name: ReaderName::try_from(name.to_owned()).expect("reader"),
+                card: Some(AnswerToReset::Reported(
+                    refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("fixture ATR"),
+                )),
+                card_events: 1,
+            })
+            .into(),
+    );
+    let mut answers = [None, Some(true)].into_iter();
+    let bindings = Bindings::read(&slots, |_| answers.next().expect("two readers"));
+    assert!(bindings.unread(&slots.readers()[0].name));
+    assert!(!bindings.unread(&slots.readers()[1].name));
+    assert_eq!(bindings.registered.len(), 1);
+    assert_eq!(bindings.registered[0].0, "B");
+}
+
 /// One Core publication snapshot, bound to the PC/SC inventory used to
 /// admit its sources. Never reuse it across insertion events.
 struct PcscReaders<'a> {
     context: &'a Context,
     registrations: Option<RegistrationWatch>,
-    registered: Vec<(&'a str, &'a refineid_atr::Atr)>,
+    bindings: Bindings<'a>,
     snapshot: &'a ReadersReading,
     signers: &'a mut Vec<VerifiedSigner>,
     discovery: LocalDocumentReader<PcscBackend>,
@@ -443,21 +495,9 @@ impl<'a> PcscReaders<'a> {
         self.registrations.as_ref().map_or_else(
             // Restricted registry access must not turn a failed subscription
             // into proof that the bindings used for discovery still hold.
-            || Self::bindings(self.snapshot).as_ref() == Some(&self.registered),
+            || Bindings::read(self.snapshot, served_by_card_module) == self.bindings,
             RegistrationWatch::unchanged,
         )
-    }
-
-    fn bindings(snapshot: &ReadersReading) -> Option<Vec<(&str, &refineid_atr::Atr)>> {
-        let mut registered = Vec::new();
-        for reader in snapshot.readers() {
-            if let Some(atr @ AnswerToReset::Reported(response)) = &reader.card
-                && served_by_card_module(atr)?
-            {
-                registered.push((reader.name.as_str()?, response));
-            }
-        }
-        Some(registered)
     }
 
     fn discover(
@@ -467,7 +507,8 @@ impl<'a> PcscReaders<'a> {
     ) -> Option<Self> {
         let registrations = RegistrationWatch::observe();
         let mut discovery = LocalDocumentReader::new(PcscBackend);
-        let registered = Self::bindings(snapshot)?;
+        let bindings = Bindings::read(snapshot, served_by_card_module);
+        let registered = &bindings.registered;
         if !registered.is_empty() {
             mark(Stage::Discovery);
             discovery
@@ -486,7 +527,7 @@ impl<'a> PcscReaders<'a> {
         Some(Self {
             context,
             registrations,
-            registered,
+            bindings,
             snapshot,
             signers,
             discovery,
@@ -549,10 +590,14 @@ impl CardReaders for PcscReaders<'_> {
     }
 
     fn certificates(&mut self, reader: &ReaderName, card: &AnswerToReset) -> CardRead {
+        if self.bindings.unread(reader) {
+            return CardRead::Unread;
+        }
         match card {
             AnswerToReset::Malformed => return CardRead::Unread,
             AnswerToReset::Reported(atr)
                 if self
+                    .bindings
                     .registered
                     .iter()
                     .any(|(name, response)| Some(*name) == reader.as_str() && *response == atr) => {

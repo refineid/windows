@@ -152,6 +152,9 @@ mod windows_reading {
             return None;
         }
         let listed = names.get(..units as usize)?;
+        // A later matching registration can still prove ownership. A
+        // failed provider query can never prove that ownership ended.
+        let mut missing = Some(false);
         for name in listed
             .split(|&unit| unit == 0)
             .filter(|name| !name.is_empty())
@@ -171,15 +174,22 @@ mod windows_reading {
                 )
             };
             if status != SCARD_S_SUCCESS {
+                missing = None;
                 continue;
             }
-            let value = provider.get(..length as usize).unwrap_or_default();
-            let value = value.split(|&unit| unit == 0).next().unwrap_or_default();
-            if names_card_module(&String::from_utf16_lossy(value)) {
+            let value = provider.get(..length as usize)?;
+            let value = value.strip_suffix(&[0]).unwrap_or(value);
+            let Ok(path) = String::from_utf16(value) else {
+                missing = None;
+                continue;
+            };
+            if value.is_empty() || value.contains(&0) {
+                missing = None;
+            } else if names_card_module(&path) {
                 return Some(true);
             }
         }
-        Some(false)
+        missing
     }
 
     /// A key storage provider object, freed on drop.
@@ -292,6 +302,9 @@ mod tests {
         }
         let mut results = [false, true].into_iter();
         assert_eq!(binding(atr, || results.next(), || true), Some(true));
+        assert_eq!(binding(atr, || None, || true), None);
+        let mut interrupted = [Some(false), None].into_iter();
+        assert_eq!(binding(atr, || interrupted.next().flatten(), || true), None);
         assert_eq!(binding(atr, || Some(false), || true), Some(false));
         assert_eq!(binding(atr, || Some(true), || false), Some(true));
         let other = refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("other card");

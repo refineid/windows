@@ -43,6 +43,12 @@ fn time_left(expires: Duration, now: SystemTime) -> Duration {
 }
 
 impl Presentations {
+    /// Forget departures even if discovery or the subsequent stability check fails.
+    pub(super) fn observe(&mut self, readers: &ReadersReading) {
+        self.previous
+            .retain(|entry| same_insertion(&entry.reading, readers));
+    }
+
     /// Wake after the last valid second even if the insertion never changes.
     pub fn refresh_after(&self) -> Option<Duration> {
         let now = SystemTime::now();
@@ -59,21 +65,24 @@ impl Presentations {
         readers: &ReadersReading,
         recover: &[PropagationGap],
         registry: &DocumentRegistry,
-        registered: &[(&str, &refineid_atr::Atr)],
+        bindings: &super::cards::Bindings<'_>,
         mut unchanged: impl FnMut() -> bool,
     ) -> Publication {
-        let mut result = Publication::Current;
+        let registered = &bindings.registered;
+        let mut result = if bindings.uncertain.is_empty() {
+            Publication::Current
+        } else {
+            Publication::Retry
+        };
         if !unchanged() {
             return Publication::Retry;
         }
-        // A departure is evidence even when another reader changes during
-        // discovery. Forget stale contributions now, defer store writes until stable.
         let now = SystemTime::now();
         self.previous.retain(|entry| {
-            same_insertion(&entry.reading, readers)
-                && registered
+            (bindings.unread(&entry.reading.name)
+                || registered
                     .iter()
-                    .any(|(name, _)| Some(*name) == entry.reading.name.as_str())
+                    .any(|(name, _)| Some(*name) == entry.reading.name.as_str()))
                 && !time_left(entry.expires, now).is_zero()
         });
         for &(name, _) in registered {
