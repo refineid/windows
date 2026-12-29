@@ -134,8 +134,11 @@ try {
             Write-Warning 'Cannot confirm the installed pair for cleanup. Retry the paired install.'
             return $exe
         }
-        try { Invoke-DevBuildCleanup -Repository $PSScriptRoot -Installed $version -Clean }
-        catch { Write-Warning 'Temporary build cleanup deferred to housekeeping.' }
+        # A transfer is retired by its sender. The target needs no Git checkout.
+        if (!(Test-Path -LiteralPath "$(Split-Path $sourcePath)$transferName")) {
+            try { Invoke-DevBuildCleanup -Repository $PSScriptRoot -Installed $version -Clean }
+            catch { Write-Warning 'Temporary build cleanup deferred to housekeeping.' }
+        }
     }
     $exe
 } finally {
