@@ -50,10 +50,10 @@
 //! on every change, after re-reading it: a change is never written over a set
 //! that could not be read.
 //!
-//! Stored pairings are not migrated: a record the codec refuses, written
-//! for an earlier protocol version or holding an engine record of an
-//! earlier format, is left out at load, and the set is written back
-//! without it, so it is refused once.
+//! Loading holds the same file lock as updates from the read through
+//! any deletion or rewrite. A process without write access can still
+//! read a current set. It cannot retire an incompatible set or remove
+//! sightings on the strength of an unlocked read.
 //!
 //! Beside the set, in a directory of plain files, one per pairing, the
 //! store keeps the last card a session heard present (RAPP v26.11.2
@@ -76,7 +76,7 @@ use refineid_rapp_core::persistence::{
 };
 use refineid_rapp_core::presence::{CardSighting, decode_sighting, encode_sighting};
 use refineid_rapp_core::store::{
-    PairingRecord, PairingStore, StoreError, drop_outlived_revocations, remove_unconfirmed,
+    PairingRecord, PairingState, PairingStore, StoreError, drop_outlived_revocations,
     revoke_pairing,
 };
 use zeroize::Zeroizing;
@@ -157,8 +157,7 @@ impl ProtectedPairingStore {
         clock: Clock,
         judges_browser_entries: bool,
     ) -> Result<Self, CredentialStoreError> {
-        let followed = set_stamp(&directory);
-        let housekeeping = housekeeping_due(&directory, followed);
+        let housekeeping = housekeeping_due(&directory, set_stamp(&directory));
         if housekeeping {
             remove_unprotected_copies(&directory)?;
             remove_earlier_build_files(&directory);
@@ -167,6 +166,10 @@ impl ProtectedPairingStore {
         // certificate writes its record before it installs the entry, so an
         // entry listed here has its record in the set read next.
         let entries = (housekeeping && judges_browser_entries).then(browser_entries);
+        // Keep the lock through cleanup. A concurrent pairing must be
+        // read here or written after cleanup, never deleted by this load.
+        let lock = lock_set(&directory);
+        let followed = set_stamp(&directory);
         let mut set_removed = false;
         let set = match read_pairing_set(&directory)? {
             Some(blob) => match decode_pairing_records(&blob) {
@@ -175,8 +178,9 @@ impl ProtectedPairingStore {
                     return Err(CredentialStoreError::InvalidStoredPairing);
                 }
                 Err(error) => {
-                    refineid_dev_errors::report!(Rapp, "stored pairing set removed", error);
+                    lock.as_ref().map_err(CredentialStoreError::file)?;
                     delete_pairing_set_in(&directory)?;
+                    refineid_dev_errors::report!(Rapp, "stored pairing set removed", error);
                     leave_earlier_pairing_notice(&directory);
                     set_removed = true;
                     PairingSet::default()
@@ -185,6 +189,7 @@ impl ProtectedPairingStore {
             None => PairingSet::default(),
         };
         if set.refused > 0 {
+            lock.as_ref().map_err(CredentialStoreError::file)?;
             leave_earlier_pairing_notice(&directory);
         }
         let sightings = read_sightings(&directory);
@@ -196,23 +201,25 @@ impl ProtectedPairingStore {
             clock,
             judges_browser_entries,
             earlier_pairing_removed,
-            followed: Some(followed),
+            followed: Some(if set_removed { None } else { followed }),
         };
-        // Each change is written as it is made; one that could not be
-        // written stands in memory and is written here, as is the set
-        // without its refused records.
-        let removed = remove_unconfirmed(&mut store);
-        let now_ms = clock();
-        let bounded = drop_outlived_revocations(&mut store.records, now_ms);
-        let rewritten = !removed.is_empty() || set.refused > 0;
+        // Remove all unfinished pairings in the single locked rewrite.
+        // Calling PairingStore::remove here would take the lock again.
+        let original = store.records.len();
+        store
+            .records
+            .retain(|record| record.state() != PairingState::Unconfirmed);
+        let rewritten = store.records.len() != original || set.refused > 0;
+        let bounded = drop_outlived_revocations(&mut store.records, clock());
         if rewritten {
+            lock.as_ref().map_err(CredentialStoreError::file)?;
             store.persist()?;
-        } else if bounded {
+        } else if bounded && lock.is_ok() {
             store.persist_bound();
         }
-        if housekeeping {
+        if lock.is_ok() && housekeeping {
             store.judge_beside(entries);
-        } else if rewritten || bounded || set_removed {
+        } else if lock.is_ok() && (rewritten || bounded || set_removed) {
             store.judge_what_lies_beside();
         } else {
             store.hold_bounding_sightings();
@@ -436,7 +443,7 @@ impl ProtectedPairingStore {
         change: impl FnOnce(&mut Vec<PairingRecord>) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
         {
-            let _lock = lock_set(&self.directory)?;
+            let _lock = lock_set(&self.directory).map_err(|_error| StoreError::WriteRefused)?;
             let _ = self.reread()?;
             change(&mut self.records)?;
             drop_outlived_revocations(&mut self.records, (self.clock)());
@@ -550,15 +557,20 @@ const PAIRING_SET_LOCK_FILE: &str = "pairing-set.lock";
 
 /// Takes the set's exclusive lock, waiting for another process to release
 /// it; the lock lasts as long as the returned file is open.
-fn lock_set(directory: &Path) -> Result<std::fs::File, StoreError> {
-    std::fs::create_dir_all(directory).map_err(|_error| StoreError::WriteRefused)?;
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(directory.join(PAIRING_SET_LOCK_FILE))
-        .map_err(|_error| StoreError::WriteRefused)?;
-    file.lock().map_err(|_error| StoreError::WriteRefused)?;
+fn lock_set(directory: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(directory)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        // An open lock must keep its name even when another build cleans up.
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    let file = options.open(directory.join(PAIRING_SET_LOCK_FILE))?;
+    file.lock()?;
     Ok(file)
 }
 /// The directory of the last card a session heard present for each
@@ -587,10 +599,9 @@ const UNPROTECTED_CREDENTIAL_TARGET: &str = "RefineID_RAPP_Pairing_Set";
 const EARLIER_PAIRING_NOTICE: &str = "earlier-pairing-removed";
 /// What earlier builds, and development deployments of them, left in the
 /// directory that this build neither reads nor writes: a log file of
-/// builds that logged, the lock file of an unreleased build, and agent
-/// copies the pipe client refuses, as only the installed agent under
-/// Program Files serves.
-const EARLIER_BUILD_FILES: &[&str] = &["agent.log", "pairing-set.lock", "bin"];
+/// builds that logged and agent copies the pipe client refuses, as only
+/// the installed agent under Program Files serves.
+const EARLIER_BUILD_FILES: &[&str] = &["agent.log", "bin"];
 
 /// Each profile directory this process kept house in, with the stamp its
 /// set's file had when it last did.
@@ -641,10 +652,10 @@ fn bounds_an_offer(
             .any(|record| record.pair_id() == pair_id && record.serves())
 }
 
-/// Whether `error` refuses a set a later build wrote: one of a revision
-/// above this build's. A downgrade keeps it, for the later build to read.
+/// A later RAPP date on the set or any record prevents a downgrade
+/// from overwriting the protected set.
 const fn written_by_a_later_build(error: PairingCodecError) -> bool {
-    matches!(error, PairingCodecError::UnsupportedVersion { .. })
+    matches!(error, PairingCodecError::UnsupportedVersion)
 }
 
 /// Removes [`EARLIER_BUILD_FILES`] from `directory`. One that cannot be
@@ -1115,7 +1126,10 @@ const fn read_pairing_set(
 /// exists and cannot be removed, or when this build is not running on
 /// Windows.
 pub fn delete_pairing_set() -> Result<(), CredentialStoreError> {
-    delete_pairing_set_in(&profile_directory()?)
+    let directory = profile_directory()?;
+    #[cfg(windows)]
+    let _lock = lock_set(&directory).map_err(|error| CredentialStoreError::file(&error))?;
+    delete_pairing_set_in(&directory)
 }
 
 #[cfg(windows)]
@@ -1338,8 +1352,9 @@ mod tests {
     };
     use super::{
         CARD_SIGHTINGS_DIRECTORY, EARLIER_BUILD_FILES, EARLIER_PAIRING_NOTICE, PAIRING_SET_FILE,
-        ProtectedPairingStore, UNPROTECTED_COPY_FILE, delete_pairing_set_in, forget_housekeeping,
-        input_blob, protect, sighting_file_name, unprotect,
+        PAIRING_SET_LOCK_FILE, ProtectedPairingStore, UNPROTECTED_COPY_FILE, delete_pairing_set_in,
+        encode_pairing_records, forget_housekeeping, input_blob, lock_set, protect,
+        sighting_file_name, unprotect, write_pairing_set, write_sighting,
     };
 
     /// The store in `directory` with today's clock, as a process that just
@@ -1452,9 +1467,10 @@ mod tests {
 
     /// A synthetic stored set in no format any build writes.
     const NO_KNOWN_FORMAT: &[u8] = b"synthetic set in no known format";
-    /// A synthetic stored set of a revision far above this build's: the
-    /// set's format tag followed by the revision byte `~`.
-    const LATER_REVISION: &[u8] = b"RAPP-pair-set~";
+    /// Synthetic set header with a later RAPP date.
+    const LATER_REVISION: &[u8] = b"RAPP-pair-set\x63\x0c\x1f";
+    /// A set carrying the superseded single-byte revision and a zero count.
+    const SUPERSEDED_SET: &[u8] = b"RAPP-pair-set\x01\0\0\0\0";
 
     /// Stores `plain`, protected, as the set in `directory`.
     fn store_protected(directory: &std::path::Path, plain: &[u8]) {
@@ -1476,6 +1492,64 @@ mod tests {
         assert!(directory.0.join(EARLIER_PAIRING_NOTICE).exists());
         let reloaded = load_from(directory.0.clone()).expect("reload");
         assert!(reloaded.earlier_pairing_removed());
+    }
+
+    #[test]
+    fn a_set_with_an_earlier_stamp_is_removed_with_a_pair_again_notice() {
+        let directory = TestDirectory::new("earlier");
+        store_protected(&directory.0, SUPERSEDED_SET);
+        let store = load_from(directory.0.clone()).expect("load");
+        assert!(store.is_empty());
+        assert!(store.earlier_pairing_removed());
+        assert!(!directory.0.join(PAIRING_SET_FILE).exists());
+    }
+
+    #[test]
+    fn a_loader_waits_for_a_writer_replacing_a_superseded_set() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        use std::time::Duration;
+
+        const CHECK_WAIT: Duration = Duration::from_millis(100);
+        let directory = TestDirectory::new("replacing-superseded");
+        store_protected(&directory.0, SUPERSEDED_SET);
+        let writer = lock_set(&directory.0).expect("writer lock");
+        let (starting, started) = channel();
+        let (finished, result) = channel();
+        let path = directory.0.clone();
+        let loader = std::thread::spawn(move || {
+            starting.send(()).expect("started");
+            let loaded = load_at(&path, at_creation);
+            finished.send(()).expect("finished");
+            assert!(loaded.get(PAIR).is_ok());
+            assert_eq!(loaded.card_sighting(PAIR), Some(sighting(CREATED_AT_MS)));
+            assert!(!loaded.earlier_pairing_removed());
+        });
+        started.recv().expect("loader started");
+        assert_eq!(
+            result.recv_timeout(CHECK_WAIT),
+            Err(RecvTimeoutError::Timeout)
+        );
+        let current = encode_pairing_records([paired_record()].iter()).expect("encode");
+        write_pairing_set(&directory.0, &current).expect("replace");
+        write_sighting(&directory.0, PAIR, sighting(CREATED_AT_MS)).expect("sighted");
+        drop(writer);
+        loader.join().expect("loader");
+        let reloaded = load_at(&directory.0, at_creation);
+        assert!(reloaded.get(PAIR).is_ok());
+        assert_eq!(reloaded.card_sighting(PAIR), Some(sighting(CREATED_AT_MS)));
+    }
+
+    #[test]
+    fn an_unavailable_lock_prevents_cleanup_but_allows_reading_a_current_set() {
+        let directory = TestDirectory::new("unavailable-lock");
+        std::fs::create_dir(directory.0.join(PAIRING_SET_LOCK_FILE)).expect("block lock");
+        store_protected(&directory.0, SUPERSEDED_SET);
+        assert!(load_from(directory.0.clone()).is_err());
+        assert!(directory.0.join(PAIRING_SET_FILE).exists());
+        assert!(!directory.0.join(EARLIER_PAIRING_NOTICE).exists());
+        let current = encode_pairing_records([paired_record()].iter()).expect("encode");
+        store_protected(&directory.0, &current);
+        assert!(load_at(&directory.0, at_creation).get(PAIR).is_ok());
     }
 
     #[test]
