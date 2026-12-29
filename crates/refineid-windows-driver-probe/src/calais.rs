@@ -8,14 +8,16 @@
 use core::ptr::{null, null_mut};
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 
+use refineid_atr::Atr;
 use refineid_windows_credential_store::card_reading::names_card_module;
 use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FALSE, MAX_PATH, TRUE, WAIT_TIMEOUT,
 };
+use windows_sys::Win32::Security::Credentials::SCARD_ATR_LENGTH;
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME,
-    REG_NOTIFY_THREAD_AGNOSTIC, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
-    RegNotifyChangeKeyValue, RegOpenKeyExW,
+    REG_NOTIFY_THREAD_AGNOSTIC, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW,
+    RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows_sys::core::w;
@@ -81,9 +83,13 @@ impl RegistrationWatch {
     }
 }
 
-pub fn registration() -> Registration {
+pub fn registration(card: Option<&Atr>) -> Registration {
+    let response = card.map(Atr::to_wire_bytes);
     match RegistrationWatch::open() {
-        Ok(watch) => stable_scan(|index| watch.calais.entry(index), || watch.unchanged()),
+        Ok(watch) => stable_scan(
+            |index| watch.calais.entry(index, response.as_deref()),
+            || watch.unchanged(),
+        ),
         Err(status) => status,
     }
 }
@@ -133,7 +139,7 @@ fn scan(mut entry: impl FnMut(u32) -> Entry) -> Registration {
 }
 
 impl Calais {
-    fn entry(&self, index: u32) -> Entry {
+    fn entry(&self, index: u32, response: Option<&[u8]>) -> Entry {
         let mut name = [0u16; KEY_NAME_UNITS];
         let Ok(mut length) = u32::try_from(name.len()) else {
             return Entry::Failed;
@@ -177,10 +183,99 @@ impl Calais {
             )
         };
         match status {
-            ERROR_FILE_NOT_FOUND => Entry::Other,
-            ERROR_SUCCESS => module(&path, bytes as usize),
-            _ => Entry::Unreadable,
+            ERROR_FILE_NOT_FOUND => return Entry::Other,
+            ERROR_SUCCESS => {}
+            _ => return Entry::Unreadable,
         }
+        let provider = module(&path, bytes as usize);
+        response.map_or(provider, |card| {
+            for_card(provider, || self.matches(&name, card))
+        })
+    }
+
+    fn matches(&self, name: &[u16; KEY_NAME_UNITS], card: &[u8]) -> Option<bool> {
+        let mut atr = [0; SCARD_ATR_LENGTH as usize];
+        let mut mask = [0; SCARD_ATR_LENGTH as usize];
+        let atr = self.binary(name, PatternField::Atr, &mut atr)?;
+        let mask = self.binary(name, PatternField::Mask, &mut mask)?;
+        Some(AtrPattern::new(atr, mask)?.matches(card))
+    }
+
+    fn binary<'a>(
+        &self,
+        name: &[u16; KEY_NAME_UNITS],
+        field: PatternField,
+        buffer: &'a mut [u8],
+    ) -> Option<&'a [u8]> {
+        let mut bytes = u32::try_from(buffer.len()).ok()?;
+        let value = match field {
+            PatternField::Atr => w!("ATR"),
+            PatternField::Mask => w!("ATRMask"),
+        };
+        // SAFETY: the subkey came from RegEnumKeyExW. Both value names
+        // are static and terminated. The output slice is live.
+        let status = unsafe {
+            RegGetValueW(
+                self.0,
+                name.as_ptr(),
+                value,
+                RRF_RT_REG_BINARY,
+                null_mut(),
+                buffer.as_mut_ptr().cast(),
+                &raw mut bytes,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        buffer.get(..bytes as usize)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PatternField {
+    Atr,
+    Mask,
+}
+
+// An unreadable provider is relevant only when this card could match.
+// Registrations for other modules need not even have an ATR pattern.
+fn for_card(provider: Entry, matches: impl FnOnce() -> Option<bool>) -> Entry {
+    if matches!(provider, Entry::Other) {
+        return Entry::Other;
+    }
+    match matches() {
+        Some(true) => provider,
+        Some(false) => Entry::Other,
+        None => Entry::Unreadable,
+    }
+}
+
+// Calais stores a pattern, not necessarily a parseable ATR. Only the
+// reader observation is a Core Atr. Keep binary matching at this boundary.
+struct AtrPattern<'a> {
+    expected: &'a [u8],
+    mask: &'a [u8],
+}
+
+impl<'a> AtrPattern<'a> {
+    fn new(expected: &'a [u8], mask: &'a [u8]) -> Option<Self> {
+        (expected.len() == mask.len()
+            && mask.iter().any(|bits| *bits != 0)
+            && expected
+                .iter()
+                .zip(mask)
+                .all(|(byte, bits)| byte & !bits == 0))
+        .then_some(Self { expected, mask })
+    }
+
+    fn matches(&self, card: &[u8]) -> bool {
+        card.len() == self.expected.len()
+            && card
+                .iter()
+                .zip(self.mask)
+                .zip(self.expected)
+                .all(|((byte, bits), registered)| byte & bits == *registered)
     }
 }
 
@@ -195,6 +290,7 @@ fn module(path: &[u16], bytes: usize) -> Entry {
         return Entry::Unreadable;
     }
     match String::from_utf16(text) {
+        Ok(value) if value.trim().is_empty() => Entry::Unreadable,
         Ok(value) if names_card_module(&value) => Entry::RefineId,
         Ok(_) => Entry::Other,
         Err(_) => Entry::Unreadable,
@@ -204,6 +300,54 @@ fn module(path: &[u16], bytes: usize) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::{Entry, Registration, module, scan, stable_scan};
+
+    #[test]
+    fn only_a_complete_masked_match_binds_the_card() {
+        use super::AtrPattern;
+        use refineid_atr::fineid::FineidCardModel;
+        let atr = FineidCardModel::IdemiaCosmoX.contact_atrs().remove(0);
+        let wire = atr.to_wire_bytes();
+        let (last, prefix) = wire.split_last().expect("nonempty ATR");
+        let mut mask = vec![u8::MAX; prefix.len()];
+        mask.push(0);
+        let mut expected = prefix.to_vec();
+        expected.push(0);
+        let pattern = AtrPattern::new(&expected, &mask).expect("pattern");
+        assert!(pattern.matches(&wire));
+        assert!(!pattern.matches(prefix));
+        let mut changed = wire.clone();
+        changed[0] ^= 1;
+        assert!(!pattern.matches(&changed));
+        assert!(AtrPattern::new(&expected, &mask[..prefix.len()]).is_none());
+        assert!(AtrPattern::new(&[], &[]).is_none());
+        assert!(AtrPattern::new(&[0], &[0]).is_none());
+        // Bits outside the mask cannot be part of a canonical pattern.
+        let ignored_bit = 1;
+        let partial_mask = [!ignored_bit];
+        assert!(AtrPattern::new(&[ignored_bit], &partial_mask).is_none());
+        let partial = AtrPattern::new(&[0], &partial_mask).expect("partial mask");
+        assert!(partial.matches(&[ignored_bit]));
+        let mut extended = wire.clone();
+        extended.push(*last);
+        assert!(!pattern.matches(&extended));
+    }
+
+    #[test]
+    fn unrelated_provider_errors_do_not_hide_absence() {
+        use super::for_card;
+        assert!(matches!(
+            for_card(Entry::Unreadable, || Some(false)),
+            Entry::Other
+        ));
+        assert!(matches!(
+            for_card(Entry::Unreadable, || Some(true)),
+            Entry::Unreadable
+        ));
+        assert!(matches!(
+            for_card(Entry::RefineId, || None),
+            Entry::Unreadable
+        ));
+    }
 
     #[test]
     fn stops_at_the_first_terminal_result() {
@@ -254,6 +398,7 @@ mod tests {
         let mut embedded = terminated("refineid_minidriver.dll");
         embedded.extend(terminated(".bak"));
         for (path, expected) in [
+            (terminated(""), Registration::Unknown),
             (terminated("FINEID-other.dll"), Registration::Missing),
             (
                 terminated(r"C:\Windows\System32\RefineID_Minidriver.DLL"),

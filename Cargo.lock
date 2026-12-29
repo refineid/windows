@@ -634,7 +634,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "refineid-agent"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "pcsc",
  "refineid-agent-pipe",
@@ -656,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-agent-pipe"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-dev-errors",
  "refineid-digest",
@@ -702,7 +702,7 @@ version = "26.12.28"
 
 [[package]]
 name = "refineid-card-manager-core"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-apdu",
  "refineid-atr",
@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-dev-errors"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "windows-sys 0.101.0",
 ]
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-gui-win32"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "pcsc",
  "refineid-apdu",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-minidriver"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "getrandom",
  "refineid-agent-pipe",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-msi"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-atr",
  "refineid-stamp",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-ble"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-dev-errors",
  "refineid-rapp",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-cli"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "getrandom",
  "hex",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-core"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "getrandom",
  "if-addrs",
@@ -986,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-ffi"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "getrandom",
  "hex",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-settings-ffi"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-apdu",
  "refineid-auth",
@@ -1074,11 +1074,11 @@ dependencies = [
 
 [[package]]
 name = "refineid-stamp"
-version = "26.12.28"
+version = "26.12.29"
 
 [[package]]
 name = "refineid-windows-credential-store"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "base64ct",
  "refineid-atr",
@@ -1096,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-windows-doc-sign"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-dev-errors",
  "refineid-doc-sign",
@@ -1112,8 +1112,9 @@ dependencies = [
 
 [[package]]
 name = "refineid-windows-driver-probe"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
+ "refineid-atr",
  "refineid-pcsc",
  "refineid-windows-credential-store",
  "windows-sys 0.101.0",
@@ -1121,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-windows-pkcs11"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-agent-pipe",
  "refineid-cms",
@@ -1556,7 +1557,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "proc-macro2",
  "rustc_lexer",

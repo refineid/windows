@@ -174,6 +174,22 @@ again before permitting a probe. A known transition or active installer
 always defers the probe. The watcher discovers the cards afresh after
 restart or rollback. The RAPP request thread stays available.
 
+The same rule applies to provider lookups on an existing context. During
+an ARM64 upgrade with an ACR39U and a Cosmo X, the Calais registrations
+briefly disappeared. Windows tracing showed that callers of
+[`SCardListCards`](https://learn.microsoft.com/windows/win32/api/winscard/nf-winscard-scardlistcardsw)
+opened transactions on the reader during that gap. The next public
+PKCS#15 selection triggered Core's warm recovery in the replacement
+watcher, resetting a peer's connection.
+
+The watcher uses Core's ATR classification and the app's read-only
+Calais scan. It matches the module path, ATR and mask from one stable
+registry observation. This lookup cannot open a reader, even if an
+installation starts mid-scan or SCM is inaccessible. An active installer
+defers the lookup. Only two stable misses with an idle installer can
+establish that a supported card's binding is gone. Core still owns
+document discovery and recovery from an actual cold selection failure.
+
 The check coordinates reconnects across sessions without a privileged
 control channel. It observes service state, takes no lock and cannot
 prevent another client from starting the service. An upgrade from a
@@ -216,9 +232,20 @@ During removal of a legacy MSI observe service state and process IDs with
 Measure each `ServiceControl` stop to the next operation in the verbose log.
 Between two current packages, hold a shared card handle across the upgrade.
 Check for zero service controls, an unchanged service PID, a valid original
-context and handle, and all three ATR-to-module bindings through
-`SCardListCards` and `SCardGetCardTypeProviderName`. Verify the installed
-files and running watcher against the new package.
+context and handle, and all three ATR-to-module bindings. Check the
+bindings with `SCardListCards` and `SCardGetCardTypeProviderName` before
+starting MSI and again after it returns. During installation poll
+`SCardState` on the original handle and observe registration changes
+through the registry only. A test that repeatedly calls `SCardListCards`
+during removal can itself disturb the card. Verify the installed files
+and running watcher against the new package.
+
+Keep the same shared handle open after the MSI exits. Install the matching
+desktop from the same `build-dev.ps1` output and check the running app with
+[`install-dev-app.ps1 -VerifyOnly`](windows-development.md). Check the
+original handle after the app displays the contact card and after a second
+launch without the installer. Leave the card seated throughout. Reconnecting
+would hide a reset. Treat `SCARD_W_RESET_CARD` at any point as a failure.
 
 ## Per-user state
 
