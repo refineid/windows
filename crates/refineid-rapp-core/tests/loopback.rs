@@ -255,8 +255,7 @@ fn proxy_pair_confirming<T: FrameTransport>(
         )
         .unwrap();
     transport.send_frame(proxy_hello.as_bytes()).unwrap();
-    let requester_confirmation =
-        BinaryFrame::reconstruct(transport.receive_frame().unwrap()).unwrap();
+    let requester_confirmation = BinaryFrame::reconstruct(transport.receive_frame().ok()?).unwrap();
     let granted = confirmation
         .receive_confirmation(&requester_confirmation, now_ms)
         .unwrap()
@@ -426,6 +425,32 @@ fn pairing_stores_matching_records_on_both_sides() {
         record.pair_record().map(PairRecord::grants_hash),
         Some(proxy.grants_hash())
     );
+}
+
+#[test]
+fn a_reader_arriving_while_confirming_does_not_replace_the_pairing() {
+    let withdrawal = Withdrawal::new();
+    let mut requester = withdrawing_requester(&withdrawal);
+    let (existing, _) = paired(&mut requester, &[ProfileName::CardStatus]);
+    let (local, phone) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let peer = std::thread::spawn(move || {
+        assert!(proxy_pair_confirming(phone, SHOWN_CODE, true).is_none());
+    });
+    let outcome = requester.pair_with_code(
+        SHOWN_CODE,
+        &mut OpenedConnection::new(local),
+        |_, offered| {
+            withdrawal.raise();
+            Some(offered.to_vec())
+        },
+    );
+    peer.join().unwrap();
+    assert_eq!(
+        outcome,
+        Err(PairingSearchError::Ceremony(PairingError::DeniedLocally))
+    );
+    assert_eq!(requester.store().pair_ids(), [existing]);
+    assert!(requester.store().get(existing).unwrap().serves());
 }
 
 #[test]

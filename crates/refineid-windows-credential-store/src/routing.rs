@@ -10,6 +10,7 @@ use crate::ProtectedPairingStore;
 use refineid_card_ops::document::{DocumentRegistry, RemoteScan};
 use refineid_pcsc::{PcscBackend, ReaderBackend as _, ReaderInfo};
 use refineid_rapp_core::engine::{Requester, Session, Withdrawal};
+use refineid_rapp_core::identity::ReportedCard;
 use refineid_rapp_core::message::CloseReason;
 use refineid_rapp_core::store::{PairingRecord, PairingState, PairingStore as _};
 use refineid_rapp_core::transport::FrameTransport;
@@ -125,19 +126,23 @@ pub fn check_session(
     session: &mut Session<impl FrameTransport>,
 ) -> Result<(), SessionChange> {
     let pair = session.pair_id();
-    if requester.withdrawn() {
+    if requester.withdrawn() || requester.store_mut().follow().is_err() {
         requester.disconnect(session, CloseReason::ServiceWithdrawn);
         return Err(SessionChange::Suspended);
-    }
-    if requester.store_mut().follow().is_err() {
-        requester.disconnect(session, CloseReason::ServiceWithdrawn);
-        return Err(SessionChange::Unavailable);
     }
     if requester
         .store()
         .usable_pairing()
         .is_some_and(|record| record.pair_id() == pair)
     {
+        // A live report from this connection cannot overrule a newer
+        // sighting of another document in a different process.
+        if ReportedCard::current(session).is_some_and(|card| {
+            !card.stands(requester.store(), refineid_rapp_core::clock::unix_time_ms())
+        }) {
+            requester.disconnect(session, CloseReason::ServiceWithdrawn);
+            return Err(SessionChange::Suspended);
+        }
         return Ok(());
     }
     match requester.store().get(pair).ok().map(PairingRecord::state) {

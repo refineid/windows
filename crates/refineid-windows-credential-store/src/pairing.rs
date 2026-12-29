@@ -672,9 +672,11 @@ impl PairingChanges {
         }
     }
 
-    /// Wait at most until the current link expires. False requires a new watch.
-    #[must_use]
-    pub fn wait(&mut self, bound: std::time::Duration) -> bool {
+    /// Return true on a rearmed change, false at the deadline. Errors require a new watch.
+    ///
+    /// # Errors
+    /// Returns the Windows error if waiting or rearming the notification fails.
+    pub fn wait(&mut self, bound: std::time::Duration) -> std::io::Result<bool> {
         use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
         use windows_sys::Win32::Storage::FileSystem::FindNextChangeNotification;
         use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
@@ -683,10 +685,10 @@ impl PairingChanges {
             .min(INFINITE - 1);
         // SAFETY: this object exclusively owns the open change handle.
         match unsafe { WaitForSingleObject(self.0, millis) } {
-            WAIT_TIMEOUT => true,
+            WAIT_TIMEOUT => Ok(false),
             // SAFETY: re-arm only after receiving this handle's signal.
-            WAIT_OBJECT_0 => unsafe { FindNextChangeNotification(self.0) != 0 },
-            _ => false,
+            WAIT_OBJECT_0 if unsafe { FindNextChangeNotification(self.0) != 0 } => Ok(true),
+            _ => Err(std::io::Error::last_os_error()),
         }
     }
 }
@@ -1493,27 +1495,47 @@ mod tests {
 
     #[test]
     fn directory_observation_reports_replacement_and_forgetting_between_processes() {
+        // Use the same binary as a second Windows user-process with a
+        // throwaway profile. No generated record crosses the command line.
+        const PARENT_PID: &str = "REFINEID_TEST_OBSERVED_PROCESS";
+        if let Ok(parent) = std::env::var(PARENT_PID) {
+            let pid = parent.parse::<u32>().expect("test parent");
+            let path =
+                std::env::temp_dir().join(format!("refineid-pairing-store-test-changes-{pid}"));
+            let mut writer = load_from(path.clone()).expect("writer");
+            if writer.usable_pairing().is_none() {
+                writer
+                    .insert(record_created_at(
+                        FIRST_PAIR,
+                        refineid_rapp_core::clock::unix_time_ms(),
+                    ))
+                    .expect("pair");
+            } else {
+                delete_pairing_set_in(&path).expect("forget");
+            }
+            return;
+        }
         let directory = TestDirectory::new("changes");
         let mut reader = load_from(directory.0.clone()).expect("reader");
-        let mut writer = load_from(directory.0.clone()).expect("writer");
-        let mut watch = super::PairingChanges::watch(&directory.0).expect("notification");
-        let deadline = std::time::Duration::from_secs(1);
-        writer
-            .insert(record_created_at(
-                FIRST_PAIR,
-                refineid_rapp_core::clock::unix_time_ms(),
-            ))
-            .expect("pair");
-        assert!(watch.wait(deadline));
-        assert!(reader.pairing_changed());
-        reader.follow().expect("follow");
-        assert!(!reader.pairing_changed());
-        assert!(reader.usable_pairing().is_some());
-        delete_pairing_set_in(&directory.0).expect("forget");
-        assert!(watch.wait(deadline));
-        assert!(reader.pairing_changed());
-        reader.follow().expect("follow deletion");
-        assert!(reader.usable_pairing().is_none());
+        for paired in [true, false] {
+            let mut watch = super::PairingChanges::watch(&directory.0).expect("notification");
+            assert!(!watch.wait(std::time::Duration::ZERO).expect("timeout"));
+            let child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .arg("directory_observation_reports_replacement_and_forgetting_between_processes")
+                .env(PARENT_PID, std::process::id().to_string())
+                .output()
+                .expect("run second process");
+            assert!(child.status.success());
+            assert!(
+                watch
+                    .wait(std::time::Duration::from_secs(1))
+                    .expect("change")
+            );
+            assert!(reader.pairing_changed());
+            reader.follow().expect("follow");
+            assert!(!reader.pairing_changed());
+            assert_eq!(reader.usable_pairing().is_some(), paired);
+        }
     }
 
     #[test]

@@ -1036,7 +1036,7 @@ impl<Store: PairingStore> Requester<Store> {
         // search is over, a busy wait is sat out without browsing.
         let mut discovering = true;
         loop {
-            if source.stopped() {
+            if self.withdrawn() || source.stopped() {
                 return Err(PairingSearchError::Stopped);
             }
             let endpoint = match candidates.next_endpoint(continuous_ms()) {
@@ -1316,6 +1316,9 @@ impl<Store: PairingStore> Requester<Store> {
         let Some(granted_profiles) = confirm(&intro, &offered) else {
             return Err(PairingError::DeniedLocally);
         };
+        if self.withdrawn() {
+            return Err(PairingError::DeniedLocally);
+        }
         let confirm_frame = confirmation
             .send_confirmation(granted_profiles)
             .map_err(|err| match err {
@@ -1345,27 +1348,37 @@ impl<Store: PairingStore> Requester<Store> {
         // The record is stored unconfirmed, then confirmed to the peer over
         // the still-open channel; it opens nothing until the peer's
         // confirmation is recorded (section 4.3 item 4).
+        if self.withdrawn() {
+            return Err(PairingError::DeniedLocally);
+        }
         let (pair_record, storage) = confirmation
             .into_storage(crate::clock::unix_time_ms())
             .map_err(|_| PairingError::Channel)?;
         self.store
             .insert(PairingRecord::new(pair_record, intro.platform))
             .map_err(PairingError::Store)?;
-        let confirmed = Self::confirm_storage(&mut transport, storage, confirmation_deadline)
-            .and_then(|active| {
-                let mut active = Some(active);
-                let mut confirmed = Err(PairingError::StorageUnconfirmed);
-                self.store
-                    .update(pair_id, &mut |entry| {
-                        if let Some(active) = active.take() {
-                            confirmed = entry
-                                .confirm_storage(active)
-                                .map_err(|_| PairingError::ProtocolViolation);
-                        }
-                    })
-                    .map_err(PairingError::Store)?;
-                confirmed
-            });
+        let confirmed = if self.withdrawn() {
+            Err(PairingError::DeniedLocally)
+        } else {
+            Self::confirm_storage(&mut transport, storage, confirmation_deadline)
+        }
+        .and_then(|active| {
+            if self.withdrawn() {
+                return Err(PairingError::DeniedLocally);
+            }
+            let mut active = Some(active);
+            let mut confirmed = Err(PairingError::StorageUnconfirmed);
+            self.store
+                .update(pair_id, &mut |entry| {
+                    if let Some(active) = active.take() {
+                        confirmed = entry
+                            .confirm_storage(active)
+                            .map_err(|_| PairingError::ProtocolViolation);
+                    }
+                })
+                .map_err(PairingError::Store)?;
+            confirmed
+        });
         if let Err(error) = confirmed {
             // A pairing the peer never confirmed does not survive here: its
             // keys go at once and nobody is told (section 4.6 item 3).

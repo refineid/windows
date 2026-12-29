@@ -650,8 +650,9 @@ fn register_handle(shared: Shared) -> Result<u64, ApiFailure> {
 /// each with the pairing preamble (RAPP v26.11.2 section 4.2, "Trying Each
 /// Custodian in Pairing Mode"), until one pairs, every one tried refuses
 /// the code, the search time passes, or the handle ends.
-fn pairing_thread(handle_id: u64, mut requester: StreamRequester, code: &PairingCode) {
+fn pairing_thread(handle_id: u64, requester: StreamRequester, code: &PairingCode) {
     let window = phone_window(move || ended(handle_id));
+    let mut requester = requester.following(window.clone());
     let mut services = PairingServices::new(
         std::time::Duration::from_millis(PAIRING_SEARCH_MS),
         browse_window(),
@@ -680,6 +681,10 @@ fn pairing_thread(handle_id: u64, mut requester: StreamRequester, code: &Pairing
         None
     };
     match requester.pair_with_entry(code, &mut services, confirm) {
+        Ok((pair_id, _)) if window.is_raised() => {
+            let _ = requester.forget_pairing(pair_id);
+            set_phase(handle_id, Phase::Cancelled);
+        }
         Ok((pair_id, _)) => finish_pairing(handle_id, requester, pair_id),
         Err(error) => {
             let withdrawn = window.is_raised();

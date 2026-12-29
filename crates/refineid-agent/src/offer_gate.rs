@@ -7,6 +7,7 @@
 use refineid_pcsc::ReaderInfo;
 use refineid_rapp_core::engine::Withdrawal;
 use refineid_rapp_core::identity::ReportedCard;
+use refineid_rapp_core::ids::PairId;
 use refineid_windows_credential_store::routing::{Inventory, Route};
 use std::sync::{Mutex, PoisonError};
 
@@ -14,6 +15,7 @@ use std::sync::{Mutex, PoisonError};
 struct State {
     inventory: Inventory,
     current: Option<Withdrawal>,
+    serving: Option<PairId>,
     closed: bool,
     queue: Withdrawal,
     published: Option<ReportedCard>,
@@ -63,6 +65,7 @@ impl OfferGate {
         if route == Route::Current && !state.cleanup_pending {
             return false;
         }
+        state.serving = None;
         let previous = state.current.take();
         if let Some(active) = &previous {
             active.raise();
@@ -97,19 +100,39 @@ impl OfferGate {
 
     /// The snapshot is taken under the same lock as publication. Nothing
     /// learned earlier by a delayed file notification can cancel a new link.
-    pub fn retain(
+    pub fn bind(&self, pair: PairId, valid: impl FnOnce() -> bool) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.current.is_none() || !valid() {
+            return false;
+        }
+        state.serving = Some(pair);
+        true
+    }
+
+    /// Check active searches too, including a search without a published leaf.
+    pub fn reconcile(
         &self,
-        valid: impl FnOnce(ReportedCard) -> bool,
+        inspect: impl FnOnce(Option<ReportedCard>) -> (Option<PairId>, bool),
         remove: impl FnOnce() -> bool,
     ) -> bool {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.closed
-            || !(state.cleanup_pending || state.published.is_some_and(|report| !valid(report)))
-        {
+        if state.closed {
             return false;
         }
-        state.remove(remove);
-        true
+        let (serving, retain) = inspect(state.published);
+        let replaced = state.serving.is_some() && state.serving != serving;
+        if replaced {
+            state.serving = None;
+            if let Some(old) = &mut state.current {
+                std::mem::take(old).raise();
+            }
+        }
+        if replaced || state.cleanup_pending || (state.published.is_some() && !retain) {
+            state.remove(remove);
+            drop(state);
+            return true;
+        }
+        false
     }
 
     pub fn close(&self, remove: impl FnOnce() -> bool) -> Option<Withdrawal> {
@@ -225,6 +248,20 @@ mod tests {
         assert!(old.is_raised());
         assert!(!gate.0.lock().expect("queue").queue.is_raised());
         assert!(!gate.permission().expect("clear readers").is_raised());
+    }
+
+    #[test]
+    fn forgetting_a_phone_interrupts_discovery_even_without_a_published_certificate() {
+        let gate = OfferGate::new();
+        assert!(gate.observe(Some(&[]), || true));
+        let searching = gate.permission().expect("clear readers");
+        let pair = super::PairId::from_array(*b"synthetic pair 1");
+        assert!(gate.bind(pair, || true));
+        assert!(!gate.reconcile(|_| (Some(pair), true), || true));
+        assert!(!searching.is_raised());
+        assert!(gate.reconcile(|_| (None, false), || true));
+        assert!(searching.is_raised());
+        assert!(!gate.permission().expect("new search").is_raised());
     }
 
     #[test]

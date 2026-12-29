@@ -152,6 +152,7 @@ public sealed class PairingTests
 
     [Theory]
     [InlineData("version_mismatch", true, "PairingVersionMismatch")]
+    [InlineData("protocol_failure", true, null)]
     [InlineData("protocol_failure", false, "PhoneCheckUpdates")]
     [InlineData("handshake_failed", false, "PhoneCheckUpdates")]
     [InlineData("handshake_failed", true, null)]

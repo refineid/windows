@@ -314,7 +314,7 @@ fn load_pairing(withdrawal: &Withdrawal) -> Option<Pairing> {
 
 /// Reconcile the pairing's browser identity against its bounded sighting.
 /// A collision is not a successful link. Issuers follow only a linked leaf.
-fn sync_offer(requester: &AgentRequester, pair_id: PairId, offered: &mut Offer) {
+fn sync_offer(requester: &mut AgentRequester, pair_id: PairId, offered: &mut Offer) {
     if requester.withdrawn() {
         return;
     }
@@ -350,7 +350,15 @@ fn sync_offer(requester: &AgentRequester, pair_id: PairId, offered: &mut Offer) 
         return;
     }
     let result = OFFER_GATE.change(|published| {
-        if requester.withdrawn() || requester.store().pairing_changed() {
+        if requester.withdrawn()
+            || requester.store_mut().follow().is_err()
+            || requester
+                .store()
+                .usable_pairing()
+                .map(PairingRecord::pair_id)
+                != Some(pair_id)
+            || !wanted.stands(requester.store(), unix_time_ms())
+        {
             return Ok(BrowserLink::Occupied);
         }
         let link = install_browser_certificate(certificate, pair_id)?;
@@ -431,35 +439,31 @@ fn watch_pairings() {
         }
         let mut until_lapse = None;
         let mut changed = false;
-        let removed = OFFER_GATE.retain(
+        let removed = OFFER_GATE.reconcile(
             |report| {
                 let Some(current) = store.as_mut() else {
-                    return false;
+                    return (None, false);
                 };
                 changed = current.pairing_changed();
+                if current.follow().is_err() {
+                    store = None;
+                    return (None, false);
+                }
+                let serving = current.usable_pairing().map(PairingRecord::pair_id);
+                let Some(report) = report else {
+                    return (serving, true);
+                };
                 let now = unix_time_ms();
-                if current.follow().is_err()
-                    || current.usable_pairing().map(PairingRecord::pair_id) != Some(report.pair())
-                    || !report.stands(current, now)
-                {
-                    return false;
+                if serving != Some(report.pair()) || !report.stands(current, now) {
+                    return (serving, false);
                 }
                 until_lapse = current.card_sighting(report.pair()).map(|seen| {
                     Duration::from_millis(seen.offer_lapses_at_ms().saturating_sub(now))
                 });
-                true
+                (serving, true)
             },
             remove_offer,
         );
-        if !changed
-            && let Some(current) = store.as_mut()
-            && current.pairing_changed()
-        {
-            changed = true;
-            if current.follow().is_err() {
-                store = None;
-            }
-        }
         if removed || changed {
             wake();
         }
@@ -469,7 +473,7 @@ fn watch_pairings() {
             PIPE_PAUSE
         };
         if let Some(watch) = notifications.as_mut() {
-            if !watch.wait(wait) {
+            if watch.wait(wait).is_err() {
                 notifications = None;
             }
         } else {
@@ -516,7 +520,12 @@ fn serve_available(inbox: &Receiver<Work>, withdrawal: &Withdrawal) {
             }
             continue;
         };
-        sync_offer(&pairing.requester, pairing.pair_id, &mut offered);
+        if !OFFER_GATE.bind(pairing.pair_id, || {
+            !withdrawal.is_raised() && !pairing.requester.store().pairing_changed()
+        }) {
+            continue;
+        }
+        sync_offer(&mut pairing.requester, pairing.pair_id, &mut offered);
         // A waiting request searches for what is left of its window; no
         // search outlasts the standing offer, which is judged again after.
         let until_lapse = until_offer_lapses(&pairing.requester, pairing.pair_id, &offered);
@@ -745,18 +754,25 @@ fn follow_card(
             {
                 withdraw_certificates(offered);
             }
-            if let Some(confirmed) = pairing
+            let confirmed = pairing
                 .requester
-                .confirm_authentication(session, OPERATION_LIFETIME_MS)
+                .confirm_authentication(session, OPERATION_LIFETIME_MS);
+            if session.observation() != observed {
+                // A request queued before A -> absent -> A belongs to the old
+                // insertion even if both certificate fingerprints are equal.
+                OFFER_GATE.expire_jobs();
+                *card_checked = None;
+            }
+            close_if_forgotten(pairing, session, offered);
+            if *card_checked == observed
+                && !pairing.requester.withdrawn()
+                && let Some(confirmed) = confirmed
             {
-                close_if_forgotten(pairing, session, offered);
-                if session.observation() == observed && !pairing.requester.withdrawn() {
-                    offered.learned = Some(confirmed);
-                }
+                offered.learned = Some(confirmed);
             }
         }
     }
-    sync_offer(&pairing.requester, pairing.pair_id, offered);
+    sync_offer(&mut pairing.requester, pairing.pair_id, offered);
 }
 
 /// Holds an open session: runs every job that arrives, keeps the session
