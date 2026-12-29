@@ -36,12 +36,30 @@ fn installer_controls() -> Option<u32> {
 }
 
 /// A setup hint needs positive evidence that Windows Installer is idle.
-///
-/// A running resource manager alone can justify reconnecting an existing
-/// watcher, but cannot rule out an installer replacing the bindings.
 #[must_use]
 pub fn installer_idle() -> bool {
-    decide(None, installer_controls()) == Reconnect::Connect
+    installer() == Installer::Idle
+}
+
+/// Whether Windows Installer can be replacing the card bindings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Installer {
+    /// An execute sequence is in progress.
+    Active,
+    /// Windows reports no execute sequence.
+    Idle,
+    /// The caller could not establish the installer state.
+    Unknown,
+}
+
+/// Inspect MSI without opening PC/SC.
+#[must_use]
+pub fn installer() -> Installer {
+    match decide(None, installer_controls()) {
+        Reconnect::Connect => Installer::Idle,
+        Reconnect::Defer => Installer::Active,
+        Reconnect::Unconfirmed => Installer::Unknown,
+    }
 }
 
 // Microsoft Learn, "_MSIExecute Mutex": an executing installer accepts

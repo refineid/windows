@@ -27,9 +27,8 @@ use refineid_windows_credential_store::card_certificates::{
     AnswerToReset, CardCertificate, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName,
     ReaderReading, ReadersReading, SigningRead, remove_entries_of_absent_cards,
 };
-use refineid_windows_credential_store::card_reading::served_by_card_module;
-use refineid_windows_credential_store::card_service::Reconnect;
-use refineid_windows_driver_probe::RegistrationWatch;
+use refineid_windows_credential_store::card_service::{Installer, Reconnect, installer};
+use refineid_windows_driver_probe::{Registration, RegistrationWatch, card_module};
 
 /// How long the watcher waits before judging again after a pass that
 /// left the decision to a later one, unless a card arrives or leaves
@@ -259,7 +258,7 @@ fn on_arrival(
 ) -> Result<(), Interrupted> {
     let pause = route
         .and_then(|candidate| {
-            candidate.arrive(slot, || {
+            candidate.arrive(slot, |atr| {
                 let current = read_states(context)
                     .is_some_and(|(reading, _)| single_card(&reading) == Some(slot));
                 mark(if current {
@@ -267,7 +266,7 @@ fn on_arrival(
                 } else {
                     Stage::InsertionChanged
                 });
-                current
+                current && card_module(atr) == Registration::Installed
             })
         })
         .map_or(READING_INTERVAL, |remaining| remaining.min(RETRY_PAUSE));
@@ -381,7 +380,7 @@ fn wait_until(
 /// must still confirm the live document before anything is published.
 fn arrival(seen: &ReadersReading, current: &ReadersReading) -> Option<ReaderReading> {
     let candidate = newly_occupied(seen, current)?;
-    (served_by_card_module(candidate.card.as_ref()?) == Some(true)).then(|| candidate.clone())
+    (card_module(candidate.card.as_ref()?) == Registration::Installed).then(|| candidate.clone())
 }
 
 fn newly_occupied<'a>(
@@ -436,20 +435,31 @@ pub struct Bindings<'a> {
 }
 
 impl<'a> Bindings<'a> {
+    fn current(&self, snapshot: &'a ReadersReading, watch: Option<&RegistrationWatch>) -> bool {
+        watch.map_or_else(
+            // Restricted registry access must not turn a failed subscription
+            // into proof that the bindings used for discovery still hold.
+            || Self::read(snapshot, card_module) == *self,
+            RegistrationWatch::unchanged,
+        )
+    }
+
     pub(super) fn unread(&self, name: &ReaderName) -> bool {
         self.uncertain.contains(&name)
     }
 
     fn read(
         snapshot: &'a ReadersReading,
-        mut lookup: impl FnMut(&AnswerToReset) -> Option<bool>,
+        mut lookup: impl FnMut(&AnswerToReset) -> Registration,
     ) -> Self {
         let mut bindings = Self::default();
         for reader in snapshot.readers() {
             if let Some(atr @ AnswerToReset::Reported(response)) = &reader.card {
                 match (lookup(atr), reader.name.as_str()) {
-                    (Some(true), Some(name)) => bindings.registered.push((name, response)),
-                    (Some(false), _) => {}
+                    (Registration::Installed, Some(name)) => {
+                        bindings.registered.push((name, response));
+                    }
+                    (Registration::Missing, _) => {}
                     _ => bindings.uncertain.push(&reader.name),
                 }
             }
@@ -471,7 +481,7 @@ fn an_unreadable_provider_does_not_hide_another_slot() {
             })
             .into(),
     );
-    let mut answers = [None, Some(true)].into_iter();
+    let mut answers = [Registration::Unknown, Registration::Installed].into_iter();
     let bindings = Bindings::read(&slots, |_| answers.next().expect("two readers"));
     assert!(bindings.unread(&slots.readers()[0].name));
     assert!(!bindings.unread(&slots.readers()[1].name));
@@ -492,12 +502,8 @@ struct PcscReaders<'a> {
 
 impl<'a> PcscReaders<'a> {
     fn bindings_current(&self) -> bool {
-        self.registrations.as_ref().map_or_else(
-            // Restricted registry access must not turn a failed subscription
-            // into proof that the bindings used for discovery still hold.
-            || Bindings::read(self.snapshot, served_by_card_module) == self.bindings,
-            RegistrationWatch::unchanged,
-        )
+        self.bindings
+            .current(self.snapshot, self.registrations.as_ref())
     }
 
     fn discover(
@@ -507,13 +513,20 @@ impl<'a> PcscReaders<'a> {
     ) -> Option<Self> {
         let registrations = RegistrationWatch::observe();
         let mut discovery = LocalDocumentReader::new(PcscBackend);
-        let bindings = Bindings::read(snapshot, served_by_card_module);
+        let bindings = Bindings::read(snapshot, card_module);
         let registered = &bindings.registered;
         if !registered.is_empty() {
             mark(Stage::Discovery);
             discovery
                 .refresh_bundles(
-                    |id| registered.iter().any(|(name, _)| *name == id.as_str()),
+                    |id| {
+                        // Core calls this after its inventory, immediately before
+                        // opening each reader. Do not start a public selection
+                        // on evidence superseded during enumeration.
+                        registered.iter().any(|(name, _)| *name == id.as_str())
+                            && installer() != Installer::Active
+                            && bindings.current(snapshot, registrations.as_ref())
+                    },
                     |id, card| {
                         registered.iter().any(|(name, atr)| {
                             *name == id.as_str()

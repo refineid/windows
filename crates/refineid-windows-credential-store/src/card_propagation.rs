@@ -122,13 +122,13 @@ impl ReturningCard {
     /// A successful arrival allows a short pause, bounded by the current
     /// leaf and issuer lifetimes. Failure falls through to reconciliation.
     #[must_use]
+    /// The callback must recheck both the insertion and its module binding.
     pub fn arrive(
         &self,
         slot: &crate::card_certificates::ReaderReading,
-        mut stable: impl FnMut() -> bool,
+        mut still_bound: impl FnMut(&crate::card_certificates::AnswerToReset) -> bool,
     ) -> Option<std::time::Duration> {
         use crate::card_cas::{CardCas, present_card_cas};
-        use crate::card_reading::served_by_card_module;
         let (Propagation::Running, pid) = service() else {
             return None;
         };
@@ -141,11 +141,7 @@ impl ReturningCard {
             return None;
         }
         mark(Stage::Confirmed);
-        let mut current = || {
-            stable()
-                && service() == (Propagation::Running, pid)
-                && served_by_card_module(&self.atr) == Some(true)
-        };
+        let mut current = || still_bound(&self.atr) && service() == (Propagation::Running, pid);
         let (cas, expires) = CardCas::revalidate(&self.authentication, &self.issuers)?;
         let store = CertStore::open_personal().ok()?;
         // A failed pass returns to full inventory. Only that reconciliation

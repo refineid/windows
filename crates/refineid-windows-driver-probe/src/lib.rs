@@ -10,6 +10,8 @@ use std::num::NonZeroUsize;
 
 #[cfg(windows)]
 use refineid_pcsc::{PcscBackend, ReaderBackend as _};
+#[cfg(windows)]
+use refineid_windows_credential_store::card_service::{Installer, installer};
 
 #[cfg(windows)]
 mod calais;
@@ -41,9 +43,11 @@ pub fn detect() -> LocalCardSupport {
 
     // An MSI can remove bindings before the scan and finish immediately
     // afterwards. Bracket the scan before offering setup or opening PC/SC.
-    let registration = probe_while_idle(installer_idle, calais::registration, || {
-        Reconnect::observe() == Reconnect::Connect
-    });
+    let registration = probe_while_idle(
+        installer_idle,
+        || calais::registration(None),
+        || Reconnect::observe() == Reconnect::Connect,
+    );
     support(registration, || {
         PcscBackend.enumerate().ok().map(|slots| slots.len())
     })
@@ -73,12 +77,66 @@ pub const fn detect() -> LocalCardSupport {
     LocalCardSupport::Unknown
 }
 
-#[cfg(any(windows, test))]
+/// A stable Calais observation. Only a confirmed miss permits cleanup.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Registration {
+pub enum Registration {
+    /// A matching card type names the `RefineID` module.
     Installed,
+    /// No matching registration.
     Missing,
+    /// The inventory changed, was unreadable or is being replaced.
     Unknown,
+}
+
+/// Inspect the registry without allowing Windows to probe an unregistered
+/// card. Core decides which card families can supply a local identity.
+#[cfg(windows)]
+#[must_use]
+pub fn card_module(
+    card: &refineid_windows_credential_store::card_certificates::AnswerToReset,
+) -> Registration {
+    use refineid_atr::fineid::{CardType, FineidCardModel};
+    use refineid_windows_credential_store::card_certificates::AnswerToReset;
+
+    let response = match card {
+        AnswerToReset::Reported(atr) => atr,
+        AnswerToReset::Missing => return Registration::Missing,
+        AnswerToReset::Malformed => return Registration::Unknown,
+    };
+    if !FineidCardModel::from_atr(response)
+        .is_ok_and(|model| model.card_type() != CardType::TravelDocument)
+    {
+        return Registration::Missing;
+    }
+    binding(|| calais::registration(Some(response)), installer)
+}
+
+// The scan itself is passive even if MSI starts after the first observation.
+// Restricted SCM access permits a proven binding, never a withdrawal.
+#[cfg(windows)]
+fn binding(
+    mut scan: impl FnMut() -> Registration,
+    mut observe: impl FnMut() -> Installer,
+) -> Registration {
+    let before = observe();
+    if before == Installer::Active {
+        return Registration::Unknown;
+    }
+    let first = scan();
+    let after = observe();
+    match (first, before, after) {
+        (_, _, Installer::Active) => Registration::Unknown,
+        (Registration::Installed, _, _) => Registration::Installed,
+        (Registration::Missing, Installer::Idle, Installer::Idle) => {
+            let confirmed = scan();
+            if observe() == Installer::Idle {
+                confirmed
+            } else {
+                Registration::Unknown
+            }
+        }
+        _ => Registration::Unknown,
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -100,6 +158,40 @@ fn support(
 #[cfg(test)]
 mod tests {
     use super::{LocalCardSupport, NonZeroUsize, Registration, probe_while_idle, support};
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_stable_miss_across_idle_observations_can_withdraw_a_card() {
+        use super::{
+            Installer::{Active, Idle, Unknown},
+            Registration::{Installed, Missing},
+            binding,
+        };
+        let deferred = Registration::Unknown;
+        for (states, results, expected) in [
+            (&[Active][..], &[][..], deferred),
+            (&[Idle, Active], &[Installed], deferred),
+            (&[Idle, Active], &[Missing], deferred),
+            (&[Idle, Idle, Active], &[Missing, Missing], deferred),
+            (&[Unknown, Unknown], &[Installed], Installed),
+            (&[Unknown, Idle], &[Missing], deferred),
+            (&[Idle, Unknown], &[Missing], deferred),
+            (&[Idle, Idle, Idle], &[Missing, deferred], deferred),
+            (&[Idle, Idle, Idle], &[Missing, Installed], Installed),
+            (&[Idle, Idle, Idle], &[Missing, Missing], Missing),
+        ] {
+            let mut observed = states.iter().copied();
+            let mut scans = results.iter().copied();
+            assert_eq!(
+                binding(
+                    || scans.next().expect("unexpected scan"),
+                    || observed.next().expect("unexpected observation")
+                ),
+                expected
+            );
+            assert!(scans.next().is_none());
+        }
+    }
 
     #[test]
     fn installation_overlapping_either_end_of_a_scan_suppresses_setup() {
