@@ -556,6 +556,7 @@ pub struct Session<Transport: FrameTransport> {
     transport_label: &'static str,
     end: Option<SessionEnd>,
     card: refineid_rapp::RequesterCard,
+    report_revision: u64,
     /// When, on the continuous clock, this session last recorded the card
     /// it hears present; `None` until it records the present status.
     sighted_at_ms: Option<u64>,
@@ -564,8 +565,23 @@ pub struct Session<Transport: FrameTransport> {
     open: Option<OpenSession>,
 }
 
+/// One uninterrupted report on one authenticated session. A later report
+/// with identical contents cannot restore an invalidated selection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Observation {
+    session: SessionId,
+    revision: u64,
+}
+
+impl core::fmt::Debug for Observation {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.write_str("Observation")
+    }
+}
+
 #[derive(Clone, Copy)]
 enum CardAdmission {
+    Observed(Observation),
     Ordinary,
     Document(Option<refineid_rapp::CertificateFingerprint>),
 }
@@ -577,7 +593,7 @@ impl CardAdmission {
         request: &OperationRequest,
     ) -> Option<refineid_rapp::CardBinding> {
         match self {
-            Self::Ordinary => card.begin(request),
+            Self::Ordinary | Self::Observed(_) => card.begin(request),
             Self::Document(expected) => {
                 if expected.is_some() && card.document_card() != expected {
                     return None;
@@ -589,6 +605,16 @@ impl CardAdmission {
 }
 
 impl<Transport: FrameTransport> Session<Transport> {
+    /// Select the current report, without any browser grace.
+    #[must_use]
+    pub fn observation(&self) -> Option<Observation> {
+        self.card_status()?;
+        self.end.is_none().then_some(Observation {
+            session: self.session_id,
+            revision: self.report_revision,
+        })
+    }
+
     /// What the custodian last said about its card on this session
     /// (`card.status`, section 8.4): `None` until it has said anything.
     #[must_use]
@@ -742,8 +768,17 @@ enum Event {
 /// quitting raises it, and once raised it stays raised. Suspension, sleep,
 /// network loss and the operating system ending the process are not
 /// withdrawal and raise nothing.
-#[derive(Clone, Debug, Default)]
-pub struct Withdrawal(Arc<WithdrawalShared>);
+#[derive(Clone, Default)]
+pub struct Withdrawal(
+    Arc<WithdrawalShared>,
+    Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+);
+
+impl core::fmt::Debug for Withdrawal {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.debug_struct("Withdrawal").finish_non_exhaustive()
+    }
+}
 
 /// What the clones of one [`Withdrawal`] share.
 #[derive(Debug, Default)]
@@ -794,7 +829,21 @@ impl Withdrawal {
     /// Whether the requester withdrew.
     #[must_use]
     pub fn is_raised(&self) -> bool {
+        if self.state().raised {
+            return true;
+        }
+        // Never hold the session lock across a platform observation.
+        if self.1.as_ref().is_some_and(|available| !available()) {
+            self.raise();
+        }
         self.state().raised
+    }
+
+    /// Use the same terminal service withdrawal for an operation that
+    /// outlives its source. Once lost, a fresh scope is required.
+    #[must_use]
+    pub fn while_available(available: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::default(), Some(Arc::new(available)))
     }
 
     /// Counts a session as open until the returned place is dropped.
@@ -1453,6 +1502,7 @@ impl<Store: PairingStore> Requester<Store> {
             transport_label,
             end: None,
             card: refineid_rapp::RequesterCard::default(),
+            report_revision: 0,
             sighted_at_ms: None,
             open: self.withdrawal.as_ref().map(Withdrawal::session_opened),
         };
@@ -1651,6 +1701,30 @@ impl<Store: PairingStore> Requester<Store> {
         )
     }
 
+    /// Execute only while the exact selection the caller used still stands.
+    /// Drain queued changes before dispatch and check continuity again before
+    /// releasing the result to the requesting workflow.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same admission errors as [`Self::execute`].
+    pub fn execute_selected(
+        &mut self,
+        session: &mut Session<impl FrameTransport>,
+        selection: Observation,
+        operation: &CardOperation,
+        expires_after_ms: u64,
+        observe: &mut dyn FnMut(ProgressEvent),
+    ) -> Result<OperationOutcome, AdmissionError> {
+        self.execute_admitted(
+            session,
+            operation,
+            expires_after_ms,
+            observe,
+            CardAdmission::Observed(selection),
+        )
+    }
+
     fn execute_admitted<Transport: FrameTransport>(
         &mut self,
         session: &mut Session<Transport>,
@@ -1700,7 +1774,15 @@ impl<Store: PairingStore> Requester<Store> {
             return Err(AdmissionError::ProfileNotGranted);
         }
         let travel = matches!(operation, CardOperation::ReadTravelDocument(_));
-        if (profile == ProfileName::DocumentSigning || travel) && !self.refresh_card_status(session)
+        if (profile == ProfileName::DocumentSigning
+            || travel
+            || matches!(admit, CardAdmission::Observed(_)))
+            && !self.refresh_card_status(session)
+        {
+            return Ok(OperationOutcome::Lost);
+        }
+        if let CardAdmission::Observed(selection) = admit
+            && session.observation() != Some(selection)
         {
             return Ok(OperationOutcome::Lost);
         }
@@ -1772,7 +1854,8 @@ impl<Store: PairingStore> Requester<Store> {
             match next {
                 Event::Finished(id, outcome) if id == operation_id => {
                     if matches!(outcome, OperationOutcome::Completed(_))
-                        && !session.card.complete(binding)
+                        && (!session.card.complete(binding)
+                            || matches!(admit, CardAdmission::Observed(selection) if session.observation() != Some(selection) || self.withdrawn()))
                     {
                         return Ok(OperationOutcome::Lost);
                     }
@@ -2073,6 +2156,11 @@ fn dispatch<Transport: FrameTransport>(
     Dispatched::Event(
         match session.operations.receive(current_time_ms(), message) {
             Ok(RequesterDispatch::CardStatus(status)) => {
+                if session.card_status() != Some(status) {
+                    // A report occupies at least one authenticated envelope, so the
+                    // session sequence bound also bounds the revision counter.
+                    session.report_revision += 1;
+                }
                 session.card.report(status);
                 session.sighted_at_ms = None;
                 Event::Idle

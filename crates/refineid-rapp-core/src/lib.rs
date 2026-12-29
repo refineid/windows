@@ -12,6 +12,7 @@
 
 pub mod clock;
 pub mod engine;
+pub mod identity;
 pub mod ids;
 pub mod message;
 pub mod name;

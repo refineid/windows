@@ -15,26 +15,24 @@ use refineid_agent_pipe::{
     requester_context,
 };
 use refineid_card_ops::document::SessionCertificate;
-use refineid_cms::x509::OwnedCert;
 use refineid_rapp::{RequesterSessionEnd, RoutingKey};
 use refineid_rapp_ble::reach::{ReachError, reach_session};
 use refineid_rapp_core::clock::unix_time_ms;
 use refineid_rapp_core::engine::{
-    OperationOutcome, Requester, RequesterConfig, Session, SessionError, Withdrawal,
+    Observation, OperationOutcome, Requester, RequesterConfig, Session, SessionError, Withdrawal,
     stored_peer_label,
 };
+use refineid_rapp_core::identity::{ConfirmedIdentity, ReportedCard};
 use refineid_rapp_core::ids::PairId;
-use refineid_rapp_core::message::{
-    CardPresence, CardStatusMessage, CertificateFingerprint, CloseReason, ResultError,
-};
-use refineid_rapp_core::operations::{CardOperation, CardOperationResult, CertificateKind};
-use refineid_rapp_core::store::{PairingRecord, PairingStore, offer_stands};
+use refineid_rapp_core::message::{CloseReason, ResultError};
+use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
+use refineid_rapp_core::store::{PairingRecord, PairingStore};
 use refineid_rapp_core::stream::{DialCause, StreamError, dial_session};
 use refineid_rapp_core::transport::FrameTransport;
 use refineid_windows_credential_store::card_cas::present_phone_cas;
 use refineid_windows_credential_store::phone_issuers::PhoneIssuers;
 use refineid_windows_credential_store::{
-    ProtectedPairingStore, install_browser_certificate, remove_browser_certificates,
+    BrowserLink, ProtectedPairingStore, install_browser_certificate, remove_browser_certificates,
 };
 
 use crate::offer_gate::OfferGate;
@@ -53,18 +51,37 @@ const PIPE_PAUSE: Duration = Duration::from_secs(1);
 const STORE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 /// The operation lifetime sent on the wire, in milliseconds.
 const OPERATION_LIFETIME_MS: u64 = OPERATION_LIFETIME.as_secs() * 1_000;
-/// How long a fresh session waits for the phone's first card report before
-/// a waiting request runs (RAPP v26.11.8 section 8.4 item 1): the phone
-/// sends it right after `session.ready`.
-const FIRST_CARD_REPORT_WAIT: Duration = Duration::from_secs(5);
 /// How long a quitting agent waits for its `service_withdrawn` closes to be
 /// written before it exits (RAPP v26.11.8 section 4.5 item 8).
 const QUIT_WITHDRAWAL_BOUND: Duration =
     Duration::from_millis(refineid_rapp::QUIT_WITHDRAWAL_BOUND_MS);
 
-/// The gate every change to the browsers' offer passes through, closed by
-/// the agent's quit.
-static OFFER_GATE: OfferGate = OfferGate::new();
+/// Only the agent writes browser entries. All PC/SC, session and installer
+/// transitions use this gate. A reader change wakes even an idle retry.
+static OFFER_GATE: std::sync::LazyLock<OfferGate> = std::sync::LazyLock::new(OfferGate::new);
+static WAKE: std::sync::OnceLock<Sender<Work>> = std::sync::OnceLock::new();
+
+pub fn readers(inventory: Option<&[refineid_pcsc::ReaderInfo]>) {
+    if OFFER_GATE.observe(inventory, remove_offer)
+        && let Some(sender) = WAKE.get()
+    {
+        let _ = sender.send(Work::ReadersChanged);
+    }
+}
+
+enum Work {
+    ReadersChanged,
+    Sign(Job),
+}
+
+impl Work {
+    fn job(self) -> Option<Job> {
+        match self {
+            Self::Sign(job) => Some(job),
+            Self::ReadersChanged => None,
+        }
+    }
+}
 
 /// A signature request waiting for the phone, and since when.
 struct Waiting {
@@ -81,43 +98,18 @@ impl Waiting {
     }
 }
 
-/// The certificate the agent has offered to browsers: which pairing's, and
-/// which card's.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Offered {
-    pair_id: PairId,
-    card: CertificateFingerprint,
-}
-
-/// The card's authentication certificate as the phone last answered it on a
-/// session, held in memory only: no store keeps it (refineid-core
-/// `doc/security/certificate-custody.md`).
-struct Learned {
-    pair_id: PairId,
-    certificate: OwnedCert,
-    fingerprint: CertificateFingerprint,
-}
-
-/// What the agent offers browsers, and the certificate it learned.
+/// The agent is the single publisher. A confirmed leaf may outlive a
+/// session for enumeration, but cannot authorize signing.
 #[derive(Default)]
 struct Offer {
-    /// The certificate installed in the personal store, if any.
-    offered: Option<Offered>,
-    /// The certificate read on the latest session, while its offer may
-    /// stand.
-    learned: Option<Learned>,
+    learned: Option<ConfirmedIdentity>,
     issuers: PhoneIssuers,
-    published: Option<SessionCertificate>,
-}
-
-impl Offer {
-    const fn is_offered(&self) -> bool {
-        self.offered.is_some()
-    }
+    published: Option<(ReportedCard, SessionCertificate)>,
 }
 
 /// One signature request on its way from the pipe to the session.
 struct Job {
+    permit: Withdrawal,
     request: SignRequest,
     /// The asking party the operation context carries (W-R-10).
     requester: String,
@@ -183,17 +175,17 @@ pub fn run(start: Start) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let withdrawal = Withdrawal::new();
-    let quitting = withdrawal.clone();
     if console::attach()
-        && let Err(code) = console::on_quit(move || quit(&quitting))
+        && let Err(code) = console::on_quit(quit)
     {
         refineid_dev_errors::report!(Agent, "quit not handled", status code);
     }
-    thread::spawn(cards::watch);
+    // Purge an earlier agent's entries before accepting any inventory.
+    OFFER_GATE.change(remove_offer);
     let (jobs, inbox) = channel();
-    let phone = withdrawal.clone();
-    thread::spawn(move || serve_phone(&inbox, &phone));
+    let _ = WAKE.set(jobs.clone());
+    thread::spawn(cards::watch);
+    thread::spawn(move || serve_phone(&inbox));
     let computer = computer_name();
     loop {
         let mut client = match server.accept() {
@@ -209,7 +201,7 @@ pub fn run(start: Start) -> ExitCode {
         // A replacement queues behind an active request. Keep the sole
         // pipe instance occupied until withdrawal completes.
         if client.accept_handoff() {
-            quit(&withdrawal);
+            quit();
             return ExitCode::SUCCESS;
         }
         let program = program_label(&client.identity().image);
@@ -240,14 +232,18 @@ pub fn run(start: Start) -> ExitCode {
 }
 
 /// Hands one request to the phone's thread and waits for its answer.
-fn relay(jobs: &Sender<Job>, request: SignRequest, requester: String) -> SignAnswer {
+fn relay(jobs: &Sender<Work>, request: SignRequest, requester: String) -> SignAnswer {
+    let Some(permit) = OFFER_GATE.permission() else {
+        return SignAnswer::NoPhone;
+    };
     let (reply, answered) = channel();
     let job = Job {
+        permit,
         request,
         requester,
         reply,
     };
-    if jobs.send(job).is_err() {
+    if jobs.send(Work::Sign(job)).is_err() {
         return SignAnswer::Failed;
     }
     match answered.recv_timeout(SIGNATURE_DEADLINE) {
@@ -267,17 +263,13 @@ struct Pairing {
     key: RoutingKey,
 }
 
-/// The user quit the agent (RAPP v26.11.2 section 4.5 item 8): each open
-/// session gets the `service_withdrawn` close, written within the quit
-/// bound or dropped, and the offer to browsers goes, as nothing serves it
-/// after (section 8.4 item 3): the offer's gate closes, so the removal runs
-/// after any install under way and no install follows it. The pairing
-/// stays.
-fn quit(withdrawal: &Withdrawal) {
-    if !withdrawal.raise_and_wait(QUIT_WITHDRAWAL_BOUND) {
+/// Freeze publication before waiting for a bounded service-withdrawn close.
+fn quit() {
+    if let Some(withdrawal) = OFFER_GATE.close(remove_offer)
+        && !withdrawal.raise_and_wait(QUIT_WITHDRAWAL_BOUND)
+    {
         refineid_dev_errors::report!(Agent, "withdrawal not delivered", "the quit bound passed");
     }
-    OFFER_GATE.close(remove_offer);
 }
 
 fn requester_over(store: ProtectedPairingStore, withdrawal: &Withdrawal) -> AgentRequester {
@@ -297,85 +289,75 @@ fn load_requester(withdrawal: &Withdrawal) -> Option<AgentRequester> {
     Some(requester_over(store, withdrawal))
 }
 
-/// The usable pairing's identifier and routing key, with the requester it
-/// was read from.
-fn load_pairing(
-    requester: AgentRequester,
-    offered: &mut Offer,
-) -> (AgentRequester, Option<(PairId, RoutingKey)>) {
-    let usable = requester.store().usable_pairing().and_then(|record| {
-        let pair_id = record.pair_id();
-        let key = RoutingKey::derive(record.pair_record()?).ok()?;
-        Some((pair_id, key))
-    });
-    let Some((pair_id, key)) = usable else {
-        return (requester, None);
-    };
-    sync_offer(&requester, pair_id, offered);
-    (requester, Some((pair_id, key)))
+/// Use only the current serving record.
+fn load_pairing(withdrawal: &Withdrawal) -> Option<Pairing> {
+    let requester = load_requester(withdrawal)?;
+    let record = requester.store().usable_pairing()?;
+    let pair_id = record.pair_id();
+    let key = RoutingKey::derive(record.serving_record()?).ok()?;
+    Some(Pairing {
+        requester,
+        pair_id,
+        key,
+    })
 }
 
-/// W-R-8: brings the browsers' offer in line with the certificate the
-/// pairing's identity is offered on now (RAPP v26.11.2 section 8.4 item
-/// 3). The offer stands before and between sessions on a certificate whose
-/// card a session heard present within the grace, and goes at once when the
-/// pairing is forgotten or revoked or a session hears another card; another
-/// card's certificate is withdrawn before this one is installed, as
-/// installing adds a certificate beside it. Once the agent withdrew, the
-/// offer is left to its quit, which withdraws it; an install that passed
-/// this check runs through the offer's gate, so the quit removes it after.
+/// Reconcile the pairing's browser identity against its bounded sighting.
+/// A collision is not a successful link. Issuers follow only a linked leaf.
 fn sync_offer(requester: &AgentRequester, pair_id: PairId, offered: &mut Offer) {
     if requester.withdrawn() {
         return;
     }
-    let standing = offered.learned.as_ref().filter(|learned| {
-        learned.pair_id == pair_id
-            && offer_stands(
-                requester.store(),
-                pair_id,
-                &learned.certificate,
-                unix_time_ms(),
-            )
-    });
-    let Some(learned) = standing else {
-        // The phone is gone past the grace, or the pairing or the card
-        // changed: nothing of the certificate is kept.
-        if offered.is_offered() || offered.learned.is_some() {
+    let Some(learned) = offered.learned.as_ref().filter(|identity| {
+        identity.report().pair() == pair_id && identity.stands(requester.store(), unix_time_ms())
+    }) else {
+        if offered.published.is_some() || offered.learned.is_some() {
             withdraw_certificates(offered);
         }
         return;
     };
-    let certificate = learned.certificate.clone();
-    let wanted = Offered {
-        pair_id,
-        card: learned.fingerprint,
-    };
-    if offered.is_offered() && offered.offered != Some(wanted) {
+    let wanted = learned.report();
+    let certificate = learned.certificate();
+    if offered
+        .published
+        .as_ref()
+        .is_some_and(|(previous, _)| *previous != wanted)
+    {
         OFFER_GATE.change(remove_offer);
-        offered.offered = None;
         offered.published = None;
     }
     let linked = offered.issuers.resolve(certificate.clone());
-    if offered.offered == Some(wanted) && offered.published.as_ref() == Some(&linked) {
+    if offered
+        .published
+        .as_ref()
+        .is_some_and(|(_, published)| published == &linked)
+    {
         return;
     }
-    let needs_leaf = offered.offered != Some(wanted);
-    match OFFER_GATE.change(|| {
-        let result = present_phone_cas(Some(&linked));
-        if needs_leaf && let Err(error) = install_browser_certificate(&certificate, pair_id) {
-            let _ = present_phone_cas(None);
-            return Err(error);
+    let result = OFFER_GATE.change(|| {
+        if requester.withdrawn() {
+            return Ok(BrowserLink::Occupied);
         }
-        result
-    }) {
-        Some(Ok(())) => {
-            offered.offered = Some(wanted);
-            offered.published = Some(linked);
+        let link = install_browser_certificate(certificate, pair_id)?;
+        if link == BrowserLink::Linked {
+            present_phone_cas(Some(&linked))?;
         }
+        Ok::<_, refineid_windows_credential_store::CredentialStoreError>(link)
+    });
+    match result {
+        Some(Ok(BrowserLink::Linked)) => offered.published = Some((wanted, linked)),
+        Some(Ok(BrowserLink::Occupied)) => {
+            // Local cleanup may still be removing its own key. Retry only
+            // while this live session still confirms the same leaf.
+            if offered.published.take().is_some() {
+                OFFER_GATE.change(remove_offer);
+            }
+        }
+        None => *offered = Offer::default(),
         Some(Err(error)) => {
             refineid_dev_errors::report!(Agent, "certificate not offered to browsers", error);
+            withdraw_certificates(offered);
         }
-        None => {}
     }
 }
 
@@ -387,7 +369,7 @@ fn until_offer_lapses(
     pair_id: PairId,
     offered: &Offer,
 ) -> Option<Duration> {
-    offered.offered?;
+    offered.published.as_ref()?;
     let lapses_at = requester
         .store()
         .card_sighting(pair_id)?
@@ -418,46 +400,44 @@ fn remove_offer() {
     }
 }
 
-/// The session thread: keeps the phone's session and runs every job until
-/// the agent withdraws (RAPP v26.11.2 section 4.5 item 8).
-fn serve_phone(inbox: &Receiver<Job>, withdrawal: &Withdrawal) {
-    // W-R-8: certificates offered by an earlier run are purged first.
+/// Start every clear interval with a fresh session and no cached offer.
+/// While suspended the thread waits for reader events, without dialing.
+fn serve_phone(inbox: &Receiver<Work>) {
+    loop {
+        if let Some(permit) = OFFER_GATE.permission() {
+            serve_available(inbox, &permit);
+            if !permit.is_raised() {
+                return;
+            }
+        } else {
+            match inbox.recv() {
+                Ok(Work::ReadersChanged) => {}
+                Ok(Work::Sign(job)) => job.answer(SignAnswer::NoPhone),
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+fn serve_available(inbox: &Receiver<Work>, withdrawal: &Withdrawal) {
     let mut offered = Offer::default();
-    withdraw_certificates(&mut offered);
     let mut pending: Option<Waiting> = None;
     while !withdrawal.is_raised() {
-        let Some(requester) = load_requester(withdrawal) else {
-            if let Some(waiting) = pending.take() {
-                waiting.job.answer(SignAnswer::Failed);
-            }
-            match inbox.recv_timeout(STORE_PAUSE) {
-                Ok(job) => job.answer(SignAnswer::Failed),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-            continue;
-        };
-        let (requester, usable) = load_pairing(requester, &mut offered);
-        let Some((pair_id, key)) = usable else {
-            // W-R-8: no usable pairing, so nothing stays offered.
-            if offered.is_offered() || offered.learned.is_some() {
+        let Some(mut pairing) = load_pairing(withdrawal) else {
+            if offered.learned.is_some() {
                 withdraw_certificates(&mut offered);
             }
             if let Some(waiting) = pending.take() {
                 waiting.job.answer(SignAnswer::Failed);
             }
             match inbox.recv_timeout(STORE_PAUSE) {
-                Ok(job) => job.answer(SignAnswer::Failed),
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Work::Sign(job)) => job.answer(SignAnswer::Failed),
+                Ok(Work::ReadersChanged) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             continue;
         };
-        let mut pairing = Pairing {
-            requester,
-            pair_id,
-            key,
-        };
+        sync_offer(&pairing.requester, pairing.pair_id, &mut offered);
         // A waiting request searches for what is left of its window; no
         // search outlasts the standing offer, which is judged again after.
         let until_lapse = until_offer_lapses(&pairing.requester, pairing.pair_id, &offered);
@@ -483,7 +463,7 @@ fn serve_phone(inbox: &Receiver<Job>, withdrawal: &Withdrawal) {
         ) {
             Ok(true) => {}
             Ok(false) => return,
-            Err(_) if pairing.requester.withdrawn() => break,
+            Err(_) if pairing.requester.withdrawn() => {}
             Err(error) => {
                 if matches!(
                     after_failed_search(&error, &pairing, &mut offered, &mut pending, inbox),
@@ -492,6 +472,12 @@ fn serve_phone(inbox: &Receiver<Job>, withdrawal: &Withdrawal) {
                     return;
                 }
             }
+        }
+        if withdrawal.is_raised() {
+            pairing
+                .requester
+                .store_mut()
+                .drop_card_sighting(pairing.pair_id);
         }
     }
 }
@@ -511,10 +497,10 @@ fn reach_and_serve(
     cause: DialCause,
     offered: &mut Offer,
     pending: &mut Option<Waiting>,
-    inbox: &Receiver<Job>,
+    inbox: &Receiver<Work>,
 ) -> Result<bool, ReachError> {
     let started = Instant::now();
-    if budget.is_zero() {
+    if budget.is_zero() || pairing.requester.withdrawn() {
         return Err(ReachError::NotReached);
     }
     let record = pairing
@@ -534,7 +520,7 @@ fn reach_and_serve(
         }
         Err(StreamError::Unreachable | StreamError::NotDue) => {
             let remaining = budget.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
+            if remaining.is_zero() || pairing.requester.withdrawn() {
                 return Err(ReachError::NotReached);
             }
             let session = reach_session(
@@ -562,11 +548,12 @@ fn serve_session(
     mut session: Session<impl FrameTransport>,
     offered: &mut Offer,
     pending: &mut Option<Waiting>,
-    inbox: &Receiver<Job>,
+    inbox: &Receiver<Work>,
 ) -> bool {
     // A waiting request runs only once the phone has said which card it
     // holds and the offer follows it (RAPP v26.11.2 section 8.4).
-    await_card_report(pairing, &mut session);
+    let _ = pairing.requester.await_card_report(&mut session);
+    close_if_forgotten(pairing, &mut session, offered);
     let mut card_checked = None;
     follow_card(pairing, &mut session, offered, &mut card_checked);
     if let Some(waiting) = pending.take() {
@@ -608,7 +595,7 @@ fn after_failed_search(
     pairing: &Pairing,
     offered: &mut Offer,
     pending: &mut Option<Waiting>,
-    inbox: &Receiver<Job>,
+    inbox: &Receiver<Work>,
 ) -> AfterSearch {
     if matches!(
         error,
@@ -617,7 +604,11 @@ fn after_failed_search(
         withdraw_certificates(offered);
     }
     if pending.is_none() {
-        *pending = inbox.try_recv().ok().map(Waiting::from_now);
+        *pending = inbox
+            .try_recv()
+            .ok()
+            .and_then(Work::job)
+            .map(Waiting::from_now);
     }
     let search_over = !matches!(error, ReachError::NotReached);
     match pending.take() {
@@ -628,7 +619,7 @@ fn after_failed_search(
         Some(waiting) => {
             // Every request that arrived during the search waited for it.
             let peer = stored_peer_label(pairing.requester.store(), pairing.pair_id);
-            for job in core::iter::once(waiting.job).chain(inbox.try_iter()) {
+            for job in core::iter::once(waiting.job).chain(inbox.try_iter().filter_map(Work::job)) {
                 refineid_dev_errors::report!(
                     Agent,
                     "no phone for a signature request",
@@ -643,53 +634,42 @@ fn after_failed_search(
     }
     let until_lapse = until_offer_lapses(&pairing.requester, pairing.pair_id, offered);
     match inbox.recv_timeout(bounded_by_offer(SEARCH_PAUSE, until_lapse)) {
-        Ok(job) => *pending = Some(Waiting::from_now(job)),
+        Ok(work) => *pending = work.job().map(Waiting::from_now),
         Err(RecvTimeoutError::Timeout) => {}
         Err(RecvTimeoutError::Disconnected) => return AfterSearch::Stop,
     }
     AfterSearch::Again
 }
 
-/// Keeps a fresh session alive until the phone's first card report
-/// arrives, the session ends, or [`FIRST_CARD_REPORT_WAIT`] passes.
-fn await_card_report(pairing: &mut Pairing, session: &mut Session<impl FrameTransport>) {
-    let waiting = Instant::now();
-    while session.end().is_none()
-        && session.card_status().is_none()
-        && waiting.elapsed() < FIRST_CARD_REPORT_WAIT
-    {
-        // An ended session is noticed by the loop.
-        let _ = pairing.requester.keep_alive(session);
-    }
-}
-
-/// Follows the card the session reports (RAPP v26.11.2 section 8.4): the
-/// certificate of the card the phone reports is read on every session, as
-/// no store keeps it; a card that is not the one learned before has the
-/// earlier offer withdrawn at once, and the offer is then brought in line
-/// with what the session heard.
+/// A changed report invalidates the last card immediately, even when
+/// reading its replacement fails. Absence alone permits browser grace.
 fn follow_card(
     pairing: &mut Pairing,
     session: &mut Session<impl FrameTransport>,
     offered: &mut Offer,
-    card_checked: &mut Option<CertificateFingerprint>,
+    card_checked: &mut Option<Observation>,
 ) {
-    let Some(CardStatusMessage {
-        card: CardPresence::Present(fingerprint, _),
-        ..
-    }) = session.card_status()
-    else {
-        *card_checked = None;
-        sync_offer(&pairing.requester, pairing.pair_id, offered);
-        return;
-    };
-    if *card_checked != Some(fingerprint) {
-        *card_checked = Some(fingerprint);
-        // The session recorded the card it hears, so another card's offer
-        // goes before this one's certificate is read.
-        sync_offer(&pairing.requester, pairing.pair_id, offered);
-        if let Some(observation) = learn_certificate(pairing, session, fingerprint) {
-            offered.learned = Some(observation);
+    let report = ReportedCard::current(session);
+    let observed = session.observation();
+    if observed != *card_checked {
+        *card_checked = observed;
+        if let Some(current) = report {
+            if offered
+                .learned
+                .as_ref()
+                .is_some_and(|identity| identity.report() != current)
+            {
+                withdraw_certificates(offered);
+            }
+            if let Some(confirmed) = pairing
+                .requester
+                .confirm_authentication(session, OPERATION_LIFETIME_MS)
+            {
+                close_if_forgotten(pairing, session, offered);
+                if session.observation() == observed && !pairing.requester.withdrawn() {
+                    offered.learned = Some(confirmed);
+                }
+            }
         }
     }
     sync_offer(&pairing.requester, pairing.pair_id, offered);
@@ -706,13 +686,20 @@ fn hold_session(
     pairing: &mut Pairing,
     session: &mut Session<impl FrameTransport>,
     offered: &mut Offer,
-    inbox: &Receiver<Job>,
-    mut card_checked: Option<CertificateFingerprint>,
+    inbox: &Receiver<Work>,
+    mut card_checked: Option<Observation>,
 ) -> bool {
     let mut store_checked = Instant::now();
     while session.end().is_none() {
         match inbox.try_recv() {
-            Ok(job) => {
+            Ok(Work::ReadersChanged) => {
+                if pairing.requester.withdrawn() {
+                    pairing
+                        .requester
+                        .disconnect(session, CloseReason::ServiceWithdrawn);
+                }
+            }
+            Ok(Work::Sign(job)) => {
                 // A pairing the user forgot meanwhile signs nothing (RAPP
                 // v26.11.8 section 4.6).
                 store_checked = Instant::now();
@@ -734,8 +721,15 @@ fn hold_session(
                 return false;
             }
         }
-        if store_checked.elapsed() >= STORE_CHECK_INTERVAL {
+        if pairing.requester.store().pairing_changed()
+            || store_checked.elapsed() >= STORE_CHECK_INTERVAL
+        {
             store_checked = Instant::now();
+            // The refresh boundary doubles as a retry after a transient read
+            // failure. Never start overlapping requests or spin on refusal.
+            if offered.learned.is_none() {
+                card_checked = None;
+            }
             close_if_forgotten(pairing, session, offered);
         }
         follow_card(pairing, session, offered, &mut card_checked);
@@ -743,83 +737,30 @@ fn hold_session(
     true
 }
 
-/// Closes the session when its pairing no longer serves: one the user
-/// removed gets a best-effort `pairing_revoked` close now (RAPP v26.11.8
-/// section 4.6); one already revoked by the phone is closed normally. A
-/// store that cannot be read changes nothing.
+/// Refresh before use as well as during idle sessions.
 fn close_if_forgotten(
     pairing: &mut Pairing,
     session: &mut Session<impl FrameTransport>,
     offered: &mut Offer,
 ) {
-    if pairing.requester.store_mut().refresh().is_err() {
-        return;
-    }
-    let record = pairing.requester.store().get(pairing.pair_id).ok();
-    if record.is_some_and(PairingRecord::serves) {
-        return;
-    }
-    if record.is_none() {
-        if let Err(error) = pairing.requester.forget_pairing_in_session(session) {
-            refineid_dev_errors::report!(Agent, "forgotten pairing not recorded", error);
-        }
-    } else {
-        pairing
-            .requester
-            .disconnect(session, CloseReason::UserDisconnect);
-    }
-    withdraw_certificates(offered);
-}
-
-/// Reads the authentication certificate on the session; `None` unless it is
-/// the certificate of the card whose fingerprint the session reports.
-fn learn_certificate(
-    pairing: &mut Pairing,
-    session: &mut Session<impl FrameTransport>,
-    fingerprint: CertificateFingerprint,
-) -> Option<Learned> {
-    let operation = CardOperation::ReadCertificate {
-        kind: CertificateKind::Authentication,
-    };
-    let der = match pairing
-        .requester
-        .execute(session, &operation, OPERATION_LIFETIME_MS)
+    if refineid_windows_credential_store::routing::check_session(&mut pairing.requester, session)
+        .is_err()
     {
-        Ok(OperationOutcome::Completed(CardOperationResult::Certificate(der))) => der,
-        Ok(OperationOutcome::Completed(_)) => {
-            refineid_dev_errors::report!(Agent, "certificate not read", "another result came");
-            return None;
-        }
-        // The engine reports an operation that ended without its result,
-        // and one it did not admit.
-        Ok(_) | Err(_) => return None,
-    };
-    if CertificateFingerprint::of_certificate(&der) != fingerprint {
-        refineid_dev_errors::report!(Agent, "certificate not read", "another card's came");
-        return None;
+        withdraw_certificates(offered);
     }
-    let Ok(certificate) = OwnedCert::from_der(&der) else {
-        refineid_dev_errors::report!(Agent, "certificate not read", "it does not parse");
-        return None;
-    };
-    Some(Learned {
-        pair_id: pairing.pair_id,
-        certificate,
-        fingerprint,
-    })
 }
 
 /// Runs one job as a `browser_authenticate` and answers it.
 fn sign(pairing: &mut Pairing, session: &mut Session<impl FrameTransport>, job: Job) {
-    let Some(CardStatusMessage {
-        card: CardPresence::Present(card, _),
-        ..
-    }) = session.card_status()
+    let (Some(card), Some(selected)) = (ReportedCard::current(session), session.observation())
     else {
         job.answer(SignAnswer::NoPhone);
         return;
     };
-    if !job.request.targets(pairing.pair_id, card) {
+    if job.permit.is_raised()
+        || !job.request.targets(card.pair(), card.fingerprint())
+        || pairing.requester.withdrawn()
+    {
         job.answer(SignAnswer::Failed);
         return;
     }
@@ -832,9 +773,22 @@ fn sign(pairing: &mut Pairing, session: &mut Session<impl FrameTransport>, job: 
     // The engine reports a request it did not admit.
     let answer = pairing
         .requester
-        .execute(session, &operation, OPERATION_LIFETIME_MS)
+        .execute_selected(
+            session,
+            selected,
+            &operation,
+            OPERATION_LIFETIME_MS,
+            &mut |_| {},
+        )
         .map_or(SignAnswer::Failed, answer_for);
-    job.answer(answer);
+    if refineid_windows_credential_store::routing::check_session(&mut pairing.requester, session)
+        .is_err()
+        || ReportedCard::current(session) != Some(card)
+    {
+        job.answer(SignAnswer::Lost);
+    } else {
+        job.answer(answer);
+    }
 }
 
 /// The pipe answer for an operation's outcome.

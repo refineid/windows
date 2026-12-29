@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use refineid_doc_sign::remote::{PhoneDocumentOutcome, PhoneRefusal, PhoneSignOptions};
 use refineid_doc_sign::service::SignErrorKind;
-use refineid_pcsc::{PcscBackend, ReaderBackend as _};
 use refineid_rapp::CertificateFingerprint;
 use refineid_rapp_core::engine::{
     AdmissionError, OperationOutcome, Requester, RequesterConfig, Session, SessionError,
@@ -33,6 +32,7 @@ use refineid_rapp_core::store::{PairingRecord, PairingStore as _};
 use refineid_rapp_core::stream::{DialCause, StreamError, dial_session};
 use refineid_rapp_core::transport::TcpFrameTransport;
 use refineid_rapp_requester::phone_sign::{PhoneLink, refusal_of_result, sign_with_link};
+use refineid_windows_credential_store::routing::{check_session, phone_available, phone_window};
 use refineid_windows_credential_store::{CredentialStoreError, ProtectedPairingStore};
 
 /// One DNS-SD browse for the phone's session service, as the `WinUI`
@@ -107,9 +107,7 @@ pub const fn choose_source(card_in_reader: bool, signing_phone: Option<PairId>) 
 /// service that cannot be reached holds none.
 #[must_use]
 pub fn card_in_a_reader() -> bool {
-    PcscBackend
-        .enumerate()
-        .is_ok_and(|readers| readers.iter().any(|reader| reader.card_present))
+    !phone_available()
 }
 
 /// The paired phone that signs documents, as the pairing store records
@@ -191,7 +189,8 @@ impl PairedPhoneLink {
     pub fn open(pair_id: PairId) -> Result<Self, PhoneLinkError> {
         let store = ProtectedPairingStore::load().map_err(PhoneLinkError::Store)?;
         Ok(Self {
-            requester: Requester::new(RequesterConfig::this_computer(), store),
+            requester: Requester::new(RequesterConfig::this_computer(), store)
+                .following(phone_window(|| false)),
             pair_id,
             displayed: None,
             session: None,
@@ -201,12 +200,15 @@ impl PairedPhoneLink {
     /// The session, dialled and opened on first use.
     fn session(&mut self) -> Result<&mut Session<TcpFrameTransport>, PhoneLinkError> {
         if self.session.is_none() {
+            if self.requester.withdrawn() {
+                return Err(PhoneLinkError::Session(SessionError::Withdrawn));
+            }
             let keys = self
                 .requester
                 .store()
                 .get(self.pair_id)
                 .ok()
-                .and_then(PairingRecord::pair_record)
+                .and_then(PairingRecord::serving_record)
                 .ok_or(PhoneLinkError::NotPaired)?;
             let transport =
                 dial_session(keys, &[], SESSION_BROWSE_WINDOW, DialCause::ConsumerRequest)
@@ -235,6 +237,8 @@ impl PhoneLink for PairedPhoneLink {
         let Some(session) = self.session.as_mut() else {
             return Err(PhoneLinkError::Session(SessionError::EngineFault));
         };
+        check_session(&mut self.requester, session)
+            .map_err(|_| PhoneLinkError::Session(SessionError::Withdrawn))?;
         let lifetime = refineid_rapp::DEFAULT_OPERATION_LIFETIME_MS;
         let outcome = match operation {
             CardOperation::ReadCertificate {
@@ -244,6 +248,8 @@ impl PhoneLink for PairedPhoneLink {
                 .read_document_certificate(session, self.displayed, lifetime),
             _ => self.requester.execute(session, operation, lifetime),
         };
+        check_session(&mut self.requester, session)
+            .map_err(|_| PhoneLinkError::Session(SessionError::Withdrawn))?;
         match outcome.map_err(PhoneLinkError::Admission)? {
             OperationOutcome::Completed(result) => Ok(result),
             ended => Err(PhoneLinkError::Ended(Box::new(ended))),

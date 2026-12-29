@@ -18,6 +18,7 @@ refineid-card-ops.workspace = true
 refineid-digest.workspace = true
 refineid-dev-errors.workspace = true
 refineid-pace.workspace = true
+refineid-pcsc.workspace = true
 refineid-rapp-core.workspace = true
 zeroize.workspace = true
 

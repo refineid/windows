@@ -530,6 +530,76 @@ fn a_card_reported_absent_leaves_the_last_sighting_as_it_was() {
 }
 
 #[test]
+fn confirmation_survives_only_its_own_sighting_and_serving_pair() {
+    let mut requester = test_requester();
+    let (pair, keys) = paired(&mut requester, &[ProfileName::Authentication]);
+    let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let proxy = std::thread::spawn(move || {
+        let mut peer = proxy_accept_session_with_card(&keys, there, card_present());
+        let request = peer.receive_request();
+        peer.send(&TypedMessage::OperationResult(
+            OperationResultMessage::completed(
+                request.operation_id,
+                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
+            ),
+        ));
+        peer.receive_close()
+    });
+    let mut session = requester.connect(pair, here).unwrap();
+    assert_eq!(
+        requester.await_card_report(&mut session),
+        Some(card_present())
+    );
+    let identity = requester
+        .confirm_authentication(&mut session, OPERATION_LIFETIME_MS)
+        .unwrap();
+    let lapse = requester
+        .store()
+        .card_sighting(pair)
+        .unwrap()
+        .offer_lapses_at_ms();
+    assert!(identity.stands(requester.store(), lapse - 1));
+    assert!(!identity.stands(requester.store(), lapse));
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+    assert!(session.observation().is_none());
+    requester.forget_pairing(pair).unwrap();
+    assert!(!identity.stands(requester.store(), lapse - 1));
+}
+
+#[test]
+fn a_matching_leaf_does_not_confirm_a_card_removed_and_returned_during_the_read() {
+    let mut requester = test_requester();
+    let (pair, keys) = paired(&mut requester, &[ProfileName::Authentication]);
+    let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let proxy = std::thread::spawn(move || {
+        let mut peer = proxy_accept_session_with_card(&keys, there, card_present());
+        let request = peer.receive_request();
+        peer.send(&TypedMessage::CardStatus(card_absent(CardReader::Absent)));
+        peer.send(&TypedMessage::CardStatus(card_present()));
+        peer.send(&TypedMessage::OperationResult(
+            OperationResultMessage::completed(
+                request.operation_id,
+                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
+            ),
+        ));
+        peer.receive_close()
+    });
+    let mut session = requester.connect(pair, here).unwrap();
+    assert_eq!(
+        requester.await_card_report(&mut session),
+        Some(card_present())
+    );
+    assert!(
+        requester
+            .confirm_authentication(&mut session, OPERATION_LIFETIME_MS)
+            .is_none()
+    );
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+}
+
+#[test]
 fn a_silent_custodian_is_pinged_and_its_pong_keeps_the_session() {
     let mut requester = test_requester();
     let granted = [ProfileName::CardStatus];

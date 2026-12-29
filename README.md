@@ -436,6 +436,12 @@ within the last 120 seconds. WinUI displays the cardholder only while the
 live session confirms that same card. Signing also requires the phone's
 current signing offer.
 
+A card in any physical reader takes precedence, including an unactivated
+card. The agent withdraws the phone's browser entry before inspecting the
+local card. Removing the card lets Windows reconnect without pairing again.
+Only the agent writes that entry. WinUI and Firefox check the selected
+phone and card independently before releasing an operation's result.
+
 The native requester accepts a `TravelRequest` selecting individual DG1
 fields, a portrait or a signature image (§9.4). The phone asks for consent
 to that selection. A standalone scan needs no login card. An identity-bound

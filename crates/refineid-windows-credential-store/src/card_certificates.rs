@@ -1195,7 +1195,8 @@ mod tests {
                 .unwrap_or(false)));
             assert_eq!(count(&destination), 0);
             add(&destination, &auth.to_der(), OTHER_CONTAINER);
-            assert!(publish(&destination, &auth, &auth, &mut || true));
+            // Keeping a racing link intact does not publish our key.
+            assert!(!publish(&destination, &auth, &auth, &mut || true));
             assert_eq!(count(&destination), 1);
             assert!(fineid_certificates_in(&destination, &is_fineid_entry).is_empty());
             assert!(destination.close_checked());

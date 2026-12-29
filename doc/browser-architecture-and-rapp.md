@@ -393,23 +393,22 @@ CryptoAPI and CNG. For a mutual-TLS site (such as `https://suomi.fi` or
 `https://card.refineid.fi`) the path to the phone is:
 
 1. **Certificate in the user store**:
-   - A session's `card.status` names the card by the SHA-256 fingerprint
-     of its authentication certificate (RAPP v26.11.2 section 8.4). The
-     process that holds the phone's session, the agent or the RefineID app,
-     reads that certificate on every session and keeps it in memory only: no
-     pairing record or other file holds it (refineid-core
-     `doc/security/certificate-custody.md`). It adds it to
-     `Cert:\CurrentUser\My` with `CERT_KEY_PROV_INFO` naming the provider
-     `RefineID Key Storage Provider` and the key `rapp:<pair id>` once a
-     session hears that card present.
-   - The entry stands only while the phone is present: a session heard its
-     card within 120 seconds. It is removed once that lapses, and the
-     certificate leaves the process's memory with it; at once when a session
-     hears another card, when the pairing is forgotten, revoked or expires,
-     and when the holding process quits. Every load and written change of
-     the pairing store, in any RefineID process, removes an entry no
-     sighting within the grace stands for, so one a crash left goes as soon
-     as a process runs.
+   - The agent alone publishes the phone's authentication certificate.
+     RAPP §8.4 identifies the card by its leaf fingerprint. Each new
+     session confirms the parsed leaf against its own current report.
+     The pairing record stores no certificate. WinUI tracks its own live
+     selection and never changes the browser store.
+   - The agent adds the leaf and its provider link together in `Cert:\CurrentUser\My`.
+     An existing entry must match both the leaf and `rapp:<pair id>`
+     under `RefineID Key Storage Provider`. A foreign link stays untouched.
+   - Core's document registry grants remote access while all physical
+     slots are empty. Insertion suspends the phone before card inspection
+     and invalidates outstanding requests. Removal allows fresh discovery.
+     A browser offer may survive brief transport loss for up to 120 seconds
+     since the last sighting. Signing always requires a current selection.
+     The agent removes owned entries on withdrawal, expiry, loss of the
+     pairing, exit and startup. A new local or remote source never inherits
+     an operation already in progress.
    - The agent runs from sign-in to sign-out (`HKLM\...\Run`, value
      `RefineIDAgent`) and dials the phone when it appears (RAPP section
      8.3), so the entry is in place before a browser asks once the phone is

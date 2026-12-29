@@ -12,6 +12,11 @@ repository.workspace = true
 name = "refineid-agent"
 path = "src/main.rs"
 
+[dev-dependencies]
+refineid-pcsc.workspace = true
+refineid-rapp-core.workspace = true
+refineid-windows-credential-store.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 refineid-agent-pipe.workspace = true
 refineid-apdu.workspace = true

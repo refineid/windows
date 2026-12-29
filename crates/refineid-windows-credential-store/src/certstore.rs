@@ -13,451 +13,292 @@
 //! and removes those certificates; it never touches a private key, because
 //! there is none on this computer.
 //!
-//! An entry stands only while the phone is present: its pairing serves and a
-//! session on this computer heard the entry's card within the grace (RAPP
-//! v26.11.2 section 8.4 item 3). The process that holds the session writes
-//! the entry and removes it when the grace passes; the pairing store judges
-//! every entry by [`stale_browser_entries`] at each load and after each
-//! change it writes, so an entry goes also after a crash, as soon as any
-//! `RefineID` process of this user runs. The entry is the one copy of the
-//! certificate on this computer outside a process's memory, and every other
-//! local consumer reads the offered certificate from it.
+//! The per-user agent is the single publisher. Pairing readers and UI
+//! sessions cannot withdraw a rival provider or publish a stale result.
 
+use refineid_card_ops::document::RemoteSlotId;
+use refineid_cms::x509::OwnedCert;
 use refineid_rapp_core::ids::PairId;
-use refineid_rapp_core::message::CertificateFingerprint;
-use refineid_rapp_core::presence::CardSighting;
-use refineid_rapp_core::store::PairingRecord;
 
 #[cfg(windows)]
 use crate::CredentialStoreError;
 #[cfg(windows)]
-use refineid_cms::x509::OwnedCert;
+use crate::win_store::{CertStore, KeyLink, Publication};
 #[cfg(windows)]
 use refineid_rapp_core::store::{PairingStore, offer_stands};
 
-/// Name under which the minidriver DLL registers its CNG key storage
-/// provider. The driver MSI writes the same name into the CNG provider
-/// registry, so the three must agree.
+/// Key storage provider implemented by the Windows adapter.
 pub const KEY_STORAGE_PROVIDER: &str = "RefineID Key Storage Provider";
-
-/// Prefix of every key name the provider serves. The rest is the pair
-/// identifier in lowercase hexadecimal.
+/// Prefix used in CNG key names for a paired phone.
 pub const BROWSER_KEY_PREFIX: &str = "rapp:";
 
-/// Friendly name shown for the certificate in Windows certificate dialogs.
-#[cfg(windows)]
-const FRIENDLY_NAME: &str = "RefineID (phone)";
-
-/// The key name the provider serves for one pairing.
+/// Encode a pairing only at the Windows key-name boundary.
 #[must_use]
 pub fn browser_key_name(pair_id: PairId) -> String {
-    use core::fmt::Write as _;
-
-    let mut name = String::with_capacity(BROWSER_KEY_PREFIX.len() + pair_id.as_bytes().len() * 2);
-    name.push_str(BROWSER_KEY_PREFIX);
-    for byte in pair_id.as_bytes() {
-        // Writing into a String cannot fail.
-        let _ = write!(name, "{byte:02x}");
-    }
-    name
+    let slot = RemoteSlotId::from_array(*pair_id.as_bytes());
+    format!("{BROWSER_KEY_PREFIX}{}", slot.to_hex())
 }
 
-/// The pairing a key name refers to, or `None` when the name is not one the
-/// provider serves.
+/// Parse exactly one remote slot identifier.
 #[must_use]
 pub fn browser_key_pair_id(name: &str) -> Option<PairId> {
-    let hex = name.strip_prefix(BROWSER_KEY_PREFIX)?;
-    if hex.len() % 2 != 0 || !hex.is_ascii() {
-        return None;
-    }
-    let bytes = hex
-        .as_bytes()
-        .chunks(2)
-        .map(|pair| {
-            let text = core::str::from_utf8(pair).ok()?;
-            u8::from_str_radix(text, 16).ok()
-        })
-        .collect::<Option<Vec<u8>>>()?;
-    PairId::reconstruct(&bytes).ok()
+    let slot = RemoteSlotId::parse(name.strip_prefix(BROWSER_KEY_PREFIX)?).ok()?;
+    Some(PairId::from_array(*slot.as_bytes()))
 }
 
-/// One `RefineID` entry of the personal store: the key name it is bound to
-/// and its certificate's DER.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An authentication certificate linked to a recognized phone key.
+/// This identifies a candidate, never proof of current presence.
+#[derive(Clone, PartialEq, Eq)]
 pub struct BrowserEntry {
-    /// The key name of its `RefineID` provider binding.
-    pub name: String,
-    /// Its certificate, as stored.
-    pub certificate: Vec<u8>,
+    pair_id: PairId,
+    certificate: OwnedCert,
 }
 
-/// The entries among `entries` that must leave the personal store at
-/// `now_ms`: each is bound to no name the provider serves, or its pairing is
-/// not in `records` or serves no longer, or no session heard its card within
-/// the grace, as `sighting` gives the last card heard for a pairing.
-pub fn stale_browser_entries(
-    entries: &[BrowserEntry],
-    records: &[&PairingRecord],
-    sighting: &dyn Fn(PairId) -> Option<CardSighting>,
-    now_ms: u64,
-) -> Vec<BrowserEntry> {
-    entries
-        .iter()
-        .filter(|entry| {
-            !browser_key_pair_id(&entry.name).is_some_and(|pair_id| {
-                records
-                    .iter()
-                    .any(|record| record.pair_id() == pair_id && record.serves())
-                    && sighting(pair_id).is_some_and(|heard| {
-                        heard.fingerprint()
-                            == CertificateFingerprint::of_certificate(&entry.certificate)
-                            && !heard.lapsed_at(now_ms)
-                    })
-            })
-        })
-        .cloned()
-        .collect()
+impl core::fmt::Debug for BrowserEntry {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.write_str("BrowserEntry")
+    }
 }
 
-/// Put the pairing's authentication certificate into the current user's
-/// personal store, bound to the `RefineID` key storage provider.
-///
-/// Replaces an earlier copy of the same certificate. The certificate is
-/// public data; the private key stays on the card in the phone.
+impl BrowserEntry {
+    /// Transfer the validated certificate directly to the CNG adapter.
+    #[must_use]
+    pub fn into_parts(self) -> (PairId, OwnedCert) {
+        (self.pair_id, self.certificate)
+    }
+}
+
+/// A conflicting certificate remains entirely under its owner's control.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use]
+pub enum BrowserLink {
+    /// The exact certificate is linked to the requested phone.
+    Linked,
+    /// Another key, pairing or publisher occupies this certificate slot.
+    Occupied,
+}
+
+/// Publish a confirmed phone certificate without replacing a Windows link.
 ///
 /// # Errors
-/// A Windows certificate store failure, or a certificate too large to
-/// describe to Windows.
+///
+/// Returns an error if Windows cannot create or bind the entry.
 #[cfg(windows)]
 pub fn install_browser_certificate(
     certificate: &OwnedCert,
     pair_id: PairId,
-) -> Result<(), CredentialStoreError> {
-    use windows_sys::Win32::Foundation::GetLastError;
-    use windows_sys::Win32::Security::Cryptography::{
-        CERT_FRIENDLY_NAME_PROP_ID, CERT_KEY_PROV_INFO_PROP_ID, CERT_STORE_ADD_REPLACE_EXISTING,
-        CRYPT_INTEGER_BLOB, CRYPT_KEY_PROV_INFO, CertAddEncodedCertificateToStore,
-        CertFreeCertificateContext, CertSetCertificateContextProperty, X509_ASN_ENCODING,
-    };
-
-    use crate::win_store::{CertStore, encode_wide, last_certificate_store_error};
-
-    let der = certificate.to_der();
-    let length = u32::try_from(der.len())
-        .map_err(|_error| CredentialStoreError::CertificateStore { code: 0 })?;
-    let store = CertStore::open_personal()?;
-    // Never overwrite an existing certificate entry whose private key is served
-    // by another provider (such as Microsoft Smart Card Key Storage Provider
-    // for a local card in a reader; refineid-windows#124).
-    let mut owned_by_other_provider = false;
-    store.try_for_each(|existing| {
-        if existing.encoded_der() == der
-            && let Some((existing_provider, _)) = existing.key_provider_info()
-            && !existing_provider.eq_ignore_ascii_case(KEY_STORAGE_PROVIDER)
-        {
-            owned_by_other_provider = true;
-        }
-        Ok(())
-    })?;
-    if owned_by_other_provider {
-        return Ok(());
-    }
-    let mut context = core::ptr::null_mut();
-    // SAFETY: `der` is readable for `length` bytes and `context` is a valid
-    // out pointer; a returned context is released below.
-    let added = unsafe {
-        CertAddEncodedCertificateToStore(
-            store.as_raw(),
-            X509_ASN_ENCODING,
-            der.as_ptr(),
-            length,
-            CERT_STORE_ADD_REPLACE_EXISTING,
-            &raw mut context,
-        )
-    };
-    if added == 0 || context.is_null() {
-        return Err(last_certificate_store_error());
-    }
-
-    let mut container = encode_wide(&browser_key_name(pair_id));
-    let mut provider = encode_wide(KEY_STORAGE_PROVIDER);
-    let key_info = CRYPT_KEY_PROV_INFO {
-        pwszContainerName: container.as_mut_ptr(),
-        pwszProvName: provider.as_mut_ptr(),
-        dwProvType: 0,
-        dwFlags: 0,
-        cProvParam: 0,
-        rgProvParam: core::ptr::null_mut(),
-        dwKeySpec: 0,
-    };
-    let mut friendly = encode_wide(FRIENDLY_NAME);
-    let friendly_bytes = u32::try_from(friendly.len() * size_of::<u16>()).unwrap_or(0);
-    let friendly_blob = CRYPT_INTEGER_BLOB {
-        cbData: friendly_bytes,
-        pbData: friendly.as_mut_ptr().cast(),
-    };
-    // SAFETY: `context` is the live context added above; the property
-    // structures and every buffer they point at outlive both calls.
-    let result = unsafe {
-        let bound = CertSetCertificateContextProperty(
-            context,
-            CERT_KEY_PROV_INFO_PROP_ID,
-            0,
-            (&raw const key_info).cast(),
-        );
-        let code = if bound == 0 { GetLastError() } else { 0 };
-        if bound != 0 {
-            // The friendly name is cosmetic; its failure is not the caller's.
-            let _ = CertSetCertificateContextProperty(
-                context,
-                CERT_FRIENDLY_NAME_PROP_ID,
-                0,
-                (&raw const friendly_blob).cast(),
-            );
-        }
-        let _ = CertFreeCertificateContext(context);
-        if bound == 0 {
-            Err(CredentialStoreError::CertificateStore { code })
-        } else {
-            Ok(())
-        }
-    };
-    drop(store);
-    result
+) -> Result<BrowserLink, CredentialStoreError> {
+    publish(&CertStore::open_personal()?, certificate, pair_id)
 }
 
-/// Remove every certificate in the current user's personal store whose
-/// private key is served by the `RefineID` key storage provider.
-///
-/// Returns how many were removed. Certificates bound to any other provider,
-/// including a physical card's, are left alone.
+#[cfg(windows)]
+fn publish(
+    store: &CertStore,
+    certificate: &OwnedCert,
+    pair_id: PairId,
+) -> Result<BrowserLink, CredentialStoreError> {
+    let key = KeyLink {
+        provider: KEY_STORAGE_PROVIDER,
+        container: &browser_key_name(pair_id),
+        friendly_name: Some("RefineID (phone)"),
+    };
+    Ok(match store.add_linked(certificate, &key, &mut || true)? {
+        Publication::Added | Publication::AlreadyLinked => BrowserLink::Linked,
+        Publication::Occupied | Publication::Interrupted => BrowserLink::Occupied,
+    })
+}
+
+/// Remove only entries with both our KSP and a valid phone key.
 ///
 /// # Errors
-/// A Windows certificate store failure other than reaching the end of the
-/// store.
+///
+/// Returns the store error if an entry cannot be removed.
 #[cfg(windows)]
 pub fn remove_browser_certificates() -> Result<usize, CredentialStoreError> {
-    visit_browser_entries(&mut |_entry| true)
+    withdraw(&CertStore::open_personal()?)
 }
 
-/// The current user's `RefineID` entries in the personal store. A store that
-/// cannot be read holds none here; the next judgement sees them again.
 #[cfg(windows)]
-#[must_use]
-pub fn browser_entries() -> Vec<BrowserEntry> {
-    let mut entries = Vec::new();
-    let listed = visit_browser_entries(&mut |entry| {
-        entries.push(entry.clone());
-        false
-    });
-    if let Err(error) = listed {
-        refineid_dev_errors::report!(Rapp, "offered certificates not listed", error);
+fn owner(context: crate::win_store::CertContext<'_>) -> Option<PairId> {
+    let (provider, name) = context.key_provider_info()?;
+    if provider != KEY_STORAGE_PROVIDER {
+        return None;
     }
+    browser_key_pair_id(&name)
+}
+
+#[cfg(windows)]
+fn withdraw(store: &CertStore) -> Result<usize, CredentialStoreError> {
+    let mut removed = 0;
+    store.try_for_each(|context| {
+        if owner(context).is_some() {
+            context.delete_duplicated()?;
+            removed += 1;
+        }
+        Ok::<(), CredentialStoreError>(())
+    })?;
+    Ok(removed)
+}
+
+#[cfg(windows)]
+fn listed(store: &CertStore) -> Vec<BrowserEntry> {
+    let mut entries = Vec::new();
+    store.for_each(|ctx| {
+        if let Some(pair_id) = owner(ctx)
+            && let Ok(certificate) = OwnedCert::from_der(ctx.encoded_der())
+            && !certificate.declares_ca()
+        {
+            entries.push(BrowserEntry {
+                pair_id,
+                certificate,
+            });
+        }
+    });
     entries
 }
 
-/// The certificate the phone of `pair_id` is offered on at `now_ms`.
-///
-/// It is the one its entry in the personal store holds, while the offer
-/// stands by `store`'s pairing and card sighting
-/// ([`refineid_rapp_core::store::offer_stands`]). The process holding the
-/// phone's session writes the entry; every other local consumer reads the
-/// offer here.
+/// Phone entries for CNG enumeration. No entry grants permission to sign.
 #[cfg(windows)]
+#[must_use]
+pub fn browser_entries() -> Vec<BrowserEntry> {
+    match CertStore::open_personal() {
+        Ok(store) => listed(&store),
+        Err(error) => {
+            refineid_dev_errors::report!(Rapp, "offered certificates not listed", error);
+            Vec::new()
+        }
+    }
+}
+
+/// Return only a pairing's still-live offered certificate.
+#[cfg(windows)]
+#[must_use]
 pub fn offered_phone_certificate<S: PairingStore + ?Sized>(
     store: &S,
     pair_id: PairId,
     now_ms: u64,
 ) -> Option<OwnedCert> {
-    let name = browser_key_name(pair_id);
     browser_entries()
         .into_iter()
-        .filter(|entry| entry.name == name)
-        .filter_map(|entry| OwnedCert::from_der(&entry.certificate).ok())
-        .find(|certificate| offer_stands(store, pair_id, certificate, now_ms))
+        .find(|entry| {
+            entry.pair_id == pair_id && offer_stands(store, pair_id, &entry.certificate, now_ms)
+        })
+        .map(|entry| entry.certificate)
 }
 
-/// Removes the `RefineID` entries of the personal store that are among
-/// `stale`. One that cannot be removed stays for the next judgement.
-#[cfg(windows)]
-pub fn remove_browser_entries(stale: &[BrowserEntry]) {
-    let removed = visit_browser_entries(&mut |entry| stale.contains(entry));
-    if let Err(error) = removed {
-        refineid_dev_errors::report!(Rapp, "offered certificates not withdrawn", error);
-    }
-}
-
-/// Nothing is offered to browsers off Windows.
+/// No Windows certificate store on this target.
 #[cfg(not(windows))]
 #[must_use]
 pub const fn browser_entries() -> Vec<BrowserEntry> {
     Vec::new()
 }
 
-/// Nothing is offered to browsers off Windows.
-#[cfg(not(windows))]
-pub const fn remove_browser_entries(_stale: &[BrowserEntry]) {}
-
-/// Calls `remove` with each entry of the current user's personal store whose
-/// private key the `RefineID` provider serves, and deletes the entry when it
-/// answers true. Returns how many it deleted. Certificates bound to any other
-/// provider are neither named nor touched.
-#[cfg(windows)]
-fn visit_browser_entries(
-    remove: &mut dyn FnMut(&BrowserEntry) -> bool,
-) -> Result<usize, CredentialStoreError> {
-    use crate::win_store::CertStore;
-
-    let store = CertStore::open_personal()?;
-    let mut removed = 0;
-    store.try_for_each(|context| {
-        let Some((provider, name)) = context.key_provider_info() else {
-            return Ok(());
-        };
-        if provider != KEY_STORAGE_PROVIDER {
-            return Ok(());
-        }
-        let entry = BrowserEntry {
-            name,
-            certificate: context.encoded_der().to_vec(),
-        };
-        if remove(&entry) {
-            context.delete_duplicated()?;
-            removed += 1;
-        }
-        Ok(())
-    })?;
-    Ok(removed)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{BrowserEntry, browser_key_name, browser_key_pair_id, stale_browser_entries};
-    use crate::pairing::test_records::{CREATED_AT_MS, PAIR, certificate, paired_record};
-    use refineid_rapp_core::ids::PairId;
-    use refineid_rapp_core::message::CertificateFingerprint;
-    use refineid_rapp_core::presence::CardSighting;
-    use refineid_rapp_core::store::{MemoryPairingStore, PairingStore as _, revoke_pairing};
+    use super::*;
+    use crate::pairing::test_records::PAIR;
 
-    /// A key name the provider does not serve.
-    const FOREIGN_KEY_NAME: &str = "rapp:zz";
-    /// The moment a session heard the card.
-    const HEARD_AT_MS: u64 = CREATED_AT_MS;
-    /// The offer grace (RAPP v26.11.2 section 8.4 item 3).
-    const GRACE_MS: u64 = refineid_rapp::IDENTITY_OFFER_GRACE_MS;
-    /// One millisecond.
-    const ONE_MS: u64 = 1;
-
-    fn pair_id() -> PairId {
-        let bytes: Vec<u8> = (0u8..16).collect();
-        PairId::reconstruct(&bytes).expect("pair id size")
-    }
-
-    fn entry(name: String) -> BrowserEntry {
-        BrowserEntry {
-            name,
-            certificate: certificate().to_der(),
+    #[test]
+    fn only_a_complete_remote_slot_is_a_phone_key() {
+        let name = browser_key_name(PAIR);
+        assert!(name.starts_with("rapp:"));
+        assert_eq!(browser_key_pair_id(&name), Some(PAIR));
+        for other in [
+            "card:0001",
+            "rapp:zz",
+            "rapp:0001",
+            "rapp:004433221100ffeeaa0011223344555z",
+            "rapp:€",
+        ] {
+            assert_eq!(browser_key_pair_id(other), None);
         }
     }
 
-    /// A session heard the fixtures' card at [`HEARD_AT_MS`].
-    fn heard_sighting() -> CardSighting {
-        CardSighting::new(
-            CertificateFingerprint::of_certificate(&certificate().to_der()),
-            HEARD_AT_MS,
-        )
-    }
-
+    #[cfg(windows)]
     #[test]
-    fn the_key_name_carries_the_pair_id_in_hex() {
-        let name = browser_key_name(pair_id());
-        assert!(name.starts_with("rapp:000102"));
-        assert_eq!(browser_key_pair_id(&name), Some(pair_id()));
-    }
-
-    #[test]
-    fn foreign_key_names_are_rejected() {
-        assert_eq!(browser_key_pair_id("card:0001"), None);
-        assert_eq!(browser_key_pair_id("rapp:zz"), None);
-        assert_eq!(browser_key_pair_id("rapp:0001"), None);
-    }
-
-    #[test]
-    fn an_entry_stands_while_a_session_heard_its_card_within_the_grace() {
-        let entries = vec![entry(browser_key_name(PAIR))];
-        let paired = paired_record();
-        assert!(
-            stale_browser_entries(
-                &entries,
-                &[&paired],
-                &|_| Some(heard_sighting()),
-                HEARD_AT_MS
-            )
-            .is_empty()
-        );
-        assert!(
-            stale_browser_entries(
-                &entries,
-                &[&paired],
-                &|_| Some(heard_sighting()),
-                HEARD_AT_MS + GRACE_MS - ONE_MS
-            )
-            .is_empty()
-        );
-        assert_eq!(
-            stale_browser_entries(
-                &entries,
-                &[&paired],
-                &|_| Some(heard_sighting()),
-                HEARD_AT_MS + GRACE_MS
-            ),
-            entries
-        );
-    }
-
-    #[test]
-    fn an_entry_goes_when_no_session_heard_its_card_or_another_card() {
-        let entries = vec![entry(browser_key_name(PAIR))];
-        let paired = paired_record();
-        assert_eq!(
-            stale_browser_entries(&entries, &[&paired], &|_| None, HEARD_AT_MS),
-            entries
-        );
-        let other_card = |_| {
-            Some(CardSighting::new(
-                CertificateFingerprint::from_array(*b"the fingerprint of another card."),
-                HEARD_AT_MS,
-            ))
+    fn the_same_certificate_cannot_be_taken_from_the_local_provider() {
+        use crate::card_certificates::{FINEID_AUTHENTICATION_CONTAINER, KSP, sample_leaf};
+        let store = CertStore::open_memory().expect("private store");
+        let leaf = sample_leaf("auth");
+        let key = KeyLink {
+            provider: KSP,
+            container: FINEID_AUTHENTICATION_CONTAINER,
+            friendly_name: None,
         };
         assert_eq!(
-            stale_browser_entries(&entries, &[&paired], &other_card, HEARD_AT_MS),
-            entries
+            store.add_linked(&leaf, &key, &mut || true).expect("add"),
+            Publication::Added
         );
+        assert_eq!(
+            publish(&store, &leaf, PAIR).expect("occupied"),
+            BrowserLink::Occupied
+        );
+        assert!(listed(&store).is_empty());
+        assert_eq!(withdraw(&store).expect("withdraw"), 0);
+        assert_eq!(
+            store
+                .add_linked(&leaf, &key, &mut || true)
+                .expect("unchanged"),
+            Publication::AlreadyLinked
+        );
+        assert!(store.close_checked());
     }
 
+    #[cfg(windows)]
     #[test]
-    fn an_entry_goes_when_its_record_is_gone_or_revoked_and_a_foreign_name_goes_too() {
-        let gone = vec![entry(browser_key_name(PAIR))];
+    fn phone_publication_is_idempotent_and_bound_to_its_pairing() {
+        let leaf = crate::card_certificates::sample_leaf("auth");
+        let store = CertStore::open_memory().expect("private store");
+        let other = PairId::from_array(*b"synthetic pair 2");
         assert_eq!(
-            stale_browser_entries(&gone, &[], &|_| Some(heard_sighting()), HEARD_AT_MS),
-            gone
+            publish(&store, &leaf, PAIR).expect("publish"),
+            BrowserLink::Linked
         );
-        let mut store = MemoryPairingStore::new();
-        store.insert(paired_record()).expect("inserted");
-        revoke_pairing(&mut store, PAIR, true, HEARD_AT_MS).expect("revoked");
-        let entries = vec![
-            entry(browser_key_name(PAIR)),
-            entry(FOREIGN_KEY_NAME.to_owned()),
-        ];
-        let revoked = store.get(PAIR).expect("held");
         assert_eq!(
-            stale_browser_entries(
-                &entries,
-                &[revoked],
-                &|_| Some(heard_sighting()),
-                HEARD_AT_MS
-            ),
-            entries
+            publish(&store, &leaf, PAIR).expect("repeat"),
+            BrowserLink::Linked
         );
+        assert_eq!(
+            publish(&store, &leaf, other).expect("occupied"),
+            BrowserLink::Occupied
+        );
+        let mut entries = listed(&store);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries.pop().expect("entry").into_parts(),
+            (PAIR, leaf.clone())
+        );
+        assert_eq!(withdraw(&store).expect("remove ours"), 1);
+        assert_eq!(
+            publish(&store, &leaf, other).expect("new pairing"),
+            BrowserLink::Linked
+        );
+        assert!(store.close_checked());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn interrupted_publication_rolls_back_only_its_own_link() {
+        let store = CertStore::open_memory().expect("private store");
+        let leaf = crate::card_certificates::sample_leaf("auth");
+        let key = KeyLink {
+            provider: KEY_STORAGE_PROVIDER,
+            container: &browser_key_name(PAIR),
+            friendly_name: None,
+        };
+        let mut current = true;
+        assert_eq!(
+            store
+                .add_linked(&leaf, &key, &mut || core::mem::take(&mut current))
+                .expect("lost source"),
+            Publication::Interrupted
+        );
+        assert!(listed(&store).is_empty());
+        assert_eq!(
+            publish(&store, &leaf, PAIR).expect("retry"),
+            BrowserLink::Linked
+        );
+        assert!(store.close_checked());
     }
 }

@@ -28,7 +28,6 @@
   "crates/refineid-rapp-core/src/stream/browse_receive_tests.rs": 4,
   "crates/refineid-rapp-core/tests/loopback.rs": 2,
   "crates/refineid-stamp/src/lib.rs": 33,
-  "crates/refineid-windows-credential-store/src/certstore.rs": 5,
   "crates/refineid-windows-credential-store/src/pairing.rs": 1,
   "crates/refineid-windows-credential-store/src/win_store.rs": 1,
   "crates/refineid-windows-doc-sign/src/http.rs": 29,

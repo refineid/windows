@@ -1088,6 +1088,7 @@ dependencies = [
  "refineid-digest",
  "refineid-doc-sign",
  "refineid-pace",
+ "refineid-pcsc",
  "refineid-rapp",
  "refineid-rapp-core",
  "windows-sys 0.101.0",

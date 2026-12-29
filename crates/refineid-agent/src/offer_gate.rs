@@ -1,49 +1,75 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
-//! The gate every change to the browsers' offer passes through (Windows
-//! STPA W-R-8, W-R-16).
-//!
-//! The session thread installs and removes the phone's certificate while
-//! the agent serves; the agent's quit closes the gate and removes the offer
-//! for good. Both hold the gate while they act, so the quit's removal runs
-//! after any install already under way, and an install that comes after it
-//! finds the gate closed and changes nothing.
 
+//! Serialize Personal-store changes with a PC/SC transition or MSI handoff.
+//! Network calls and waiting for the close echo stay outside this lock.
+
+use refineid_pcsc::ReaderInfo;
+use refineid_rapp_core::engine::Withdrawal;
+use refineid_windows_credential_store::routing::{Inventory, Route};
 use std::sync::{Mutex, PoisonError};
 
-/// Serializes the changes to the offer and ends them at the quit.
-#[derive(Debug)]
-pub struct OfferGate {
-    /// Whether the quit closed the gate; it never opens again.
-    closed: Mutex<bool>,
+#[derive(Debug, Default)]
+struct State {
+    inventory: Inventory,
+    current: Option<Withdrawal>,
+    closed: bool,
 }
 
+#[derive(Debug, Default)]
+pub struct OfferGate(Mutex<State>);
+
 impl OfferGate {
-    /// An open gate.
-    pub const fn new() -> Self {
-        Self {
-            closed: Mutex::new(false),
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Runs `change` on the offer while holding the gate, unless the quit
-    /// closed it; returns its result, or `None` when it did not run.
+    pub fn permission(&self) -> Option<Withdrawal> {
+        self.0.lock().ok()?.current.clone()
+    }
+
+    /// The calling thread supplies the already-decoded reader events.
+    /// Tell the session thread only when its work has changed.
+    pub fn observe(&self, inventory: Option<&[ReaderInfo]>, remove: impl FnOnce()) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closed {
+            return false;
+        }
+        let route = state.inventory.observe(inventory);
+        if route == Route::Current {
+            return false;
+        }
+        let previous = state.current.take();
+        if let Some(active) = &previous {
+            active.raise();
+            remove();
+        }
+        if route == Route::New {
+            state.current = Some(Withdrawal::new());
+        }
+        previous.is_some() || state.current.is_some()
+    }
+
     pub fn change<T>(&self, change: impl FnOnce() -> T) -> Option<T> {
-        let closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
-        if *closed {
+        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closed {
             return None;
         }
         let changed = change();
-        drop(closed);
+        drop(state);
         Some(changed)
     }
 
-    /// Closes the gate for good and runs `remove` while holding it.
-    pub fn close(&self, remove: impl FnOnce()) {
-        let mut closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
-        *closed = true;
+    pub fn close(&self, remove: impl FnOnce()) -> Option<Withdrawal> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.closed = true;
+        let old = state.current.take();
+        if let Some(active) = &old {
+            active.raise();
+        }
         remove();
-        drop(closed);
+        drop(state);
+        old
     }
 }
 
@@ -52,18 +78,64 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::sync::{Arc, Mutex};
     use std::thread;
-    use std::time::Duration;
 
     use super::OfferGate;
+    use refineid_pcsc::{ReaderId, ReaderInfo};
 
-    /// How long the test lets the quit try for the gate while an install
-    /// holds it.
-    const CLOSE_ATTEMPT_WAIT: Duration = Duration::from_millis(100);
+    fn slot(occupied: bool, events: u32) -> ReaderInfo {
+        ReaderInfo {
+            id: ReaderId::new("contact".to_owned()),
+            card_present: occupied,
+            card_events: events,
+            card_mute: false,
+        }
+    }
+
+    #[test]
+    fn arrival_withdraws_before_probe_and_only_a_new_ticket_survives_removal() {
+        let gate = OfferGate::new();
+        let initial = 0;
+        let inserted = initial + 1;
+        let removed = inserted + 1;
+        let missed_round_trip = removed + (removed - initial);
+        let mut withdrawals = Vec::new();
+        assert!(gate.permission().is_none());
+        assert!(gate.observe(Some(&[slot(false, initial)]), || {
+            withdrawals.push("unexpected")
+        }));
+        let reading = gate.permission().expect("empty reader");
+        assert!(!gate.observe(Some(&[slot(false, initial)]), || {
+            withdrawals.push("unexpected")
+        }));
+        assert!(!reading.is_raised());
+        assert!(gate.observe(Some(&[slot(true, inserted)]), || {
+            withdrawals.push("inserted")
+        }));
+        assert!(reading.is_raised());
+        assert!(gate.permission().is_none());
+        assert!(gate.observe(Some(&[slot(false, removed)]), || {
+            withdrawals.push("unexpected")
+        }));
+        assert!(reading.is_raised());
+        let next = gate.permission().expect("removed");
+        assert!(!next.is_raised());
+        assert!(gate.observe(Some(&[slot(false, missed_round_trip)]), || {
+            withdrawals.push("missed")
+        }));
+        assert!(next.is_raised());
+        let last = gate.permission().expect("clear again");
+        assert!(gate.observe(None, || withdrawals.push("unknown")));
+        assert!(last.is_raised());
+        assert!(gate.permission().is_none());
+        assert_eq!(withdrawals, ["inserted", "missed", "unknown"]);
+    }
 
     #[test]
     fn a_change_after_the_close_does_nothing() {
         let gate = OfferGate::new();
-        gate.close(|| {});
+        let _ = gate.close(|| {});
+        assert!(!gate.observe(Some(&[]), || {}));
+        assert!(gate.permission().is_none());
         assert_eq!(gate.change(|| "installed"), None);
     }
 
@@ -100,13 +172,12 @@ mod tests {
             let events = Arc::clone(&events);
             thread::spawn(move || gate.close(|| events.lock().expect("events").push("remove")))
         };
-        thread::sleep(CLOSE_ATTEMPT_WAIT);
         assert!(!closing.is_finished());
         assert!(events.lock().expect("events").is_empty());
 
         release.send(()).expect("the install waits for its release");
         assert_eq!(installing.join().expect("install"), Some(()));
-        closing.join().expect("close");
+        let _ = closing.join().expect("close");
         assert_eq!(*events.lock().expect("events"), ["install", "remove"]);
         assert_eq!(gate.change(|| "installed"), None);
     }

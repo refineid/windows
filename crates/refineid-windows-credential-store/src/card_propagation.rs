@@ -9,20 +9,10 @@ use crate::card_certificates::{
     CardCertificate, FINEID_AUTHENTICATION_CONTAINER, KSP, PropagationGap, is_fineid_entry,
 };
 use crate::card_reading::authentication;
-use crate::win_store::{CertStore, delete_duplicated_context, encode_wide};
+use crate::win_store::{CertStore, KeyLink, Publication};
 use refineid_card_ops::document::CertBundle;
 use refineid_dev_errors::insertion::{Stage, mark};
-use windows_sys::Win32::Foundation::{
-    CRYPT_E_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError,
-};
-use windows_sys::Win32::Security::Cryptography::{
-    CERT_KEY_PROV_INFO_PROP_ID, CRYPT_KEY_PROV_INFO, CertCreateCertificateContext,
-    CertSetCertificateContextProperty, X509_ASN_ENCODING,
-};
-use windows_sys::Win32::Security::Cryptography::{
-    CERT_STORE_ADD_NEW, CertAddCertificateContextToStore, CertDeleteCertificateFromStore,
-    CertFreeCertificateContext,
-};
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::Services::{
     SERVICE_CONTINUE_PENDING, SERVICE_RUNNING, SERVICE_START_PENDING,
@@ -250,68 +240,19 @@ fn add_authentication(
     certificate: &CardCertificate,
     unchanged: &mut impl FnMut() -> bool,
 ) -> bool {
-    if certificate.declares_ca() {
-        return false;
-    }
-    // Copy no provider parameters, handles or auxiliary properties.
-    let der = certificate.to_der();
-    let Ok(size) = u32::try_from(der.len()) else {
-        return false;
+    let key = KeyLink {
+        provider: KSP,
+        container: FINEID_AUTHENTICATION_CONTAINER,
+        friendly_name: None,
     };
-    let mut name = encode_wide(FINEID_AUTHENTICATION_CONTAINER);
-    let mut provider = encode_wide(KSP);
-    let info = CRYPT_KEY_PROV_INFO {
-        pwszContainerName: name.as_mut_ptr(),
-        pwszProvName: provider.as_mut_ptr(),
-        ..Default::default()
-    };
-    let mut added = core::ptr::null_mut();
-    // SAFETY: DER and both terminated names live through the calls.
-    // Windows copies the property. Release the temporary reference once.
-    let (inserted, error) = unsafe {
-        let context = CertCreateCertificateContext(X509_ASN_ENCODING, der.as_ptr(), size);
-        if context.is_null() {
-            return false;
+    match store.add_linked(certificate, &key, unchanged) {
+        Ok(Publication::Added) => {
+            mark(Stage::AuthAdded);
+            true
         }
-        if CertSetCertificateContextProperty(
-            context,
-            CERT_KEY_PROV_INFO_PROP_ID,
-            0,
-            (&raw const info).cast(),
-        ) == 0
-            || !unchanged()
-        {
-            CertFreeCertificateContext(context);
-            return false;
-        }
-        let inserted = CertAddCertificateContextToStore(
-            store.as_raw(),
-            context,
-            CERT_STORE_ADD_NEW,
-            &raw mut added,
-        );
-        let error = GetLastError();
-        CertFreeCertificateContext(context);
-        (inserted, error)
-    };
-    if inserted == 0 {
-        return error == CRYPT_E_EXISTS.cast_unsigned() && unchanged();
+        Ok(Publication::AlreadyLinked) => true,
+        Ok(Publication::Occupied | Publication::Interrupted) | Err(_) => false,
     }
-    let Some(added) = core::ptr::NonNull::new(added) else {
-        return false;
-    };
-    mark(Stage::AuthAdded);
-    let keep = unchanged();
-    // SAFETY: release exactly our ADD_NEW reference. On a changed
-    // insertion or policy roll back that context, never a racing writer.
-    unsafe {
-        if keep || delete_duplicated_context(added.as_ptr()).is_ok() {
-            CertFreeCertificateContext(added.as_ptr());
-        } else {
-            CertDeleteCertificateFromStore(added.as_ptr());
-        }
-    }
-    keep
 }
 
 #[cfg(test)]
