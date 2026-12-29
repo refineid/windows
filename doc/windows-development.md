@@ -90,6 +90,27 @@ That file is shared by administrators. Follow
 Use the signed-in desktop for user certificate, pairing and browser tests.
 An SSH session has a different session ID.
 
+## Install on another Windows PC
+
+Use a trusted SSH host alias with key access, a verified host key and
+PowerShell 7 on the target. Create `$HOME/rid` there once. From the build
+machine run `./scripts/build-dev.ps1 -Architecture x64 -TransferTo test-pc`.
+Substitute your SSH alias and use `arm64` for an ARM target.
+
+The command copies a unique build, its receipt and the matching deployment
+scripts over SSH. Run the printed command in ordinary PowerShell 7 on the
+target's signed-in desktop. Approve Windows elevation there. The target
+checks its copy, installs the MSI and desktop, launches the app and runs
+the live checks below. Only then does the sender retire its temporary
+copy. Keep the target folder for repeat checks with `install-dev-app.ps1`.
+
+The sender waits up to ten minutes. If disconnected, use the printed
+`send-dev-build.ps1 -Resume` command on the build host. Failed or unconfirmed
+installs keep the build. If the matching build is already installed, for
+example after closing a browser that held the old driver, add `-VerifyOnly`
+to the target command. Each transfer can succeed once. For a new installation
+start a new transfer. An explicit `-Destination` creates an unmanaged export.
+
 ## Deploy one matching build
 
 Use ordinary PowerShell on the signed-in desktop. The app and unsigned
@@ -101,14 +122,6 @@ $msi = Get-ChildItem -LiteralPath $bundle -Filter '*.msi' -File
 $desktop = Join-Path $bundle 'Desktop'
 ./scripts/install-dev-drivers.ps1 -Package $msi.FullName
 ```
-
-For another PC, build with `./scripts/build-dev.ps1 -Architecture x64
--Destination <new-folder>` or use `arm64`. Transfer the whole output and
-use the deployment scripts from the same revision on the target. Check
-the transfer against the source hashes. Set `$bundle` to the transferred
-directory and run the install steps there. Keep the matching inputs on
-the target for verification. Cross-builds use an explicit destination
-so cleanup on the build host cannot retire another PC's inputs.
 
 Let Windows Installer request elevation. Starting the client with
 `-Verb RunAs` also elevates the watcher helper, which refuses to take

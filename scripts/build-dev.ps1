@@ -5,6 +5,7 @@
 [CmdletBinding()]
 param(
     [ValidateNotNullOrEmpty()][string]$Destination,
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*\z')][string]$TransferTo,
     [ValidateSet('arm64', 'x64')][string]$Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 )
 
@@ -14,10 +15,10 @@ if (!$IsWindows) { throw 'Run this on Windows.' }
 $cpu = $Architecture.ToLowerInvariant()
 $root = Split-Path $PSScriptRoot
 $temporary = !$PSBoundParameters.ContainsKey('Destination')
+if ($TransferTo -and !$temporary) { throw 'Use -TransferTo or -Destination, not both.' }
 if ($temporary) {
-    # Retirement compares against the pair installed on this machine.
-    if ($cpu -ne [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
-        throw 'Give -Destination for a build going to another computer.'
+    if (!$TransferTo -and $cpu -ne [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+        throw 'Give -TransferTo for a test PC or -Destination for an export.'
     }
     $cache = Get-DevBuildCache $root
     [IO.Directory]::CreateDirectory($cache) | Out-Null
@@ -43,6 +44,11 @@ try {
         -p:WindowsAppSDKSelfContained=false -p:GenerateAppxPackageOnBuild=false `
         -p:AppxPackageSigningEnabled=false -p:SelfContained=false -o "$desktop\" | Out-Host
     if ($LASTEXITCODE) { throw 'Desktop build failed.' }
+    if ($TransferTo) {
+        New-DevTransfer $bundle $ref $version $TransferTo $cpu
+        & "$PSScriptRoot/send-dev-build.ps1" -Bundle $bundle -Target $TransferTo
+        return
+    }
     if ($temporary) { Write-DevBuildReceipt $bundle $ref $version }
     Write-Host "Built $cpu $version. From ordinary PowerShell run:"
     Write-Host "scripts/install-dev-drivers.ps1 -Package `"$bundle/RefineID.CardDriver-$version-$cpu.msi`""

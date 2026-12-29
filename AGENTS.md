@@ -61,7 +61,10 @@ national electronic identity cards.
 - **Live Windows tests:** follow [Windows development](doc/windows-development.md).
   Build the desktop and MSI together with `$bundle = ./scripts/build-dev.ps1`.
   Use the returned temporary folder for tests. Reserve `-Destination`
-  for copies you intend to keep and manage yourself. Install
+  for copies you intend to keep and manage yourself. For another Windows
+  PC use `-Architecture x64 -TransferTo <ssh-alias>` (or arm64) and the
+  printed target command. Verify the signed-in session and let the sender
+  retire the local copy. For a local build install
   the MSI with `scripts/install-dev-drivers.ps1 -Package <msi>` from the
   non-elevated desktop so the watcher can take over. Before
   asking for card or phone interaction, run `scripts/install-dev-app.ps1
