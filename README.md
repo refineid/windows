@@ -451,8 +451,11 @@ Windows reuses its saved pairing. To change phones, forget the pairing
 first. Forgetting sends a best-effort `pairing_revoked` close on an open
 session. The receiving peer removes the pairing immediately. If the
 devices are disconnected, forget the pairing separately on each device.
-A failed connection alone never deletes a pairing. Keep the desktop app
-and browser drivers on the same RAPP version.
+A failed connection alone never deletes a pairing. Keep the phone,
+desktop app and browser drivers on the same RAPP version. Windows
+requires the exact Bonjour TXT value `v=26.12.29` for pairing, session
+and withdrawal announcements. The same date identifies saved pairings.
+After a RAPP version change, pair again.
 
 The crate carries the stream transport
 `fi.refineid.stream`; `refineid-rapp-ble` carries `fi.refineid.rapp.ble`.

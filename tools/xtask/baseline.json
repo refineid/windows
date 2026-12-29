@@ -24,7 +24,7 @@
   "crates/refineid-rapp-core/src/ids.rs": 2,
   "crates/refineid-rapp-core/src/name.rs": 1,
   "crates/refineid-rapp-core/src/offer.rs": 4,
-  "crates/refineid-rapp-core/src/stream.rs": 64,
+  "crates/refineid-rapp-core/src/stream.rs": 63,
   "crates/refineid-rapp-core/src/stream/browse_receive_tests.rs": 4,
   "crates/refineid-rapp-core/tests/loopback.rs": 2,
   "crates/refineid-stamp/src/lib.rs": 33,
