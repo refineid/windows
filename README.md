@@ -464,10 +464,10 @@ Windows reuses its saved pairing. To change phones, forget the pairing
 first. Forgetting sends a best-effort `pairing_revoked` close on an open
 session. The receiving peer removes the pairing immediately. If the
 devices are disconnected, forget the pairing separately on each device.
-A failed connection alone never deletes a pairing. Keep the desktop app
-and browser drivers on the same RAPP version. Update the phone too.
-A change of the RAPP stamp requires a new pairing. Windows uses Core's
-discovery records and saved requester records without conversion.
+A failed connection alone never deletes a pairing. Keep the phone,
+desktop app and browser drivers on the same RAPP version. Core checks
+the RAPP date in Bonjour discovery and saved pairing keys. After a
+RAPP version change, pair again.
 
 Windows discovers local network and Bluetooth LE readers together.
 An existing pairing prefers TCP and can also use Bluetooth GATT for

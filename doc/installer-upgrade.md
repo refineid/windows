@@ -257,9 +257,13 @@ at every sign-in:
 - Remove the old `agent.log` and `bin\` copies outside Program Files.
   Keep `pairing-set.lock` and `pairing-confirmation.lock`. Readers use
   these files to distinguish a live update from an interrupted one.
-- Core encodes each requester record. Windows protects the collection and
-  keyless revocation notices with DPAPI. The set uses the same RAPP stamp
-  as Core. There is no independent Windows revision or format migration.
+- Core encodes the pairing keys. Windows distinguishes a live record
+  from a keyless revocation notice and protects the set with DPAPI.
+  The set and each record use Core's RAPP date. There is no independent
+  Windows revision or format migration.
+- Cleanup holds the update lock from the read through any rewrite or
+  deletion. A browser can read a current set while a writer is active.
+  An unconfirmed pairing never serves requests.
 - A local stamp change requires pairing again. Keep newer data on downgrade
   without using it. Keep data DPAPI cannot open, since the user's profile
   keys may be unavailable. A failed handshake or network advertisement

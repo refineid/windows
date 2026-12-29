@@ -742,19 +742,24 @@ fn parse_mdns_response_at(
 
 /// Splits TXT rdata into its length-prefixed `key=value` strings (RFC 6763
 /// section 6), unchanged and in order; a bare `key` keeps an empty value.
-/// Interpreting them is left to `refineid_rapp`.
+/// Never accept just the prefix of a record. A discarded entry could
+/// hide a duplicate version key.
 fn parse_txt(rdata: &[u8]) -> Vec<(String, String)> {
     let mut entries = Vec::new();
     let mut offset = 0;
-    while offset < rdata.len() && entries.len() < MAX_TXT_ENTRIES {
+    while offset < rdata.len() {
         let length = usize::from(rdata[offset]);
         let end = offset + 1 + length;
         let Some(entry) = rdata.get(offset + 1..end) else {
-            break;
+            return Vec::new();
         };
-        if let Ok(text) = core::str::from_utf8(entry)
-            && !text.is_empty()
-        {
+        let Ok(text) = core::str::from_utf8(entry) else {
+            return Vec::new();
+        };
+        if !text.is_empty() {
+            if entries.len() == MAX_TXT_ENTRIES {
+                return Vec::new();
+            }
             let (key, value) = text.split_once('=').unwrap_or((text, ""));
             entries.push((key.to_owned(), value.to_owned()));
         }
@@ -1560,6 +1565,15 @@ mod tests {
         out
     }
 
+    fn txt_data(entries: &[&str]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for entry in entries {
+            data.push(u8::try_from(entry.len()).unwrap());
+            data.extend_from_slice(entry.as_bytes());
+        }
+        data
+    }
+
     /// A response like a custodian's: PTR, SRV, TXT, and A records.
     fn response(instance: &str, txt: &[&str]) -> Vec<u8> {
         let service = ["_refineid-stream", "_tcp", "local"];
@@ -1568,15 +1582,10 @@ mod tests {
         let mut srv = vec![0, 0, 0, 0];
         srv.extend_from_slice(&47110u16.to_be_bytes());
         srv.extend_from_slice(&name(&host));
-        let mut txt_rdata = Vec::new();
-        for entry in txt {
-            txt_rdata.push(u8::try_from(entry.len()).unwrap());
-            txt_rdata.extend_from_slice(entry.as_bytes());
-        }
         let mut packet = vec![0, 0, 0x84, 0, 0, 0, 0, 4, 0, 0, 0, 0];
         packet.extend(record(&service, super::RR_TYPE_PTR, &name(&full)));
         packet.extend(record(&full, super::RR_TYPE_SRV, &srv));
-        packet.extend(record(&full, super::RR_TYPE_TXT, &txt_rdata));
+        packet.extend(record(&full, super::RR_TYPE_TXT, &txt_data(txt)));
         packet.extend(record(&host, super::RR_TYPE_A, &[192, 0, 2, 10]));
         packet
     }
@@ -1637,6 +1646,20 @@ mod tests {
         assert_eq!(pairing[0].instance, "refineid-7f2a1c84");
         assert_eq!(pairing[0].endpoints, ["192.0.2.10:47110"]);
         assert!(services[1].advertises(DiscoveryMode::Session));
+    }
+
+    #[test]
+    fn a_malformed_or_oversized_txt_cannot_hide_a_second_version() {
+        let version = format!("v={WIRE_VERSION_TEXT}");
+        let mut broken = txt_data(&[&version, "mode=pairing", "V=1"]);
+        broken.pop();
+        assert!(super::parse_txt(&broken).is_empty());
+        broken.push(u8::MAX);
+        assert!(super::parse_txt(&broken).is_empty());
+        let mut entries = vec![version.as_str(), "mode=pairing"];
+        entries.resize(super::MAX_TXT_ENTRIES, "extra");
+        entries.push("V=1");
+        assert!(super::parse_txt(&txt_data(&entries)).is_empty());
     }
 
     #[test]

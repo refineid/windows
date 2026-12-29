@@ -1,22 +1,50 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
-//! Windows writes the user's pairing set atomically under DPAPI.
+//! Device-local serialization of a pairing record.
 //!
-//! Core owns requester records, their stamp, keys and storage confirmation.
-//! Windows frames the set and retains keyless revocation notices separately.
-//! Only the current RAPP stamp can serve. Never migrate stored key material.
+//! A durable [`PairingStore`](crate::store::PairingStore) — on Windows, the
+//! platform credential store — needs the record's bytes. This module is the
+//! only serialization boundary for [`PairingRecord`], and the storage
+//! border it is read back through: a versioned, length-framed encoding with
+//! no external serde surface. The keys travel inside the engine's own
+//! encoding of its record ([`refineid_rapp::encode_pair_record`]), which
+//! [`refineid_rapp::decode_pair_record`] checks back into a record whose
+//! every predicate holds. A record holds no certificate: the card's
+//! authentication certificate is read from the phone at every session and
+//! kept in memory only.
+//!
+//! The encoded blob carries the private key, so [`encode_pairing_record`]
+//! returns it inside [`Zeroizing`]; callers hand it straight to device-only
+//! secret storage and never log it. [`decode_pairing_record`] bounds-checks
+//! every field and rejects trailing bytes, so a truncated or tampered blob
+//! fails closed rather than yielding a half-built record. Neither direction
+//! ever prints a key.
+//!
+//! The set, each record and the engine's keys carry the same RAPP wire
+//! date. No migration is attempted. A superseded set is refused in full.
+//! In a current set, [`decode_pairing_records`] counts refused records so
+//! the store can omit them on write. A later set or record stamp stops
+//! the load so a downgrade cannot overwrite the newer store.
 
-use refineid_rapp::{DisplayName, PAIR_ID_SIZE, PairRecordCodecError, WIRE_VERSION_BYTES};
-use refineid_rapp_requester::persistence::{
-    self as requester, PairingCodecError as RequesterError,
+use refineid_rapp::{
+    DisplayName, EncodedPairRecord, PAIR_ID_SIZE, PairRecordCodecError, WIRE_VERSION_BYTES,
 };
 use zeroize::Zeroizing;
 
 use crate::ids::PairId;
 use crate::store::{Keys, PairingRecord};
 
+/// Format tag identifying a `RefineID` pairing-record blob.
+const PAIRING_BLOB_MAGIC: &[u8] = b"RAPP-pair-record";
+
+/// Format tag identifying a whole stored pairing set.
 const PAIRING_SET_MAGIC: &[u8] = b"RAPP-pair-set";
-const REVOCATION_NOTICE: &[u8] = b"RAPP-revocation";
+
+/// Keys tag: the engine's record, keys held, follows.
+const KEYS_HELD: u8 = 0;
+/// Keys tag: the keys are destroyed; the pair identifier, who revoked, when,
+/// and the peer's last display name follow.
+const KEYS_REVOKED: u8 = 1;
 
 /// Boolean false on the wire.
 const BOOLEAN_FALSE: u8 = 0;
@@ -34,16 +62,16 @@ const TIME_BYTES: usize = size_of::<u64>();
 pub enum PairingCodecError {
     /// The blob did not begin with the pairing-record format tag.
     BadMagic,
-    /// The set belongs to an earlier RAPP stamp. Pair again.
+    /// The pairing set or record predates the current RAPP version.
     Superseded,
-    /// Preserve newer data on downgrade without serving it.
-    NewerStamp,
-    /// Core refused the requester record.
-    Requester(RequesterError),
+    /// The pairing set or record belongs to a later RAPP version.
+    UnsupportedVersion,
     /// The blob ended before a field was fully read.
     Truncated,
     /// Bytes remained after the last field was read.
     TrailingBytes,
+    /// A keys tag was neither held nor revoked.
+    InvalidKeys,
     /// A boolean or presence field was neither zero nor one.
     InvalidBoolean,
     /// A text field was not valid UTF-8.
@@ -52,37 +80,58 @@ pub enum PairingCodecError {
     InvalidDisplayName,
     /// A field is longer than a length prefix can state.
     Oversized,
+    /// The engine refused its record's encoding.
+    PairRecord(PairRecordCodecError),
+    /// The engine's record belongs to a custodian, not to this requester.
+    NotRequester,
 }
 
 impl core::fmt::Display for PairingCodecError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::BadMagic => formatter.write_str("blob is not a pairing record"),
-            Self::Superseded => formatter.write_str("earlier RAPP stamp"),
-            Self::NewerStamp => formatter.write_str("newer RAPP stamp"),
-            Self::Requester(error) => error.fmt(formatter),
+            Self::UnsupportedVersion => formatter.write_str("pairing uses a later RAPP version"),
+            Self::Superseded => formatter.write_str("pairing used an earlier RAPP version"),
             Self::Truncated => formatter.write_str("pairing record ended mid-field"),
             Self::TrailingBytes => formatter.write_str("pairing record had trailing bytes"),
+            Self::InvalidKeys => formatter.write_str("pairing record had an unknown keys tag"),
             Self::InvalidBoolean => formatter.write_str("pairing record had a malformed flag"),
             Self::InvalidText => formatter.write_str("pairing record held invalid text"),
             Self::InvalidDisplayName => {
                 formatter.write_str("pairing record held an invalid display name")
             }
             Self::Oversized => formatter.write_str("pairing record field too long"),
+            Self::PairRecord(error) => write!(formatter, "pairing keys refused: {error}"),
+            Self::NotRequester => formatter.write_str("pairing record is not a requester's"),
         }
     }
 }
 
 impl core::error::Error for PairingCodecError {}
 
-/// Encode a requester record or a keyless Windows revocation notice.
+/// Serializes a pairing record for device-only secret storage.
+///
+/// The returned blob contains the pair-specific private key and is therefore
+/// wrapped in [`Zeroizing`]: hand it directly to device-only storage
+/// and never log it.
 ///
 /// # Errors
-/// Returns an error when the record or a length cannot be encoded.
-fn encode_pairing_record(record: &PairingRecord) -> Result<Zeroizing<Vec<u8>>, PairingCodecError> {
-    match &record.keys {
-        Keys::Held(pairing) => {
-            requester::encode_pairing_record(pairing).map_err(PairingCodecError::Requester)
+///
+/// Fails when the engine cannot encode its record or a field is longer than
+/// a length prefix states.
+pub fn encode_pairing_record(
+    record: &PairingRecord,
+) -> Result<Zeroizing<Vec<u8>>, PairingCodecError> {
+    let mut out = Zeroizing::new(Vec::new());
+    out.extend_from_slice(PAIRING_BLOB_MAGIC);
+    out.extend_from_slice(&WIRE_VERSION_BYTES);
+    let platform = match &record.keys {
+        Keys::Held(requester) => {
+            out.push(KEYS_HELD);
+            let encoded = refineid_rapp::encode_pair_record(requester.pairing())
+                .map_err(PairingCodecError::PairRecord)?;
+            put_bytes(&mut out, encoded.as_bytes())?;
+            requester.peer_platform()
         }
         Keys::Revoked {
             pair_id,
@@ -91,55 +140,57 @@ fn encode_pairing_record(record: &PairingRecord) -> Result<Zeroizing<Vec<u8>>, P
             peer_display_name,
             peer_platform,
         } => {
-            let mut out = Zeroizing::new(Vec::new());
-            out.extend_from_slice(REVOCATION_NOTICE);
+            out.push(KEYS_REVOKED);
             out.extend_from_slice(pair_id.as_bytes());
             out.push(boolean_tag(*by_peer));
             out.extend_from_slice(&at_ms.to_be_bytes());
             put_bytes(&mut out, peer_display_name.as_str().as_bytes())?;
-            put_bytes(&mut out, peer_platform.as_bytes())?;
-            Ok(out)
+            peer_platform.as_str()
         }
-    }
+    };
+    put_bytes(&mut out, platform.as_bytes())?;
+    Ok(out)
 }
 
-/// Decode one member of a Windows pairing set.
+/// Reconstructs a pairing record from a device-only blob.
 ///
 /// # Errors
-/// Only Core can construct a live requester record. A malformed notice
-/// or a record belonging to another stamp cannot supply credentials.
-fn decode_pairing_record(blob: &[u8]) -> Result<PairingRecord, PairingCodecError> {
-    let Some(notice) = blob.strip_prefix(REVOCATION_NOTICE) else {
-        return requester::decode_pairing_record(blob)
-            .map(PairingRecord::from_requester)
-            .map_err(|error| match error {
-                RequesterError::UnsupportedVersion { found } if found > WIRE_VERSION_BYTES => {
-                    PairingCodecError::NewerStamp
-                }
-                RequesterError::UnsupportedVersion { .. }
-                | RequesterError::Pairing(PairRecordCodecError::UnsupportedVersion) => {
-                    PairingCodecError::Superseded
-                }
-                other => PairingCodecError::Requester(other),
-            });
+///
+/// Fails when the blob is not a pairing record, uses an unknown revision, ends
+/// mid-field, carries trailing bytes, or holds a malformed field: keys the
+/// engine refuses or a custodian's record.
+pub fn decode_pairing_record(blob: &[u8]) -> Result<PairingRecord, PairingCodecError> {
+    let mut reader = Reader::new(blob);
+    if reader.take(PAIRING_BLOB_MAGIC.len())? != PAIRING_BLOB_MAGIC {
+        return Err(PairingCodecError::BadMagic);
+    }
+    reader.require_wire_version()?;
+    let record = match reader.take_u8()? {
+        KEYS_HELD => {
+            let encoded = EncodedPairRecord::from_stored(reader.take_length_prefixed()?.to_vec());
+            let keys = refineid_rapp::decode_pair_record(&encoded)
+                .map_err(PairingCodecError::PairRecord)?;
+            PairingRecord::new(keys, reader.take_text()?)
+                .map_err(|_| PairingCodecError::NotRequester)?
+        }
+        KEYS_REVOKED => {
+            let pair_id = PairId::from_array(reader.take_array::<PAIR_ID_SIZE>()?);
+            let by_peer = boolean_from_tag(reader.take_u8()?)?;
+            let at_ms = u64::from_be_bytes(reader.take_array::<TIME_BYTES>()?);
+            let name = DisplayName::parse(reader.take_text()?)
+                .map_err(|_| PairingCodecError::InvalidDisplayName)?;
+            PairingRecord::revoked(pair_id, by_peer, at_ms, name, reader.take_text()?)
+        }
+        _ => return Err(PairingCodecError::InvalidKeys),
     };
-    let mut reader = Reader::new(notice);
-    let pair_id = PairId::from_array(reader.take_array::<PAIR_ID_SIZE>()?);
-    let by_peer = boolean_from_tag(reader.take_u8()?)?;
-    let at_ms = u64::from_be_bytes(reader.take_array::<TIME_BYTES>()?);
-    let name = DisplayName::parse(reader.take_text()?)
-        .map_err(|_| PairingCodecError::InvalidDisplayName)?;
-    let platform = reader.take_text()?;
     reader.finish()?;
-    Ok(PairingRecord::revoked(
-        pair_id, by_peer, at_ms, name, platform,
-    ))
+    Ok(record)
 }
 
 /// Serializes a whole pairing set as one device-only blob.
 ///
 /// The durable store persists every record together so one atomic credential
-/// write covers an insert, update, or removal. Like a single record,
+/// write covers an insert, update, or removal. Like [`encode_pairing_record`],
 /// the result carries private keys and is wrapped in [`Zeroizing`].
 ///
 /// # Errors
@@ -164,8 +215,19 @@ pub struct PairingSet {
     /// The records this build reads, in stored order.
     pub records: Vec<PairingRecord>,
     /// How many stored records were refused and left out of
-    /// [`Self::records`]: from an earlier RAPP stamp.
+    /// [`Self::records`]: of a superseded revision, or holding an engine
+    /// record in a format the engine does not read.
     pub refused: usize,
+}
+
+/// Whether `error` refuses one stored record under the no-migration rule,
+/// so the record is left out of its set and its peer pairs again.
+const fn is_refused_record(error: PairingCodecError) -> bool {
+    matches!(
+        error,
+        PairingCodecError::Superseded
+            | PairingCodecError::PairRecord(PairRecordCodecError::UnsupportedVersion)
+    )
 }
 
 /// Reconstructs a whole pairing set from a device-only blob.
@@ -176,7 +238,7 @@ pub struct PairingSet {
 ///
 /// # Errors
 ///
-/// Fails when the blob is not a pairing set, has a different stamp, ends
+/// Fails when the blob is not a pairing set, uses an unknown revision, ends
 /// mid-field, carries trailing bytes, or holds a malformed record.
 pub fn decode_pairing_records(blob: &[u8]) -> Result<PairingSet, PairingCodecError> {
     if blob.is_empty() {
@@ -186,17 +248,13 @@ pub fn decode_pairing_records(blob: &[u8]) -> Result<PairingSet, PairingCodecErr
     if reader.take(PAIRING_SET_MAGIC.len())? != PAIRING_SET_MAGIC {
         return Err(PairingCodecError::BadMagic);
     }
-    match reader.take_array()?.cmp(&WIRE_VERSION_BYTES) {
-        core::cmp::Ordering::Less => return Err(PairingCodecError::Superseded),
-        core::cmp::Ordering::Greater => return Err(PairingCodecError::NewerStamp),
-        core::cmp::Ordering::Equal => {}
-    }
+    reader.require_wire_version()?;
     let count = reader.take_length()?;
     let mut set = PairingSet::default();
     for _ in 0..count {
         match decode_pairing_record(reader.take_length_prefixed()?) {
             Ok(record) => set.records.push(record),
-            Err(error @ PairingCodecError::Superseded) => {
+            Err(error) if is_refused_record(error) => {
                 refineid_dev_errors::report!(Rapp, "stored pairing refused", error);
                 set.refused += 1;
             }
@@ -255,6 +313,16 @@ impl<'blob> Reader<'blob> {
         Ok(head)
     }
 
+    /// Year, month and day sort chronologically in their stored order.
+    fn require_wire_version(&mut self) -> Result<(), PairingCodecError> {
+        let stamp = self.take(WIRE_VERSION_BYTES.len())?;
+        match stamp.cmp(WIRE_VERSION_BYTES.as_slice()) {
+            core::cmp::Ordering::Less => Err(PairingCodecError::Superseded),
+            core::cmp::Ordering::Equal => Ok(()),
+            core::cmp::Ordering::Greater => Err(PairingCodecError::UnsupportedVersion),
+        }
+    }
+
     /// Takes one byte.
     fn take_u8(&mut self) -> Result<u8, PairingCodecError> {
         self.take(size_of::<u8>())?
@@ -308,9 +376,13 @@ impl<'blob> Reader<'blob> {
 )]
 mod tests {
     use super::{
-        PAIRING_SET_MAGIC, PairingCodecError, RequesterError, WIRE_VERSION_BYTES,
-        decode_pairing_record, decode_pairing_records, encode_pairing_record,
-        encode_pairing_records, put_bytes, put_length, requester,
+        PAIRING_BLOB_MAGIC, PAIRING_SET_MAGIC, PairingCodecError, Reader, decode_pairing_record,
+        decode_pairing_records, encode_pairing_record, encode_pairing_records, put_bytes,
+        put_length,
+    };
+    use refineid_rapp::{
+        PairRecordCodecError, WIRE_VERSION, WIRE_VERSION_BYTES, WireValue,
+        decode_deterministic_cbor, encode_deterministic_cbor,
     };
 
     use crate::store::fixtures::{
@@ -319,6 +391,11 @@ mod tests {
     use crate::store::{
         MemoryPairingStore, PairingRecord, PairingState, PairingStore, revoke_pairing,
     };
+
+    /// The field of the engine's record encoding that holds its RAPP stamp.
+    const KEYS_FORMAT_FIELD: &str = "format_version";
+    /// Single-byte record revision written before the RAPP date stamp.
+    const OLD_REVISION: u8 = 12;
 
     /// The full record.
     fn sample() -> PairingRecord {
@@ -335,13 +412,17 @@ mod tests {
         assert_eq!(left.granted_profiles(), right.granted_profiles());
         assert_eq!(left.peer_display_name(), right.peer_display_name());
         assert_eq!(left.peer_platform(), right.peer_platform());
-        assert_eq!(
-            left.pair_record()
-                .map(refineid_rapp::PairRecord::grants_hash),
-            right
-                .pair_record()
-                .map(refineid_rapp::PairRecord::grants_hash)
-        );
+        assert_eq!(left.revoked_at_ms(), right.revoked_at_ms());
+        match (left.pair_record(), right.pair_record()) {
+            (Some(before), Some(after)) => {
+                assert_eq!(before.grants_hash(), after.grants_hash());
+                assert_eq!(before.created_at_ms(), after.created_at_ms());
+                assert_eq!(before.local_static_public(), after.local_static_public());
+                assert_eq!(before.remote_static_public(), after.remote_static_public());
+            }
+            (None, None) => {}
+            _ => panic!("pairing keys changed state"),
+        }
     }
 
     /// A store holding `record` in the state `prepare` leaves it in.
@@ -421,7 +502,7 @@ mod tests {
     fn rejects_a_foreign_blob() {
         assert!(matches!(
             decode_pairing_record(b"not a pairing record at all"),
-            Err(PairingCodecError::Requester(RequesterError::BadMagic))
+            Err(PairingCodecError::BadMagic)
         ));
     }
 
@@ -431,7 +512,7 @@ mod tests {
         let cut = blob.split_last().map_or(&[][..], |(_, rest)| rest);
         assert!(matches!(
             decode_pairing_record(cut),
-            Err(PairingCodecError::Requester(RequesterError::Truncated))
+            Err(PairingCodecError::Truncated)
         ));
     }
 
@@ -441,38 +522,63 @@ mod tests {
         blob.extend_from_slice(b"!");
         assert!(matches!(
             decode_pairing_record(&blob),
-            Err(PairingCodecError::Requester(RequesterError::TrailingBytes))
+            Err(PairingCodecError::TrailingBytes)
+        ));
+    }
+
+    /// Replace the RAPP stamp without changing the rest of the blob.
+    fn with_version(blob: &[u8], magic: &[u8], version: &[u8]) -> Vec<u8> {
+        let after_version = blob.get(magic.len() + WIRE_VERSION_BYTES.len()..).unwrap();
+        [magic, version, after_version].concat()
+    }
+
+    #[test]
+    fn both_storage_headers_carry_the_wire_date() {
+        let record = sample();
+        let blob = encode_pairing_record(&record).unwrap();
+        let set = encode_pairing_records([&record].into_iter()).unwrap();
+        let body = blob.strip_prefix(PAIRING_BLOB_MAGIC).unwrap();
+        assert!(body.starts_with(&WIRE_VERSION_BYTES));
+        let body = set.strip_prefix(PAIRING_SET_MAGIC).unwrap();
+        assert!(body.starts_with(&WIRE_VERSION_BYTES));
+    }
+
+    #[test]
+    fn a_later_set_or_record_is_preserved_on_downgrade() {
+        let record = sample();
+        let blob = encode_pairing_record(&record).unwrap();
+        let set = encode_pairing_records([&record].into_iter()).unwrap();
+        let [year, month, day] = WIRE_VERSION_BYTES;
+        let later = [year, month, day + 1];
+        let later_record = with_version(&blob, PAIRING_BLOB_MAGIC, &later);
+        let later_set = with_version(&set, PAIRING_SET_MAGIC, &later);
+        assert!(matches!(
+            decode_pairing_records(&set_of(&[later_record])),
+            Err(PairingCodecError::UnsupportedVersion)
+        ));
+        assert!(matches!(
+            decode_pairing_records(&later_set),
+            Err(PairingCodecError::UnsupportedVersion)
         ));
     }
 
     #[test]
-    fn windows_and_core_read_the_same_requester_record() {
-        let local = sample();
-        let blob = encode_pairing_record(&local).unwrap();
-        let shared = requester::decode_pairing_record(&blob).unwrap();
-        assert_eq!(shared.pair_id(), local.pair_id());
-        let shared_blob = requester::encode_pairing_record(&shared).unwrap();
-        assert_same(&local, &decode_pairing_record(&shared_blob).unwrap());
-    }
-
-    #[test]
-    fn no_other_stamp_can_load_even_an_empty_set() {
-        let mut set = PAIRING_SET_MAGIC.to_vec();
-        set.extend_from_slice(&[u8::MIN; WIRE_VERSION_BYTES.len()]);
-        put_length(&mut set, 0).unwrap();
-        assert_eq!(
-            decode_pairing_records(&set).unwrap_err(),
-            PairingCodecError::Superseded
-        );
-        set[PAIRING_SET_MAGIC.len()..][..WIRE_VERSION_BYTES.len()].fill(u8::MAX);
-        assert_eq!(
-            decode_pairing_records(&set).unwrap_err(),
-            PairingCodecError::NewerStamp
-        );
+    fn single_byte_revisions_are_never_loaded() {
+        let record = sample();
+        let blob = encode_pairing_record(&record).unwrap();
+        let set = encode_pairing_records([&record].into_iter()).unwrap();
+        assert!(matches!(
+            decode_pairing_record(&with_version(&blob, PAIRING_BLOB_MAGIC, &[OLD_REVISION])),
+            Err(PairingCodecError::Superseded)
+        ));
+        assert!(matches!(
+            decode_pairing_records(&with_version(&set, PAIRING_SET_MAGIC, &[1])),
+            Err(PairingCodecError::Superseded)
+        ));
     }
 
     /// A stored set of the record blobs `records`.
-    fn set_of(records: &[&[u8]]) -> Vec<u8> {
+    fn set_of(records: &[Vec<u8>]) -> Vec<u8> {
         let mut set = PAIRING_SET_MAGIC.to_vec();
         set.extend_from_slice(&WIRE_VERSION_BYTES);
         put_length(&mut set, records.len()).unwrap();
@@ -482,27 +588,84 @@ mod tests {
         set
     }
 
-    #[test]
-    fn a_set_retains_only_current_requester_records() {
-        let current = record(SECOND_PAIR);
-        let mut earlier = encode_pairing_record(&sample()).unwrap();
-        let stamp = earlier
-            .windows(WIRE_VERSION_BYTES.len())
-            .position(|field| field == WIRE_VERSION_BYTES)
+    /// Change only the inner RAPP stamp, leaving the Windows header current.
+    fn with_earlier_keys_format(record: &PairingRecord) -> Vec<u8> {
+        let keys = refineid_rapp::encode_pair_record(record.pair_record().unwrap()).unwrap();
+        let WireValue::Map(mut fields) = decode_deterministic_cbor(keys.as_bytes()).unwrap() else {
+            panic!("an encoded pair record is a map");
+        };
+        let (year, month, day) = WIRE_VERSION;
+        let stamp = |day: u16| {
+            WireValue::Array(vec![
+                WireValue::Unsigned(u64::from(year)),
+                WireValue::Unsigned(u64::from(month)),
+                WireValue::Unsigned(u64::from(day)),
+            ])
+        };
+        let current = fields.insert(KEYS_FORMAT_FIELD.to_owned(), stamp(day - 1));
+        assert_eq!(current, Some(stamp(day)));
+        let earlier = encode_deterministic_cbor(&WireValue::Map(fields)).unwrap();
+
+        let blob = encode_pairing_record(record).unwrap();
+        let mut reader = Reader::new(&blob);
+        let header = reader
+            .take(PAIRING_BLOB_MAGIC.len() + WIRE_VERSION_BYTES.len())
             .unwrap();
-        earlier[stamp..][..WIRE_VERSION_BYTES.len()].fill(u8::MIN);
-        assert!(requester::is_superseded(&earlier));
+        let keys_tag = reader.take_u8().unwrap();
+        reader.take_length_prefixed().unwrap();
+        let mut rewritten = header.to_vec();
+        rewritten.push(keys_tag);
+        put_bytes(&mut rewritten, &earlier).unwrap();
+        rewritten.extend_from_slice(reader.remaining);
+        rewritten
+    }
+
+    #[test]
+    fn a_set_leaves_out_records_of_an_earlier_protocol_version() {
+        let current = record(SECOND_PAIR);
+        let [year, month, day] = WIRE_VERSION_BYTES;
+        let earlier = with_version(
+            &encode_pairing_record(&sample()).unwrap(),
+            PAIRING_BLOB_MAGIC,
+            &[year, month, day - 1],
+        );
         let decoded = decode_pairing_records(&set_of(&[
-            &earlier,
-            &encode_pairing_record(&current).unwrap(),
+            earlier,
+            encode_pairing_record(&current).unwrap().to_vec(),
         ]))
         .unwrap();
         assert_eq!(decoded.refused, 1);
         let [only] = decoded.records.as_slice() else {
-            panic!("expected only the current record")
+            panic!("expected only the current record");
         };
         assert_same(&current, only);
     }
+
+    #[test]
+    fn a_record_whose_keys_are_in_an_earlier_format_is_refused() {
+        assert!(matches!(
+            decode_pairing_record(&with_earlier_keys_format(&record(FIRST_PAIR))),
+            Err(PairingCodecError::PairRecord(
+                PairRecordCodecError::UnsupportedVersion
+            ))
+        ));
+    }
+
+    #[test]
+    fn a_set_leaves_out_and_counts_records_whose_keys_are_in_an_earlier_format() {
+        let current = record(SECOND_PAIR);
+        let decoded = decode_pairing_records(&set_of(&[
+            with_earlier_keys_format(&record(FIRST_PAIR)),
+            encode_pairing_record(&current).unwrap().to_vec(),
+        ]))
+        .unwrap();
+        assert_eq!(decoded.refused, 1);
+        let [only] = decoded.records.as_slice() else {
+            panic!("expected only the current record");
+        };
+        assert_same(&current, only);
+    }
+
     #[test]
     fn a_set_of_current_records_refuses_none() {
         let records = [sample(), record(SECOND_PAIR)];
@@ -513,11 +676,11 @@ mod tests {
 
     #[test]
     fn a_malformed_record_fails_the_whole_set() {
-        let mut truncated = encode_pairing_record(&record(FIRST_PAIR)).unwrap();
+        let mut truncated = encode_pairing_record(&record(FIRST_PAIR)).unwrap().to_vec();
         truncated.pop();
         assert!(matches!(
-            decode_pairing_records(&set_of(&[&truncated])),
-            Err(PairingCodecError::Requester(RequesterError::Truncated))
+            decode_pairing_records(&set_of(&[truncated])),
+            Err(PairingCodecError::Truncated)
         ));
     }
 }

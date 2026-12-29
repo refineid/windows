@@ -8,8 +8,8 @@
 //! confirmed its storage, together with the labels the peer introduced
 //! itself with. A record is stored before the peer confirms its own storage
 //! (section 4.3 item 4) and serves nothing until that confirmation is
-//! recorded; one found unconfirmed at load was written in a confirmation
-//! window this endpoint did not complete, and is removed with its keys.
+//! recorded. Only the durable store can distinguish an interrupted
+//! confirmation from a live writer when cleaning up abandoned keys.
 //!
 //! Forgetting a pairing here removes its record and destroys its keys
 //! immediately (section 4.6). A pairing the phone revoked keeps no keys and
@@ -430,28 +430,6 @@ pub fn forget_pairing<S: PairingStore + ?Sized>(
     store.remove(pair_id)
 }
 
-/// Removes every stored pairing whose peer never confirmed its storage,
-/// keys included.
-///
-/// Such a record was written inside a confirmation window this endpoint
-/// did not complete (RAPP v26.12.29 section 4.3 item 4); its keys are
-/// destroyed and nobody is told. Returns the removed pair identifiers.
-pub fn remove_unconfirmed<S: PairingStore + ?Sized>(store: &mut S) -> Vec<PairId> {
-    let unconfirmed: Vec<PairId> = store
-        .pair_ids()
-        .into_iter()
-        .filter(|pair_id| {
-            store
-                .get(*pair_id)
-                .is_ok_and(|record| record.state() == PairingState::Unconfirmed)
-        })
-        .collect();
-    for pair_id in &unconfirmed {
-        let _ = store.remove(*pair_id);
-    }
-    unconfirmed
-}
-
 /// An in-memory pairing store for tests and composition.
 #[derive(Debug, Default)]
 pub struct MemoryPairingStore {
@@ -651,24 +629,21 @@ mod tests {
     use super::{
         MemoryPairingStore, PairingRecord, PairingState, PairingStore, REVOCATION_NOTICE_DAYS,
         REVOCATION_NOTICE_MS, StoreError, drop_outlived_revocations, forget_pairing, offer_stands,
-        remove_unconfirmed, revoke_pairing,
+        revoke_pairing,
     };
     use crate::ids::PairId;
     use crate::presence::CardSighting;
     use refineid_rapp::{CertificateFingerprint, IDENTITY_OFFER_GRACE_MS};
 
     #[test]
-    fn an_unconfirmed_record_is_removed_at_load_and_serves_nothing() {
+    fn an_unconfirmed_record_serves_nothing() {
         let mut store = MemoryPairingStore::new();
         store.insert(record(FIRST_PAIR)).unwrap();
         store.insert(unconfirmed_record(SECOND_PAIR)).unwrap();
         let pending = store.get(SECOND_PAIR).unwrap();
         assert_eq!(pending.state(), PairingState::Unconfirmed);
         assert!(!pending.serves());
-        assert_eq!(remove_unconfirmed(&mut store), vec![SECOND_PAIR]);
-        assert!(matches!(store.get(SECOND_PAIR), Err(StoreError::Unknown)));
         assert!(store.get(FIRST_PAIR).unwrap().serves());
-        assert!(remove_unconfirmed(&mut store).is_empty());
     }
 
     #[test]
