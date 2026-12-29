@@ -5,7 +5,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Package,
-    [switch]$RequireFirefoxModule
+    [switch]$RequireFirefoxModule,
+    [switch]$PassThru
 )
 
 Set-StrictMode -Version Latest
@@ -42,3 +43,4 @@ if ($watchers -ne 1) { throw 'Expected one installed watcher in this desktop ses
 if ($RequireFirefoxModule -and !$firefox) { throw 'Firefox has not loaded the installed RefineID PKCS#11 module.' }
 Assert-DevDriverFiles $driver
 Write-Host "Verified $($driver.Architecture) $version MSI files, watcher and loaded RefineID browser and app modules in session $session. Firefox PKCS#11 loaded = $firefox. System services excluded."
+if ($PassThru) { $driver }

@@ -12,36 +12,21 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Run this on Windows.' }
-. "$PSScriptRoot/publish-dev-desktop.ps1"
+. "$PSScriptRoot/dev-build-cache.ps1"
 $sourcePath = (Get-Item -LiteralPath $Source).FullName
-$root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RefineID\Development'
+$root = $devRoot
 $current = Join-Path $root 'Desktop'
 $next = Join-Path $root 'Incoming'
 $previous = Join-Path $root 'Previous'
-$required = 'RefineID.exe', 'RefineID.dll', 'RefineID.pri', 'refineid_rapp_ffi.dll', 'refineid_settings_ffi.dll'
 if ($root.StartsWith($sourcePath + '\', [StringComparison]::OrdinalIgnoreCase) -or
     $sourcePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Build outside the installation directory.'
 }
-foreach ($file in $required) {
-    if (-not (Test-Path -LiteralPath (Join-Path $sourcePath $file) -PathType Leaf)) {
-        throw "Missing $file. Select an unpackaged RefineID build."
-    }
-}
-$deps = Get-Content -LiteralPath (Join-Path $sourcePath 'RefineID.deps.json') -Raw | ConvertFrom-Json
 $cpu = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-if ($deps.runtimeTarget.name -notlike "*/win-$cpu") { throw "Expected a native Windows $cpu build." }
 
 if ($AppOnly) {
     if ($VerifyOnly -or $RequireFirefoxModule) { throw 'App-only deployment cannot verify a live test.' }
     Write-Warning 'App only. Drivers and running processes are unverified. Do not use for hardware acceptance.'
-} else {
-    $version = [version](Get-Item -LiteralPath (Join-Path $sourcePath 'RefineID.dll')).VersionInfo.FileVersion
-    $package = Join-Path (Split-Path $sourcePath) "RefineID.CardDriver-$version-$cpu.msi"
-    if (!(Test-Path -LiteralPath $package -PathType Leaf)) {
-        throw "Missing $version MSI next to the desktop folder. Run scripts/build-dev.ps1 for live testing."
-    }
-    & "$PSScriptRoot/check-dev-drivers.ps1" -Package $package -RequireFirefoxModule:$RequireFirefoxModule
 }
 
 function Remove-PreviousBuild {
@@ -51,16 +36,24 @@ function Remove-PreviousBuild {
     }
 }
 
-foreach ($path in @((Split-Path $root), $root)) {
-    if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path | Out-Null }
-    Assert-PlainDirectory $path
-}
-$lock = [IO.File]::Open((Join-Path $root 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+$lock = Open-DevUpdateLock $root
 try {
+    Assert-NativeDesktop $sourcePath $cpu
+    $version = $null
+    if (!$AppOnly) {
+        $version = [version](Get-Item -LiteralPath (Join-Path $sourcePath 'RefineID.dll')).VersionInfo.FileVersion
+        $package = Join-Path (Split-Path $sourcePath) "RefineID.CardDriver-$version-$cpu.msi"
+        if (!(Test-Path -LiteralPath $package -PathType Leaf)) {
+            throw "Missing $version MSI next to the desktop folder. Run scripts/build-dev.ps1 for live testing."
+        }
+        $driver = & "$PSScriptRoot/check-dev-drivers.ps1" -Package $package -RequireFirefoxModule:$RequireFirefoxModule -PassThru
+    }
     $exe = Join-Path $current 'RefineID.exe'
     $inventory = @(Get-Inventory $sourcePath)
+    Assert-DevBuildSource (Split-Path $sourcePath)
     if ($VerifyOnly) {
         Assert-ManagedBuild $current
+        Assert-NativeDesktop $current $cpu $version
         if (Compare-Object $inventory @(Get-Inventory $current) -CaseSensitive) {
             throw 'The installed desktop differs from the intended build.'
         }
@@ -69,7 +62,7 @@ try {
         if ($running.Count -ne 1 -or $running[0].Path -ne $exe) {
             throw 'Expected only the managed development app running in this session.'
         }
-        $modules = @($running[0].Modules | Where-Object ModuleName -In $required)
+        $modules = @($running[0].Modules | Where-Object ModuleName -In $desktopFiles)
         foreach ($name in 'RefineID.exe', 'RefineID.dll') {
             if ($name -notin $modules.ModuleName) { throw "The desktop has not loaded $name." }
         }
@@ -102,6 +95,7 @@ try {
     Copy-Item -LiteralPath $sourcePath -Destination $next -Recurse -Force
     $inventory | Set-Content -LiteralPath (Join-Path $next $manifest)
     Assert-ManagedBuild $next
+    Assert-NativeDesktop $next $cpu $version
     $closeTimeout = [TimeSpan]::FromSeconds(10)
     foreach ($app in Get-Process -Name RefineID -ErrorAction SilentlyContinue) {
         if ($app.Path -eq $exe -and -not ($app.CloseMainWindow() -and $app.WaitForExit([int]$closeTimeout.TotalMilliseconds))) {
@@ -114,14 +108,35 @@ try {
     }
     try {
         Publish-DevDesktop $next $current
+        try {
+            Assert-ManagedBuild $current
+            Assert-NativeDesktop $current $cpu $version
+        } catch {
+            # Keep unexpected files for inspection and allow the previous
+            # verified desktop to return to its original location.
+            [IO.Directory]::Move($current, (Join-Path $root "Unverified-$([guid]::NewGuid())"))
+            throw
+        }
     } catch {
         if ((Test-Path -LiteralPath $previous) -and !(Test-Path -LiteralPath $current)) {
             Move-Item -LiteralPath $previous -Destination $current
         }
         throw
     }
-    Assert-ManagedBuild $current
     Remove-PreviousBuild
+    if (!$AppOnly) {
+        # The matching drivers and published desktop have both passed. Keep
+        # the update lock through retirement so another install cannot race it.
+        try {
+            Save-DevPair $current $driver.Hashes
+            $version = Get-PairedDevVersion $current $driver.Paths
+        } catch {
+            Write-Warning 'Cannot confirm the installed pair for cleanup. Retry the paired install.'
+            return $exe
+        }
+        try { Invoke-DevBuildCleanup -Repository $PSScriptRoot -Installed $version -Clean }
+        catch { Write-Warning 'Temporary build cleanup deferred to housekeeping.' }
+    }
     $exe
 } finally {
     $lock.Dispose()

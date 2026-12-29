@@ -39,7 +39,9 @@ national electronic identity cards.
   (no magic numbers), size STPA to the change, and delete replaced
   code/APIs in the same change.
 - **Toolchain & style:** on Windows run `scripts/setup-dev-tools.ps1`
-  ([doc/toolchain.md](doc/toolchain.md)). Rust stays on `stable`; refresh
+  ([doc/toolchain.md](doc/toolchain.md)). Reuse the
+  [shared Cargo target](doc/windows-development.md#prepare-a-machine)
+  across worktrees unless the task needs isolation. Rust stays on `stable`; refresh
   `refineid-core` deps (`cargo update -p refineid-rapp`) when core moves.
   Format with `cargo fmt` and `csharpier`, Clippy `-D warnings` on host
   and Windows targets, rustdoc warnings denied. ISO-8859-15 symbols
@@ -57,7 +59,9 @@ national electronic identity cards.
   Choose either review path described there and follow
   [Core's review procedure](https://github.com/refineid/core/blob/main/.agents/skills/deep-code-review/SKILL.md).
 - **Live Windows tests:** follow [Windows development](doc/windows-development.md).
-  Build the desktop and MSI together with `scripts/build-dev.ps1`. Install
+  Build the desktop and MSI together with `$bundle = ./scripts/build-dev.ps1`.
+  Use the returned temporary folder for tests. Reserve `-Destination`
+  for copies you intend to keep and manage yourself. Install
   the MSI with `scripts/install-dev-drivers.ps1 -Package <msi>` from the
   non-elevated desktop so the watcher can take over. Before
   asking for card or phone interaction, run `scripts/install-dev-app.ps1
@@ -70,7 +74,8 @@ national electronic identity cards.
 - **UI only:** use `scripts/install-dev-app.ps1 -Source <desktop> -AppOnly`
   for trusted standalone builds without live acceptance. Launch the
   returned executable. Keep documents outside the managed deployment.
-  Clean up your own temporary build copies after testing.
+  Leave the matching inputs for verification. The next paired install
+  cleans up older managed builds. Remove your own scratch copies after testing.
 - **Signing:** SSH-sign each local commit, including merges. Check
   `git config --get gpg.format` (ssh), `user.signingkey` and
   `commit.gpgsign` (true) in this clone. Use `git commit -S` and verify
