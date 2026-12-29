@@ -8,7 +8,7 @@
 //! builds, checks and finishes the documents; this module carries its
 //! two calls over the paired phone's session: `read_certificate` with
 //! kind `signature`, then `sign_document` for one document or
-//! `batch_sign_documents` for several (RAPP v26.12.28 section 9.3). The
+//! `batch_sign_documents` for several (RAPP v26.12.29 section 9.3). The
 //! session is this computer's own requester over the stream transport,
 //! dialled from the DNS-SD session record the phone advertises.
 //!

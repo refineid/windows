@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-apdu"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-build-number",
  "zeroize",
@@ -675,11 +675,11 @@ dependencies = [
 
 [[package]]
 name = "refineid-atr"
-version = "26.12.28"
+version = "26.12.29"
 
 [[package]]
 name = "refineid-auth"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "getrandom",
  "hmac",
@@ -694,11 +694,11 @@ dependencies = [
 
 [[package]]
 name = "refineid-ber"
-version = "26.12.28"
+version = "26.12.29"
 
 [[package]]
 name = "refineid-build-number"
-version = "26.12.28"
+version = "26.12.29"
 
 [[package]]
 name = "refineid-card-manager-core"
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-card-ops"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "hex",
  "refineid-apdu",
@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-cms"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "base64ct",
  "const-oid",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-digest"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "md-5",
  "sha1",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-doc-sign"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "base64ct",
  "const-oid",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-emrtd"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-apdu",
  "refineid-ber",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-pace"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "aes",
  "bp384",
@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-pcsc"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "pcsc",
  "refineid-apdu",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-pkcs11"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "getrandom",
  "hex",
@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-pkcs15"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-apdu",
  "refineid-ber",
@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-requester"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "getrandom",
  "refineid-cms",
@@ -1016,14 +1016,14 @@ dependencies = [
 
 [[package]]
 name = "refineid-remote"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-digest",
 ]
 
 [[package]]
 name = "refineid-scs"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "aes-gcm",
  "base64ct",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-sign"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "refineid-apdu",
  "refineid-auth",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-x509"
-version = "26.12.28"
+version = "26.12.29"
 dependencies = [
  "const-oid",
  "refineid-ber",
