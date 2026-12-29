@@ -824,7 +824,7 @@ mod tests {
             CREATED_AT_MS,
         )
         .expect("a pair record");
-        PairingRecord::new(keys, "iOS".to_owned())
+        PairingRecord::new(keys, "iOS".to_owned()).expect("requester fixture")
     }
 
     fn requester(first: bool) -> Requester<MemoryPairingStore> {

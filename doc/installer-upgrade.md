@@ -257,21 +257,18 @@ at every sign-in:
 - Remove the old `agent.log` and `bin\` copies outside Program Files.
   Keep `pairing-set.lock` and `pairing-confirmation.lock`. Readers use
   these files to distinguish a live update from an interrupted one.
-- A stored pairing record of a superseded revision is refused and the set
-  is written back without it, as before. Revision 10 and earlier records
-  could hold the card's authentication certificate; revision 11 holds none,
-  so a pairing made by an earlier build is paired again.
-- A stored set this build cannot decode is deleted with its card sightings,
-  unless it is of a revision above this build's: a later build wrote it,
-  and a downgrade keeps it for that build. A set DPAPI cannot unprotect is
-  kept: that may be a profile whose keys are not loaded, not a format.
-- In both cases the store leaves the empty file `earlier-pairing-removed`.
-  While it is there and nothing is paired, the app shows "The pairing was
-  made with an earlier RefineID. Pair again." in place of "No phone is
-  paired with this device."; storing a pairing removes it.
-- Kept: `pairing-set.dpapi` of the current format, `card-sightings`,
-  `trusted-lists`, `ca-certificates`, and the development app's
-  `dev-errors-cleared`.
+- Core encodes each requester record. Windows protects the collection and
+  keyless revocation notices with DPAPI. The set uses the same RAPP stamp
+  as Core. There is no independent Windows revision or format migration.
+- A local stamp change requires pairing again. Keep newer data on downgrade
+  without using it. Keep data DPAPI cannot open, since the user's profile
+  keys may be unavailable. A failed handshake or network advertisement
+  never invalidates a local pairing.
+- Removing an unusable pairing leaves an empty `earlier-pairing-removed`
+  notice. When no pairing is available, WinUI asks the user to pair
+  again. Saving a new pairing removes the notice.
+- Keep the current `pairing-set.dpapi`, `card-sightings`, `trusted-lists`,
+  `ca-certificates` and the development app's `dev-errors-cleared`.
 
 ## Development installs
 

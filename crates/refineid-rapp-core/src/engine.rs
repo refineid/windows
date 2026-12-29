@@ -1384,9 +1384,9 @@ impl<Store: PairingStore> Requester<Store> {
         let (pair_record, storage) = confirmation
             .into_storage(crate::clock::unix_time_ms())
             .map_err(|_| PairingError::Channel)?;
-        self.store
-            .insert(PairingRecord::new(pair_record, intro.platform))
-            .map_err(PairingError::Store)?;
+        let pending = PairingRecord::new(pair_record, intro.platform)
+            .map_err(|_| PairingError::ProtocolViolation)?;
+        self.store.insert(pending).map_err(PairingError::Store)?;
         let confirmed = if self.withdrawn() {
             Err(PairingError::DeniedLocally)
         } else {

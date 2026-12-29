@@ -4,7 +4,7 @@
 //! Durable pairing storage, protected to the Windows user by DPAPI.
 //!
 //! RAPP requires the pair keys to live in device-only, non-migrating secret
-//! storage (RAPP v26.11.2 section 4.3 item 4). The whole pairing set is
+//! storage (RAPP v26.12.29 section 4.3 item 4). The whole pairing set is
 //! serialized by [`refineid_rapp_core::persistence`], protected with
 //! `CryptProtectData` to the current user under a purpose entropy, and
 //! written as one file in the user's local application data, through a
@@ -52,7 +52,7 @@
 //! without it, so it is refused once.
 //!
 //! Beside the set, in a directory of plain files, one per pairing, the
-//! store keeps the last card a session heard present (RAPP v26.11.2
+//! store keeps the last card a session heard present (RAPP v26.12.29
 //! section 8.4): a pair identifier, the fingerprint of a public certificate
 //! and a time, nothing secret. Every requester process of this user offers
 //! the phone's identity by it, and a session refreshes it every few
@@ -150,7 +150,7 @@ impl ProtectedPairingStore {
         let set = match read_pairing_set(&directory)? {
             Some(blob) => match decode_pairing_records(&blob) {
                 Ok(set) => set,
-                Err(error) if written_by_a_later_build(error) => {
+                Err(PairingCodecError::NewerStamp) => {
                     return Err(CredentialStoreError::InvalidStoredPairing);
                 }
                 Err(error) => {
@@ -246,7 +246,7 @@ impl ProtectedPairingStore {
     }
 
     /// Records that the phone revoked `pair_id` with its `pairing_revoked`
-    /// close (RAPP v26.11.2 section 4.6 item 4): the keys are destroyed and
+    /// close (RAPP v26.12.29 section 4.6 item 4): the keys are destroyed and
     /// the record stays so the user is told.
     ///
     /// # Errors
@@ -654,12 +654,6 @@ fn bounds_an_offer(
         && records
             .iter()
             .any(|record| record.pair_id() == pair_id && record.serves())
-}
-
-/// Whether `error` refuses a set a later build wrote: one of a revision
-/// above this build's. A downgrade keeps it, for the later build to read.
-const fn written_by_a_later_build(error: PairingCodecError) -> bool {
-    matches!(error, PairingCodecError::UnsupportedVersion { .. })
 }
 
 /// Removes [`EARLIER_BUILD_FILES`] from `directory`. One that cannot be
@@ -1275,7 +1269,7 @@ pub mod test_records {
             created_at_ms,
         )
         .expect("record");
-        PairingRecord::new(keys, "iOS".to_owned())
+        PairingRecord::new(keys, "iOS".to_owned()).expect("requester fixture")
     }
 
     /// The fixtures' certificate, parsed.
@@ -1545,6 +1539,7 @@ mod tests {
             refineid_rapp::decode_pair_record(&stored).expect("pending record"),
             "iOS".to_owned(),
         )
+        .expect("requester fixture")
     }
 
     #[test]
@@ -1654,9 +1649,8 @@ mod tests {
 
     /// A synthetic stored set in no format any build writes.
     const NO_KNOWN_FORMAT: &[u8] = b"synthetic set in no known format";
-    /// A synthetic stored set of a revision far above this build's: the
-    /// set's format tag followed by the revision byte `~`.
-    const LATER_REVISION: &[u8] = b"RAPP-pair-set~";
+    /// A synthetic set with a later RAPP stamp.
+    const FUTURE_SET: &[u8] = b"RAPP-pair-set\x63\x0c\x1f";
 
     /// Stores `plain`, protected, as the set in `directory`.
     fn store_protected(directory: &std::path::Path, plain: &[u8]) {
@@ -1683,7 +1677,7 @@ mod tests {
     #[test]
     fn a_set_a_later_build_wrote_is_kept() {
         let directory = TestDirectory::new("later");
-        store_protected(&directory.0, LATER_REVISION);
+        store_protected(&directory.0, FUTURE_SET);
         assert!(load_from(directory.0.clone()).is_err());
         assert!(directory.0.join(PAIRING_SET_FILE).exists());
         assert!(!directory.0.join(EARLIER_PAIRING_NOTICE).exists());

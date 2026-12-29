@@ -27,12 +27,7 @@
                     AutomationProperties.AutomationId="ReadPortrait"
                     Click="Media_Click"
                 />
-                <Image
-                    x:Name="Portrait"
-                    MaxHeight="180"
-                    Stretch="Uniform"
-                    Visibility="Collapsed"
-                />
+                <Image x:Name="Portrait" MaxHeight="180" Stretch="Uniform" Visibility="Collapsed" />
                 <Button
                     x:Name="SignatureButton"
                     x:Uid="SignatureButton"

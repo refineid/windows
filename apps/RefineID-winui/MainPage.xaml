@@ -144,14 +144,14 @@
                                         SelectionChanged="ReaderSelectorBox_SelectionChanged"
                                         Visibility="Collapsed"
                                     />
-                            <Button
-                                x:Name="TravelButton"
-                                x:Uid="TravelButton"
-                                VerticalAlignment="Center"
-                                AutomationProperties.AutomationId="TravelDocument"
-                                Click="Travel_Click"
-                                Visibility="Collapsed"
-                            />
+                                    <Button
+                                        x:Name="TravelButton"
+                                        x:Uid="TravelButton"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.AutomationId="TravelDocument"
+                                        Click="Travel_Click"
+                                        Visibility="Collapsed"
+                                    />
                                     <Button
                                         x:Name="ForgetIdentityButton"
                                         x:Uid="ForgetIdentityButton"

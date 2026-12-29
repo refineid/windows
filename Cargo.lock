@@ -983,6 +983,7 @@ dependencies = [
  "refineid-cms",
  "refineid-dev-errors",
  "refineid-rapp",
+ "refineid-rapp-requester",
  "serde",
  "serde_json",
  "sha2",
