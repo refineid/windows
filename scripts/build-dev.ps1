@@ -3,15 +3,22 @@
 #requires -Version 7.3
 # Build the native desktop and unsigned driver package together for a live test.
 [CmdletBinding()]
-param([ValidateNotNullOrEmpty()][string]$Destination)
+param(
+    [ValidateNotNullOrEmpty()][string]$Destination,
+    [ValidateSet('arm64', 'x64')][string]$Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+)
 
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Run this on Windows.' }
 . "$PSScriptRoot/dev-build-cache.ps1"
-$cpu = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+$cpu = $Architecture.ToLowerInvariant()
 $root = Split-Path $PSScriptRoot
 $temporary = !$PSBoundParameters.ContainsKey('Destination')
 if ($temporary) {
+    # Retirement compares against the pair installed on this machine.
+    if ($cpu -ne [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+        throw 'Give -Destination for a build going to another computer.'
+    }
     $cache = Get-DevBuildCache $root
     [IO.Directory]::CreateDirectory($cache) | Out-Null
     Assert-PlainDirectory $cache

@@ -264,8 +264,20 @@
   <data name="TravelNoSignature" xml:space="preserve">
     <value>Chippet saknar namnteckning.</value>
   </data>
+  <data name="PairingNotFound" xml:space="preserve">
+    <value>Ingen telefon hittades. Öppna RefineID på telefonen.</value>
+  </data>
+  <data name="PairingExpired" xml:space="preserve">
+    <value>Tiden gick ut. Försök igen med den aktuella koden.</value>
+  </data>
+  <data name="PairingUnconfirmed" xml:space="preserve">
+    <value>Telefonen bekräftade inte parkopplingen. Försök igen.</value>
+  </data>
+  <data name="PairingSaveFailed" xml:space="preserve">
+    <value>Windows kunde inte spara parkopplingen.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
-    <value>Parkopplingen misslyckades.</value>
+    <value>Anslutningen avbröts. Försök igen.</value>
   </data>
   <data name="ReaderComboBox.Header" xml:space="preserve">
     <value>Kortläsare</value>

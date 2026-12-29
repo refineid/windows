@@ -423,11 +423,15 @@ fn dial_while(
     Err(StreamError::Unreachable)
 }
 
-/// Why a requester dials its custodian (RAPP v26.11.2 section 8.3).
+/// Why a requester dials its custodian (RAPP §8.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialCause {
     /// A local consumer asks for the card with no session open.
     ConsumerRequest,
+    /// Rejoin a displayed card or fill a missing browser identity. May
+    /// ask an idle holder to yield, but has the same redial limits as
+    /// background observation, including after a verified withdrawal.
+    RefreshIdentity,
     /// The requester keeps its session to the custodian: it dials when the
     /// custodian appears and within the redial window.
     Holding,
@@ -517,7 +521,17 @@ fn dialled_session(
     }
     let pair_id = pairing.pair_id();
     let unix_seconds = crate::clock::unix_time_seconds();
-    let services = browse_until(browse_window, stopped);
+    // A session announcement wins immediately, even while the platform
+    // collects BLE advertisements (§8.3). Wait for the TXT record as well
+    // as the target and address. A pairing offer or someone else's hint
+    // must not shorten our search.
+    let services = browse_while(browse_window, stopped, |records| {
+        let found = session_candidates(records.services(), pairing, unix_seconds);
+        found.withdrawn
+            || found.services.iter().any(|service| {
+                !view::is_withdrawn(pair_id) || view::new_instance(pair_id, &service.instance)
+            })
+    });
     if stopped() {
         return Err(StreamError::NotDue);
     }
@@ -544,7 +558,9 @@ fn dialled_session(
             return Ok(transport);
         }
     }
-    view::dial_failed(pair_id, crate::clock::continuous_ms());
+    if !found.services.is_empty() {
+        view::dial_failed(pair_id, crate::clock::continuous_ms());
+    }
     Err(StreamError::Unreachable)
 }
 
@@ -717,11 +733,11 @@ impl MdnsRecords {
         map.insert(key, (value, now));
     }
 
-    fn into_services(mut self) -> Vec<StreamService> {
+    fn services(&mut self) -> Vec<StreamService> {
         self.evict_expired(Instant::now());
         let mut found = Vec::new();
-        for (instance, _) in self.instances {
-            let Some(((port, host, responder), _)) = self.services.get(&instance) else {
+        for (instance, _) in &self.instances {
+            let Some(((port, host, responder), _)) = self.services.get(instance) else {
                 continue;
             };
             let mut endpoints = Vec::new();
@@ -738,14 +754,14 @@ impl MdnsRecords {
             }
             let label = instance
                 .strip_suffix(&format!(".{STREAM_SERVICE_TYPE}"))
-                .unwrap_or(&instance)
+                .unwrap_or(instance)
                 .to_owned();
             found.push(StreamService {
                 instance: label,
                 endpoints,
                 txt: self
                     .texts
-                    .get(&instance)
+                    .get(instance)
                     .map_or_default(|(txt, _)| txt.clone()),
             });
         }
@@ -999,6 +1015,14 @@ pub fn browse_stream_services(timeout: Duration) -> Vec<StreamService> {
 }
 
 fn browse_until(timeout: Duration, stopped: &dyn Fn() -> bool) -> Vec<StreamService> {
+    browse_while(timeout, stopped, |_| false)
+}
+
+fn browse_while(
+    timeout: Duration,
+    stopped: &dyn Fn() -> bool,
+    complete: impl Fn(&mut MdnsRecords) -> bool,
+) -> Vec<StreamService> {
     if stopped() {
         return Vec::new();
     }
@@ -1027,8 +1051,11 @@ fn browse_until(timeout: Duration, stopped: &dyn Fn() -> bool) -> Vec<StreamServ
             std::net::SocketAddr::V6(_) => None,
         };
         parse_mdns_response(&buffer[..read], responder, &mut records);
+        if complete(&mut records) {
+            break;
+        }
     }
-    records.into_services()
+    records.services()
 }
 
 /// One PTR question for the stream service type, class IN, with the
@@ -1704,7 +1731,7 @@ mod tests {
             None,
             &mut records,
         );
-        let services = records.into_services();
+        let services = records.services();
         assert_eq!(services.len(), 2);
         let pairing: Vec<_> = services
             .iter()
@@ -1724,7 +1751,7 @@ mod tests {
             None,
             &mut records,
         );
-        let services = records.into_services();
+        let services = records.services();
         assert!(!services[0].advertises(DiscoveryMode::Pairing));
     }
 

@@ -49,6 +49,7 @@
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <DeviceCapability Name="bluetooth" />
   </Capabilities>
 
   <!-- The one inbound path the app needs: the phone's mDNS answers to the

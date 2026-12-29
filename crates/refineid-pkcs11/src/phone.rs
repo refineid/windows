@@ -28,6 +28,7 @@ use refineid_pkcs11::remote::{
     RemoteOffer, RemoteSignError, RemoteTokenSource, SessionCertificate,
 };
 use refineid_pkcs11::slot_kind::RemoteSlotId;
+use refineid_rapp_ble::phone::{self, ReachError};
 use refineid_rapp_core::clock::unix_time_ms;
 use refineid_rapp_core::engine::{
     OperationOutcome, Requester, RequesterConfig, SessionError, Withdrawal,
@@ -36,8 +37,8 @@ use refineid_rapp_core::identity::ReportedCard;
 use refineid_rapp_core::ids::PairId;
 use refineid_rapp_core::message::{CertificateFingerprint, CloseReason, ResultError};
 use refineid_rapp_core::operations::{CardKeyProfile, CardOperationResult, SignatureAlgorithm};
-use refineid_rapp_core::store::{PairingRecord, PairingStore as _, offer_stands};
-use refineid_rapp_core::stream::{DialCause, dial_session_until};
+use refineid_rapp_core::store::offer_stands;
+use refineid_rapp_core::stream::DialCause;
 use refineid_remote::{
     DigestLength, DisplayText, RemoteKeyProfile, RsaPkcs1Hash, Sha2Alg, SignatureRequest,
     SignatureScheme,
@@ -51,7 +52,7 @@ use refineid_windows_credential_store::phone_issuers::PhoneIssuers;
 /// The token label of the phone's slot: the PIN it asks for is the phone's.
 const TOKEN_LABEL: &str = "Phone Basic PIN 1";
 
-/// How long one DNS-SD browse listens for the paired phone's session record.
+/// Bound discovery on the worker, without extending the browser wait.
 const BROWSE_WINDOW: Duration = Duration::from_secs(2);
 
 /// The context when this computer has no name: the product's.
@@ -204,25 +205,22 @@ impl RemoteTokenSource for PhoneSource {
 /// when no session confirmed a card. The session is closed after.
 fn confirmed_certificate(pair_id: PairId, withdrawal: &Withdrawal) -> Option<OwnedCert> {
     let store = ProtectedPairingStore::load().ok()?;
-    let keys = store
+    store
         .usable_pairing()
-        .filter(|record| record.pair_id() == pair_id)
-        .and_then(PairingRecord::serving_record)?;
+        .filter(|record| record.pair_id() == pair_id)?;
     let stopped = withdrawal.clone();
     let access = phone_window(move || stopped.is_raised());
     if access.is_raised() {
         return None;
     }
-    let transport = dial_session_until(
-        keys,
-        &[],
+    let mut requester = Requester::new(RequesterConfig::this_computer(), store).following(access);
+    let mut session = phone::connect(
+        &mut requester,
+        pair_id,
         BROWSE_WINDOW,
         DialCause::ConsumerRequest,
-        &|| access.is_raised(),
     )
     .ok()?;
-    let mut requester = Requester::new(RequesterConfig::this_computer(), store).following(access);
-    let mut session = requester.connect(pair_id, transport).ok()?;
     check_session(&mut requester, &mut session).ok()?;
     let certificate = requester
         .await_card_report(&mut session)
@@ -286,11 +284,6 @@ fn run_signature(
         .filter(|record| slot_id(record.pair_id()) == *slot)
         .ok_or(RemoteSignError::Withdrawn)?;
     let pair_id = record.pair_id();
-    let keys = store
-        .get(pair_id)
-        .ok()
-        .and_then(PairingRecord::serving_record)
-        .ok_or(RemoteSignError::Withdrawn)?;
     let profile = key_profile_of_certificate(certificate).ok_or(RemoteSignError::Unsupported)?;
     if !request.scheme().supports_key_profile(profile) {
         return Err(RemoteSignError::Unsupported);
@@ -311,18 +304,22 @@ fn run_signature(
     if access.is_raised() {
         return Err(RemoteSignError::Withdrawn);
     }
-    let transport = dial_session_until(
-        keys,
-        &[],
+    let mut requester = Requester::new(RequesterConfig::this_computer(), store).following(access);
+    let mut session = match phone::connect(
+        &mut requester,
+        pair_id,
         BROWSE_WINDOW,
         DialCause::ConsumerRequest,
-        &|| access.is_raised(),
-    )
-    .map_err(|_| RemoteSignError::Unreachable)?;
-    let mut requester = Requester::new(RequesterConfig::this_computer(), store).following(access);
-    let mut session = match requester.connect(pair_id, transport) {
+    ) {
         Ok(session) => session,
-        Err(SessionError::ClosedByPeer(CloseReason::PairingRevoked)) => {
+        Err(
+            ReachError::Withdrawn
+            | ReachError::Pairing(
+                SessionError::ClosedByPeer(CloseReason::PairingRevoked)
+                | SessionError::NotPaired
+                | SessionError::Withdrawn,
+            ),
+        ) => {
             return Err(RemoteSignError::Withdrawn);
         }
         Err(_) => return Err(RemoteSignError::Unreachable),

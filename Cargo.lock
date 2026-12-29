@@ -952,6 +952,7 @@ dependencies = [
  "refineid-rapp",
  "refineid-rapp-core",
  "windows",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1000,6 +1001,7 @@ dependencies = [
  "refineid-cms",
  "refineid-dev-errors",
  "refineid-rapp",
+ "refineid-rapp-ble",
  "refineid-rapp-core",
  "refineid-windows-credential-store",
  "serde",
@@ -1112,6 +1114,7 @@ dependencies = [
  "refineid-pace",
  "refineid-pcsc",
  "refineid-rapp",
+ "refineid-rapp-ble",
  "refineid-rapp-core",
  "refineid-rapp-requester",
  "refineid-remote",
@@ -1137,6 +1140,7 @@ dependencies = [
  "refineid-cms",
  "refineid-dev-errors",
  "refineid-pkcs11",
+ "refineid-rapp-ble",
  "refineid-rapp-core",
  "refineid-remote",
  "refineid-stamp",

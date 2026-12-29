@@ -21,6 +21,7 @@ hayro-jpeg2000 = { version = "0.6", default-features = false, features = ["std"]
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 refineid-cms.workspace = true
 refineid-dev-errors.workspace = true
+refineid-rapp-ble.workspace = true
 refineid-rapp-core.workspace = true
 refineid-rapp.workspace = true
 refineid-windows-credential-store.workspace = true

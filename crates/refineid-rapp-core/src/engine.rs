@@ -1667,6 +1667,29 @@ impl<Store: PairingStore> Requester<Store> {
         }
     }
 
+    /// Cooperate with another local consumer of a single-channel transport.
+    /// Call only from the idle driver, never from an in-flight operation.
+    /// A concurrent peer withdrawal or revocation overrides local handoff.
+    pub fn yield_idle_link<Transport: FrameTransport>(
+        &mut self,
+        session: &mut Session<Transport>,
+    ) -> bool {
+        if session.end.is_some() || !session.transport.handoff_requested() || self.withdrawn() {
+            return false;
+        }
+        self.disconnect(session, CloseReason::Normal);
+        if session.end == Some(SessionEnd::LocalClose) {
+            // Access to the shared bearer was lost. Resume only within the
+            // normal redial window, after a fresh sighting, or on demand.
+            crate::view::session_ended(
+                session.pair_id,
+                RequesterSessionEnd::Loss,
+                current_time_ms(),
+            );
+        }
+        true
+    }
+
     /// Keeps an idle session alive for one receive: answers the peer's
     /// ping, sends ours after 5 seconds of silence, notes `card.status`, and
     /// ends the session after 30 seconds of silence or on the peer's close

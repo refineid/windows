@@ -264,8 +264,20 @@
   <data name="TravelNoSignature" xml:space="preserve">
     <value>No signature on the chip.</value>
   </data>
+  <data name="PairingNotFound" xml:space="preserve">
+    <value>No phone found. Open RefineID on your phone.</value>
+  </data>
+  <data name="PairingExpired" xml:space="preserve">
+    <value>Time ran out. Try again with the current code.</value>
+  </data>
+  <data name="PairingUnconfirmed" xml:space="preserve">
+    <value>The phone didn’t confirm the pairing. Try again.</value>
+  </data>
+  <data name="PairingSaveFailed" xml:space="preserve">
+    <value>Windows couldn’t save the pairing.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
-    <value>The pairing attempt failed.</value>
+    <value>Connection interrupted. Try again.</value>
   </data>
   <data name="ReaderComboBox.Header" xml:space="preserve">
     <value>Card reader</value>

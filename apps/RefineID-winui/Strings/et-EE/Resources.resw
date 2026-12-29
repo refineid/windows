@@ -264,8 +264,20 @@
   <data name="TravelNoSignature" xml:space="preserve">
     <value>Kiibil pole allkirja.</value>
   </data>
+  <data name="PairingNotFound" xml:space="preserve">
+    <value>Telefoni ei leitud. Ava telefonis RefineID.</value>
+  </data>
+  <data name="PairingExpired" xml:space="preserve">
+    <value>Aeg sai otsa. Proovi uuesti telefonis kuvatava koodiga.</value>
+  </data>
+  <data name="PairingUnconfirmed" xml:space="preserve">
+    <value>Telefon ei kinnitanud sidumist. Proovi uuesti.</value>
+  </data>
+  <data name="PairingSaveFailed" xml:space="preserve">
+    <value>Windows ei saanud sidumist salvestada.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
-    <value>Sidumiskatse ebaõnnestus.</value>
+    <value>Ühendus katkes. Proovi uuesti.</value>
   </data>
   <data name="ReaderComboBox.Header" xml:space="preserve">
     <value>Kaardilugeja</value>

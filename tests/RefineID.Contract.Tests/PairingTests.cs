@@ -8,6 +8,26 @@ using Xunit;
 
 public sealed class PairingTests
 {
+    [Theory]
+    [InlineData("""{"state":"handshake_failed"}""")]
+    [InlineData("""{"state":"protocol_failure"}""")]
+    public void A_connection_failure_suggests_checking_both_versions(string response) =>
+        Assert.Equal(PairingPhase.CheckUpdates, Read(response).State);
+
+    [Theory]
+    [InlineData("code_not_accepted", "PairingInputError")]
+    [InlineData("phone_not_found", "PairingNotFound")]
+    [InlineData("expired", "PairingExpired")]
+    [InlineData("storage_unconfirmed", "PairingUnconfirmed")]
+    [InlineData("store_unavailable", "PairingSaveFailed")]
+    [InlineData("interrupted", "PairingFailed")]
+    [InlineData("version_mismatch", "PairingVersionMismatch")]
+    public void Pairing_failure_has_a_localized_reason(string state, string resource)
+    {
+        var result = Read($$"""{"state":"{{state}}","message":"untrusted native text"}""");
+        Assert.Equal(resource, PairingNotice.For(result.State));
+    }
+
     [Fact]
     public void The_remote_signing_request_carries_the_readers_exact_selection()
     {

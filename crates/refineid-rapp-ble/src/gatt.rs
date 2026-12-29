@@ -16,11 +16,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::channel::Channel;
 use refineid_rapp::ble_sar::{BleSarError, BleSarReassembler, segment};
 use refineid_rapp::{BLE_CANDIDATE_ID, BLE_PROFILE, BinaryFrame, PairingOfferError};
 use refineid_rapp_core::limits;
 use refineid_rapp_core::offer::{BootstrapAnswer, TransportProfile};
-use refineid_rapp_core::stream::{DialPurpose, StreamError};
+use refineid_rapp_core::stream::{DialCause, DialPurpose, StreamError};
 use refineid_rapp_core::transport::{FrameTransport, TransportError};
 use windows::Devices::Bluetooth::GenericAttributeProfile::{
     GattCharacteristic, GattClientCharacteristicConfigurationDescriptorValue,
@@ -76,6 +77,8 @@ pub enum RappCharacteristic {
 /// user is shown the one that applies (core STPA R-51, R-52).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BleLinkError {
+    /// Another local requester is using the central's RAPP channel.
+    InUse,
     /// Windows could not reach the advertiser at all.
     Unreachable,
     /// The advertiser does not serve the RAPP service.
@@ -107,6 +110,7 @@ pub enum BleLinkError {
 impl core::fmt::Display for BleLinkError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            Self::InUse => formatter.write_str("the Bluetooth link is in use"),
             Self::Unreachable => write!(formatter, "the phone could not be reached over Bluetooth"),
             Self::ServiceMissing => write!(formatter, "the device does not serve RAPP"),
             Self::CharacteristicMissing(which) => {
@@ -172,6 +176,8 @@ pub struct BleLink {
     arrivals: Receiver<Arrival>,
     value_changed: i64,
     receive_deadline: Duration,
+    // Last field: release only after the subscription and device close.
+    _channel: Channel,
 }
 
 impl core::fmt::Debug for BleLink {
@@ -211,7 +217,27 @@ impl BleLink {
         purpose: DialPurpose<'_>,
         receive_deadline: Duration,
     ) -> Result<Self, BleLinkError> {
-        let opened = Self::opened(address, purpose, receive_deadline);
+        Self::open_until(
+            address,
+            purpose,
+            receive_deadline,
+            DialCause::ConsumerRequest,
+            &|| false,
+        )
+    }
+
+    pub(crate) fn open_until(
+        address: AdvertiserAddress,
+        purpose: DialPurpose<'_>,
+        receive_deadline: Duration,
+        cause: DialCause,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Self, BleLinkError> {
+        let ownership = Channel::acquire(cause, stopped).ok_or(BleLinkError::InUse)?;
+        if stopped() {
+            return Err(BleLinkError::Unreachable);
+        }
+        let opened = Self::opened(address, purpose, receive_deadline, ownership, stopped);
         match &opened {
             Ok(_) => {}
             Err(BleLinkError::Platform(code)) => {
@@ -227,6 +253,8 @@ impl BleLink {
         address: AdvertiserAddress,
         purpose: DialPurpose<'_>,
         receive_deadline: Duration,
+        ownership: Channel,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self, BleLinkError> {
         let device = BluetoothLEDevice::FromBluetoothAddressAsync(address.bluetooth_address())?
             .join()
@@ -256,6 +284,9 @@ impl BleLink {
         let (channel_characteristic, bootstrap, mtu) = opened?;
         let capacity = SarCapacity::of(mtu).map_err(BleLinkError::Link)?;
 
+        if stopped() {
+            return Err(BleLinkError::Unreachable);
+        }
         let (arrival_sender, arrivals) = channel();
         let reassembly = Arc::new(Mutex::new(Reassembly {
             reassembler: BleSarReassembler::new(),
@@ -293,7 +324,11 @@ impl BleLink {
             arrivals,
             value_changed,
             receive_deadline,
+            _channel: ownership,
         };
+        if stopped() {
+            return Err(BleLinkError::Unreachable);
+        }
         let preamble = purpose
             .preamble(TransportProfile::Ble)
             .map_err(BleLinkError::Preamble)?;
@@ -412,6 +447,10 @@ impl BleLink {
 }
 
 impl FrameTransport for BleLink {
+    fn handoff_requested(&self) -> bool {
+        Channel::requested()
+    }
+
     fn pending_frame(&mut self, deadline: Instant) -> Result<Option<BinaryFrame>, TransportError> {
         use std::sync::mpsc::TryRecvError;
         // The indication handler publishes completion under this same lock.

@@ -52,14 +52,16 @@ pub enum ViewState {
 #[derive(Debug)]
 struct CustodianView {
     state: ViewState,
-    in_sight: BTreeSet<String>,
+    network: BTreeSet<String>,
+    bluetooth: BTreeSet<String>,
 }
 
 impl CustodianView {
     const fn new() -> Self {
         Self {
             state: ViewState::Idle,
-            in_sight: BTreeSet::new(),
+            network: BTreeSet::new(),
+            bluetooth: BTreeSet::new(),
         }
     }
 }
@@ -103,10 +105,41 @@ pub fn is_withdrawn(pair_id: PairId) -> bool {
 /// idle or withdrawn view to connecting (`record_appeared`,
 /// `advertisement_appeared`); a connected view ignores discovery.
 pub fn look(pair_id: PairId, sightings: impl IntoIterator<Item = String>) -> bool {
+    observe(pair_id, sightings, |view| &mut view.network)
+}
+
+/// A partial DNS reply may end the browse early, but must never retire
+/// the other instances from the last complete look.
+pub(crate) fn new_instance(pair_id: PairId, instance: &str) -> bool {
+    with_view(pair_id, |view| !view.network.contains(instance))
+}
+
+/// Keep advertisements that were already visible at withdrawal from
+/// counting as a fresh appearance on the next scan.
+pub fn remember_bluetooth(pair_id: PairId, sightings: impl IntoIterator<Item = String>) {
+    with_view(pair_id, |view| {
+        view.bluetooth = sightings.into_iter().collect();
+    });
+}
+
+/// Observe one Bluetooth scan without retiring the previous network view.
+/// Alternating transports must not turn a stationary phone into a newly
+/// arrived one and thereby restart the redial window.
+#[must_use]
+pub fn look_bluetooth(pair_id: PairId, sightings: impl IntoIterator<Item = String>) -> bool {
+    observe(pair_id, sightings, |view| &mut view.bluetooth)
+}
+
+fn observe(
+    pair_id: PairId,
+    sightings: impl IntoIterator<Item = String>,
+    transport: fn(&mut CustodianView) -> &mut BTreeSet<String>,
+) -> bool {
     let sightings: BTreeSet<String> = sightings.into_iter().collect();
     with_view(pair_id, |view| {
-        let appeared = sightings.iter().any(|seen| !view.in_sight.contains(seen));
-        view.in_sight = sightings;
+        let previous = transport(view);
+        let appeared = !sightings.is_subset(previous);
+        *previous = sightings;
         if appeared && view.state != ViewState::Connected {
             view.state = ViewState::Connecting {
                 window_opened_ms: None,
@@ -244,6 +277,22 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_search_transport_does_not_fake_a_new_announcement() {
+        let pair = pairing(b'B');
+        assert!(look(pair, [INSTANCE.to_owned()]));
+        assert!(super::look_bluetooth(pair, ["advertiser".to_owned()]));
+        session_opened(pair);
+        session_ended(pair, RequesterSessionEnd::Withdrawn, NOW_MS);
+        assert!(!look(pair, [INSTANCE.to_owned()]));
+        assert!(!super::look_bluetooth(pair, ["advertiser".to_owned()]));
+        assert!(!dial_admitted(pair, NOW_MS, true));
+        assert!(is_withdrawn(pair));
+        assert!(look(pair, [FRESH_INSTANCE.to_owned()]));
+        assert!(dial_admitted(pair, NOW_MS, false));
+        pairing_left(pair);
+    }
+
+    #[test]
     fn a_local_close_cannot_reopen_a_continuously_visible_phone_in_the_background() {
         let pair = pairing(b'c');
         assert!(look(pair, [INSTANCE.to_owned()]));
@@ -264,6 +313,23 @@ mod tests {
         assert!(!dial_admitted(pair, NOW_MS + REDIAL_WINDOW_MS, false));
         assert_eq!(state(pair), ViewState::Idle);
         assert!(dial_admitted(pair, NOW_MS + REDIAL_WINDOW_MS, true));
+        pairing_left(pair);
+    }
+
+    #[test]
+    fn only_a_new_announcement_reopens_a_withdrawn_dual_transport_peer() {
+        let pair = pairing(b'D');
+        assert!(look(pair, [INSTANCE.to_owned()]));
+        withdrawn_record_matched(pair);
+        super::remember_bluetooth(pair, ["phone".into()]);
+        assert!(!super::new_instance(pair, INSTANCE));
+        assert!(super::new_instance(pair, "renamed"));
+        assert!(!look(pair, []));
+        assert!(!super::look_bluetooth(pair, ["phone".into()]));
+        assert!(!dial_admitted(pair, NOW_MS, true));
+        assert!(!super::look_bluetooth(pair, []));
+        assert!(super::look_bluetooth(pair, ["phone".into()]));
+        assert!(dial_admitted(pair, NOW_MS, false));
         pairing_left(pair);
     }
 

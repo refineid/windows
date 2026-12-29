@@ -13,14 +13,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use refineid_rapp::{CertificateFingerprint, TravelDocument, TravelProgress, TravelRequest};
+use refineid_rapp_ble::phone::PhoneLink;
 use refineid_rapp_core::engine::{Observation, OperationOutcome, SelectionEvent, Session};
 use refineid_rapp_core::message::{ProgressEvent, ResultError};
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
-use refineid_rapp_core::transport::TcpFrameTransport;
 use serde::{Serialize, Serializer};
 
 use super::{
-    ApiFailure, OPERATION_EXPIRY_MS, StreamRequester, check_session, registry_entry_apply,
+    ApiFailure, OPERATION_EXPIRY_MS, PhoneRequester, check_session, registry_entry_apply,
     reply_json, watching,
 };
 
@@ -170,8 +170,8 @@ fn failed() -> ApiFailure {
 /// Run on the session owner, without holding the registry or display locks.
 pub fn serve(
     handle: u64,
-    requester: &mut StreamRequester,
-    session: &mut Session<TcpFrameTransport>,
+    requester: &mut PhoneRequester,
+    session: &mut Session<PhoneLink>,
 ) -> bool {
     let Some((ticket, job)) = registry_entry_apply(handle, |shared| {
         let scanner = shared.scanner.as_mut()?;

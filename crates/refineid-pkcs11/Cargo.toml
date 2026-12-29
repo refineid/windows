@@ -26,6 +26,7 @@ refineid-dev-errors.workspace = true
 refineid-agent-pipe.workspace = true
 refineid-cms.workspace = true
 refineid-dev-errors.workspace = true
+refineid-rapp-ble.workspace = true
 refineid-rapp-core.workspace = true
 refineid-remote.workspace = true
 refineid-windows-credential-store.workspace = true

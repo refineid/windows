@@ -14,6 +14,7 @@ refineid-doc-sign.workspace = true
 refineid-pace.workspace = true
 refineid-pcsc.workspace = true
 refineid-rapp.workspace = true
+refineid-rapp-ble.workspace = true
 refineid-rapp-core.workspace = true
 refineid-rapp-requester.workspace = true
 refineid-windows-credential-store.workspace = true

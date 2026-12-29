@@ -264,8 +264,20 @@
   <data name="TravelNoSignature" xml:space="preserve">
     <value>Sirulla ei ole allekirjoitusta.</value>
   </data>
+  <data name="PairingNotFound" xml:space="preserve">
+    <value>Puhelinta ei löytynyt. Avaa RefineID puhelimessa.</value>
+  </data>
+  <data name="PairingExpired" xml:space="preserve">
+    <value>Aika loppui. Yritä uudelleen puhelimen nykyisellä koodilla.</value>
+  </data>
+  <data name="PairingUnconfirmed" xml:space="preserve">
+    <value>Puhelin ei vahvistanut laiteparia. Yritä uudelleen.</value>
+  </data>
+  <data name="PairingSaveFailed" xml:space="preserve">
+    <value>Windows ei voinut tallentaa laiteparia.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
-    <value>Yhdistäminen epäonnistui.</value>
+    <value>Yhteys katkesi. Yritä uudelleen.</value>
   </data>
   <data name="ReaderComboBox.Header" xml:space="preserve">
     <value>Kortinlukija</value>

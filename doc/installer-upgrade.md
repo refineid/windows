@@ -254,9 +254,9 @@ pairing store (`crates/refineid-windows-credential-store/src/pairing.rs`)
 judges `%LOCALAPPDATA%\RefineID` at every load, and the agent loads it
 at every sign-in:
 
-- `agent.log` (a log of builds that logged), `pairing-set.lock` (an
-  unreleased build's lock file) and `bin\` (agent copies outside Program
-  Files, which the pipe client refuses) are removed.
+- Remove the old `agent.log` and `bin\` copies outside Program Files.
+  Keep `pairing-set.lock` and `pairing-confirmation.lock`. Readers use
+  these files to distinguish a live update from an interrupted one.
 - A stored pairing record of a superseded revision is refused and the set
   is written back without it, as before. Revision 10 and earlier records
   could hold the card's authentication certificate; revision 11 holds none,

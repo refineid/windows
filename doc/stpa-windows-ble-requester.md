@@ -131,6 +131,7 @@ program placed, and logins and connections that chain to it fail (L-3).
 | W-UCA-50 | Requester | Offer or request document signing | T | During browser identity grace, after the phone withdrew signing or after the selected card changed. | H-1, H-5 |
 | W-UCA-51 | Windows requester | Dial, publish or continue an operation from an old selection | T | A local insertion, loss of the reader inventory, another phone report or a new pairing invalidated the selection, even if the same card subsequently returns. | H-1, H-3, H-5 |
 | W-UCA-52 | WinUI | Request or show a travel disclosure | P, T | The user did not ask for those fields, a second tap belongs to another document, the scanner changed, the app left the foreground or the transfer never completed. | H-9 |
+| W-UCA-53 | Pairing store and Bluetooth clients | Start a second connection or recover an incomplete pairing | P, T | A second process reuses the active subscription, deletes a live confirmation or offers a pairing the phone has not confirmed. | H-1, H-5 |
 
 ## 4. Loss scenarios
 
@@ -212,6 +213,7 @@ requirement; an empty cell records no state.
 | W-R-27 | Keep the browser grace separate from signing (Core CC-126). WinUI carries the displayed pairing and authentication fingerprint through the signing request. Only an explicit document request may select an on-demand leaf. Drain queued status changes before a qualified read or signature. Core binds a signature to a successful read on that session and invalidates pending work on withdrawal or replacement. The phone must still check eligibility before prompting and the card before PIN 2 use. | W-UCA-50 | | Requester loopback tests cover restriction, a mismatched document, deferred selection, queued withdrawal and return during a read. FFI tests cover a different displayed identity. |
 | W-R-28 | Use Core's document registry to permit a phone only after observing all physical slots clear. Stop on any insertion or unknown inventory. Invalidate queued requests and withdraw owned offers under the same lock as publication. Start a fresh session after removal. Keep the saved pairing. | W-UCA-51 | CC-86 | Inventory, offer gate, loopback and provider collision tests. For hardware acceptance see below. |
 | W-R-29 | Bind each explicit request to the current scanner and any displayed identity. Release a complete result only to the same active window. | W-UCA-52 | CC-128, CC-129, CC-130, CC-131 | Requester loopback tests, bridge image fixtures and managed disclosure tests. |
+| W-R-30 | Serialize GATT ownership. Yield only between operations. Reserve the pending record until confirmation or rollback. Readers may use confirmed records only. Recover abandoned writes under the set lock. | W-UCA-53 | RAPP §4.3 | Channel tests, overlapping store loads, writer exit, rollback failure and replacement tests. |
 
 Residual, accepted (core STPA section 28): a session whose handshake is
 still in flight when the agent quits closes without a notice, as RAPP
@@ -260,8 +262,10 @@ Windows Hello for Business alone leave the phone available.
 
 WinUI shows the travel action only on a live scanner observation. A
 standalone passport cannot supply a login target. A scan requests text.
-Each image needs a new consent for that image and the three fields that
-identify the document. Windows compares those fields before attaching
+Each image request includes the three fields that identify the document.
+Only the phone may reuse explicit image consent under RAPP §9.4 for
+the same document, uninterrupted presence and live session. Windows
+compares the document fields before attaching
 an image. A change to the session, report, local route or pairing ends
 the selection. Cancellation closes an active scan without retrying it.
 

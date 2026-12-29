@@ -450,7 +450,9 @@ fields on the phone and follow its reader prompts. A passport needs no
 login certificate. If a cardholder is shown, the same card must stay
 available throughout that request.
 
-**Photo** and **Signature** each request a separate read and approval.
+**Photo** and **Signature** each request a separate read. The phone
+may include both in the initial approval for the same document while
+the card stays present and the session stays open.
 Windows shows an image only if its document type, issuing country and
 document number match the details on screen. Leaving the window clears
 the result. The phone checks the disclosed data against the chip's
@@ -465,15 +467,17 @@ devices are disconnected, forget the pairing separately on each device.
 A failed connection alone never deletes a pairing. Keep the desktop app
 and browser drivers on the same RAPP version.
 
-The crate carries the stream transport
-`fi.refineid.stream`; `refineid-rapp-ble` carries `fi.refineid.rapp.ble`.
-`refineid-rapp-cli` is the development requester and mock custodian. The
-phone-side custodians live in their own platform repositories.
+Windows discovers local network and Bluetooth LE readers together.
+An existing pairing prefers TCP and can also use Bluetooth GATT for
+the entire operation. Multiple phones can stay open. Only the phone
+that confirms the pairing can serve requests. A busy phone gets another
+turn after the other candidates.
 
-For browser authentication the Windows agent looks for the paired phone
-on the local network first. Bluetooth is a discovery fallback. A signing
-request names both the pairing and the card selected by Windows. The key
-provider verifies the answer against the certificate it opened.
+The agent publishes browser identities. A signing request names both
+the pairing and the card selected by Windows. The key provider verifies
+the answer against the certificate it opened. See [phone discovery and
+transport](doc/remote-transport-and-discovery-architecture.md) for the
+handoff between processes.
 
 On launch, WinUI refreshes [DVV's public CA directory](https://dvv.fineid.fi/api/v1/cas)
 if the local copy is at least a week old. This runs independently of card

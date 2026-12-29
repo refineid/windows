@@ -92,10 +92,8 @@ An SSH session has a different session ID.
 
 ## Deploy one matching build
 
-Use ordinary PowerShell on the signed-in desktop. Run the build in
-the target VM's worktree. The desktop and
-the unsigned test MSI share a UTC version. This is a local development
-build. It does not publish to the Store.
+Use ordinary PowerShell on the signed-in desktop. The app and unsigned
+test MSI share a UTC version. This command builds for the current machine.
 
 ```powershell
 $bundle = ./scripts/build-dev.ps1
@@ -103,6 +101,14 @@ $msi = Get-ChildItem -LiteralPath $bundle -Filter '*.msi' -File
 $desktop = Join-Path $bundle 'Desktop'
 ./scripts/install-dev-drivers.ps1 -Package $msi.FullName
 ```
+
+For another PC, build with `./scripts/build-dev.ps1 -Architecture x64
+-Destination <new-folder>` or use `arm64`. Transfer the whole output and
+use the deployment scripts from the same revision on the target. Check
+the transfer against the source hashes. Set `$bundle` to the transferred
+directory and run the install steps there. Keep the matching inputs on
+the target for verification. Cross-builds use an explicit destination
+so cleanup on the build host cannot retire another PC's inputs.
 
 Let Windows Installer request elevation. Starting the client with
 `-Verb RunAs` also elevates the watcher helper, which refuses to take
@@ -145,6 +151,14 @@ final path in `Desktop`, publishing `RefineID.exe` last. On Windows,
 renaming the parent directory can leave the staging path on a newly
 mapped image. Launch the returned executable directly. No delay is
 needed. Treat a mapping mismatch as a failed check.
+
+On a reused test PC, check `Get-StartApps -Name RefineID` as well.
+An older sideloaded app can have a GUID package name and escape
+`Get-AppxPackage *RefineID*`. For a packaged entry, match the part
+before `!` to `PackageFamilyName` and confirm the publisher and executable
+before removing an obsolete test package. Point development shortcuts at
+`%LOCALAPPDATA%\RefineID\Development\Desktop\RefineID.exe`. Recheck
+the running app after launching from the shortcut.
 
 After an interrupted file move, rerun the installer. It rolls back
 the partial copy only if both directories together match the saved
