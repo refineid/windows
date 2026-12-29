@@ -460,7 +460,7 @@ internal sealed partial class MainPage : Page
 
             this.remoteIdentity = new RemoteIdentity(
                 handle,
-                reading.Identity.DisplayName ?? Strings.Get("PairingDialog/Title"),
+                reading.Identity?.DisplayName,
                 reading.Target
             );
             this.StatusInfoBar.IsOpen = false;
@@ -505,6 +505,40 @@ internal sealed partial class MainPage : Page
         }
     }
 
+    private async void Travel_Click(object sender, RoutedEventArgs args)
+    {
+        if (
+            this.modalDialogOpen
+            || this.documentBusy
+            || this.readingGeneration is not null
+            || this.remoteIdentity is not { Scanner: ulong ticket } reader
+            || App.MainWindow is not Window window
+        )
+        {
+            return;
+        }
+        this.modalDialogOpen = true;
+        try
+        {
+            string? holder = reader.Card == DisplayedCard.Unavailable ? null : reader.DisplayName;
+            var dialog = new TravelDialog(window, reader.Handle, ticket, holder, PollInterval)
+            {
+                XamlRoot = this.XamlRoot,
+            };
+            await dialog.ShowAsync();
+        }
+        catch (Exception error)
+            when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            this.ShowStatusError(Strings.Get("TravelFailed"));
+        }
+        finally
+        {
+            this.modalDialogOpen = false;
+            this.RefreshRemoteCard();
+        }
+    }
+
     private void ReleaseRemoteIdentity()
     {
         if (this.remoteIdentity is RemoteIdentity identity)
@@ -536,6 +570,7 @@ internal sealed partial class MainPage : Page
         }
 
         DisplayedCard card;
+        ulong? scanner = null;
         try
         {
             var state = NativeRappService.PollPairing(identity.Handle);
@@ -549,6 +584,7 @@ internal sealed partial class MainPage : Page
                     return;
                 default:
                     card = state.Card;
+                    scanner = state.Scanner?.Ticket;
                     break;
             }
         }
@@ -557,9 +593,9 @@ internal sealed partial class MainPage : Page
             card = DisplayedCard.Unavailable;
         }
 
-        if (identity.Card != card)
+        if (identity.Card != card || identity.Scanner != scanner)
         {
-            this.remoteIdentity = identity with { Card = card };
+            this.remoteIdentity = identity with { Card = card, Scanner = scanner };
             this.RefreshUi();
         }
     }
@@ -2036,7 +2072,7 @@ internal sealed partial class MainPage : Page
             return false;
         }
 
-        return this.remoteIdentity is { Card: DisplayedCard.Signing };
+        return this.remoteIdentity is { Card: DisplayedCard.Signing, Target: not null };
     }
 
     private void SetIdentityDisplay(string text, Brush? foreground, bool interactive)
@@ -2125,7 +2161,7 @@ internal sealed partial class MainPage : Page
         else if (this.remoteIdentity is { Card: not DisplayedCard.Unavailable } identity)
         {
             this.SetIdentityDisplay(
-                identity.DisplayName,
+                identity.DisplayName ?? Strings.Get("PairingDialog/Title"),
                 LookupBrush("TextFillColorPrimaryBrush"),
                 interactive: false
             );
@@ -2144,6 +2180,11 @@ internal sealed partial class MainPage : Page
                 : Visibility.Collapsed;
         }
 
+        this.TravelButton.Visibility =
+            !hasLocalReader && this.remoteIdentity?.Scanner is not null
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        this.TravelButton.IsEnabled = !this.documentBusy;
         this.ReaderSelectorBox.IsEnabled = !this.documentBusy;
 
         bool showPinCodesButton = !hasStatusMessage && hasLocalReader;
@@ -2269,8 +2310,9 @@ internal sealed partial class MainPage : Page
 
     private sealed record RemoteIdentity(
         ulong Handle,
-        string DisplayName,
-        PhoneSelection Target,
-        DisplayedCard Card = DisplayedCard.Unavailable
+        string? DisplayName,
+        PhoneSelection? Target,
+        DisplayedCard Card = DisplayedCard.Unavailable,
+        ulong? Scanner = null
     );
 }

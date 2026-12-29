@@ -18,6 +18,13 @@ cd "$root"
 if [ "$meta_only" -eq 0 ]; then
     cargo fmt --check
     cargo run -q -p xtask -- check-magic-numbers
+    # The image decoder reviews cover only std. Cargo unifies features,
+    # including those selected by other crates in this workspace.
+    tree=$(cargo tree --workspace --locked --target all --prefix none --format '{p} [{f}]')
+    if printf '%s\n' "$tree" | grep -E '^(zune-core|zune-jpeg|hayro-jpeg2000) v' | grep -vF ' [std]'; then
+        echo 'Review the new image decoder features before enabling them.' >&2
+        exit 1
+    fi
 fi
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$root/scripts/TestDocumentationGate.py"

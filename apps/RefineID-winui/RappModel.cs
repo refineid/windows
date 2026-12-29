@@ -72,6 +72,9 @@ internal sealed class DisplayedCardConverter : JsonConverter<DisplayedCard>
 /// <summary>The current pairing state, plus the peer once it connects.</summary>
 internal sealed class PairingState : IJsonOnDeserialized
 {
+    [JsonPropertyName("scanner")]
+    public TravelScanner? Scanner { get; init; }
+
     [JsonPropertyName("displayed_card")]
     public DisplayedCard Card { get; init; }
 
@@ -82,7 +85,10 @@ internal sealed class PairingState : IJsonOnDeserialized
     {
         if (
             (this.State == PairingPhase.AwaitingConfirmation) != (this.Peer is not null)
-            || (this.State != PairingPhase.Paired && this.Card != DisplayedCard.Unavailable)
+            || (
+                this.State != PairingPhase.Paired
+                && (this.Card != DisplayedCard.Unavailable || this.Scanner is not null)
+            )
         )
         {
             throw new System.Text.Json.JsonException();
@@ -136,13 +142,27 @@ internal sealed record SigningBatch(
 }
 
 /// <summary>One remote card reading: the holder identity.</summary>
-internal sealed class CardReading
+internal sealed class CardReading : IJsonOnDeserialized
 {
     [JsonPropertyName("identity")]
-    public CardIdentity Identity { get; init; } = new();
+    public required CardIdentity? Identity { get; init; }
 
     [JsonPropertyName("target")]
-    public required PhoneSelection Target { get; init; }
+    public required PhoneSelection? Target { get; init; }
+
+    [JsonPropertyName("scanner_only")]
+    public bool ScannerOnly { get; init; }
+
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        if (
+            this.ScannerOnly != (this.Identity is null)
+            || this.ScannerOnly != (this.Target is null)
+        )
+        {
+            throw new JsonException();
+        }
+    }
 }
 
 /// <summary>The optional name on the authentication certificate.</summary>
@@ -158,6 +178,7 @@ internal sealed class CardIdentity
 [JsonSerializable(typeof(NativeEnvelope<PairingState>))]
 [JsonSerializable(typeof(NativeEnvelope<Acknowledgement>))]
 [JsonSerializable(typeof(NativeEnvelope<CardReading>))]
+[JsonSerializable(typeof(NativeEnvelope<TravelDisclosure>))]
 [JsonSerializable(typeof(SigningBatch))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]
 internal sealed partial class RappJsonContext : JsonSerializerContext;

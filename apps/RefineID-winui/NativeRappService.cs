@@ -140,7 +140,10 @@ internal static partial class NativeRappService
     internal static CardReading ReadCard(ulong handle) =>
         Invoke(() => ReadCardNative(handle), RappJsonContext.Default.NativeEnvelopeCardReading);
 
-    private static T Invoke<T>(Func<nint> operation, JsonTypeInfo<NativeEnvelope<T>> envelopeInfo)
+    private static unsafe T Invoke<T>(
+        Func<nint> operation,
+        JsonTypeInfo<NativeEnvelope<T>> envelopeInfo
+    )
     {
         nint response = operation();
         if (response == nint.Zero)
@@ -150,12 +153,10 @@ internal static partial class NativeRappService
 
         try
         {
-            string json =
-                Marshal.PtrToStringUTF8(response)
-                ?? throw Refused(
-                    "native_response_invalid",
-                    "The remote-card response was not valid UTF-8."
-                );
+            // Borrow the native UTF-8 envelope until StringFree wipes it.
+            ReadOnlySpan<byte> json = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(
+                (byte*)response
+            );
             NativeEnvelope<T> envelope =
                 JsonSerializer.Deserialize(json, envelopeInfo)
                 ?? throw Refused(

@@ -18,7 +18,7 @@ public sealed class PairingTests
             """;
         var type = RappJsonContext.Default.NativeEnvelopeCardReading;
         var reading = JsonSerializer.Deserialize(reply, type)!.Data!;
-        Assert.Equal("van MÄKI ÕIE  Liis-Anne", reading.Identity.DisplayName);
+        Assert.Equal("van MÄKI ÕIE  Liis-Anne", reading.Identity!.DisplayName);
         using var stage = new PdfStagingFolder();
         var request = new SigningBatch(["sample.pdf"], reading.Target, stage);
         var message = JsonSerializer.SerializeToElement(

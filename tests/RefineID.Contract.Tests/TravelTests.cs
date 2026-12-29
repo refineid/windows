@@ -1,0 +1,129 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
+namespace RefineID.Contract.Tests;
+
+using System.Text.Json;
+using Xunit;
+
+public sealed class TravelTests
+{
+    private const string Document = """
+        "document_type":"TD3","issuing_country":"UTO","document_number":"SAMPLE"
+        """;
+    private const string Holder = """
+        ,"surname":"SAMPLE","sex":"X","nationality":"UTO","date_of_birth":"2000-02-29","date_of_expiry":"2032-01-02"
+        """;
+
+    private static TravelDisclosure Read(string fields) =>
+        JsonSerializer
+            .Deserialize(
+                "{\"ok\":true,\"data\":{" + fields + "}}",
+                RappJsonContext.Default.NativeEnvelopeTravelDisclosure
+            )!
+            .Data!;
+
+    [Fact]
+    public void Standalone_scanning_never_creates_a_signing_target()
+    {
+        const string standalone = """
+            {"ok":true,"data":{"identity":null,"target":null,"scanner_only":true}}
+            """;
+        var type = RappJsonContext.Default.NativeEnvelopeCardReading;
+        var card = JsonSerializer.Deserialize(standalone, type)!.Data!;
+        Assert.True(card.ScannerOnly);
+        Assert.Null(card.Target);
+        Assert.Null(card.Identity);
+        Assert.Throws<JsonException>(() =>
+            JsonSerializer.Deserialize(
+                standalone.Replace(
+                    "scanner_only\":true",
+                    "scanner_only\":false",
+                    StringComparison.Ordinal
+                ),
+                type
+            )
+        );
+        Assert.Throws<JsonException>(() =>
+            JsonSerializer.Deserialize(
+                standalone.Replace("identity\":null", "identity\":{}", StringComparison.Ordinal),
+                type
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData("revoked", 9, 20)]
+    [InlineData("cancelled", 9, 20)]
+    [InlineData("paired", 0, 0)]
+    [InlineData("paired", 1, 101)]
+    public void Stale_or_malformed_scanner_offers_are_rejected(
+        string state,
+        int ticket,
+        int progress
+    )
+    {
+        string json = $$$"""
+            {"ok":true,"data":{"state":"{{{state}}}","scanner":{"ticket":{{{ticket}}},"progress":{{{progress}}} } } }
+            """;
+        Assert.Throws<JsonException>(() =>
+            JsonSerializer.Deserialize(json, RappJsonContext.Default.NativeEnvelopePairingState)
+        );
+    }
+
+    [Theory]
+    [InlineData("TD1", "IdentityCard")]
+    [InlineData("TD3", "Passport")]
+    public void Images_must_match_the_selected_document(string format, string kind)
+    {
+        string key = Document.Replace("TD3", format, StringComparison.Ordinal);
+        var details = Read(key + Holder);
+        Assert.Equal(kind, details.Kind.ToString());
+        Assert.Equal(TravelSex.Unspecified, details.Sex);
+        Assert.Equal(new DateOnly(2000, 2, 29), details.Birth);
+        Assert.Null(details.GivenNames);
+        Assert.Null(details.PersonalNumber);
+        var other = Read(key.Replace("SAMPLE", "OTHER", StringComparison.Ordinal));
+        var issuer = Read(key.Replace("UTO", "FIN", StringComparison.Ordinal));
+        var type = Read(
+            key.Replace(format, format == "TD1" ? "TD3" : "TD1", StringComparison.Ordinal)
+        );
+        foreach (var mismatch in new[] { other, issuer, type, details })
+        {
+            Assert.Equal(
+                MediaMatch.DifferentDocument,
+                details.MatchMedia(mismatch, TravelPart.Portrait, true)
+            );
+            Assert.Equal(
+                MediaMatch.DifferentDocument,
+                details.MatchMedia(mismatch, TravelPart.Signature, false)
+            );
+        }
+        Assert.Equal(MediaMatch.Selected, details.MatchMedia(Read(key), TravelPart.Portrait, true));
+        Assert.Equal(
+            MediaMatch.Selected,
+            details.MatchMedia(Read(key), TravelPart.Signature, true)
+        );
+        Assert.Equal(
+            MediaMatch.NoSignature,
+            details.MatchMedia(Read(key), TravelPart.Signature, false)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            details.MatchMedia(Read(key), TravelPart.Portrait, false)
+        );
+    }
+
+    [Theory]
+    [InlineData("TD3", "TD2")]
+    [InlineData("2000-02-29", "1999-02-29")]
+    [InlineData("surname", "missing")]
+    [InlineData("sex", "missing")]
+    [InlineData("issuing_country", "missing")]
+    [InlineData("document_number", "missing")]
+    public void No_partial_document_is_displayed(string key, string replacement)
+    {
+        Assert.Throws<JsonException>(() =>
+            Read((Document + Holder).Replace(key, replacement, StringComparison.Ordinal))
+        );
+    }
+}

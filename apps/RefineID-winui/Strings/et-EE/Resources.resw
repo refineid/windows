@@ -189,6 +189,81 @@
   <data name="ForgetPairingFailed" xml:space="preserve">
     <value>Seadmete sidumist ei saanud eemaldada.</value>
   </data>
+  <data name="TravelButton.Content" xml:space="preserve">
+    <value>Reisidokument</value>
+  </data>
+  <data name="TravelDialog.Title" xml:space="preserve">
+    <value>Reisidokument</value>
+  </data>
+  <data name="TravelDialog.CloseButtonText" xml:space="preserve">
+    <value>Sulge</value>
+  </data>
+  <data name="TravelDialog.PrimaryButtonText" xml:space="preserve">
+    <value>Loe</value>
+  </data>
+  <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
+    <value>Reisidokumendi lugemine</value>
+  </data>
+  <data name="PortraitButton.Content" xml:space="preserve">
+    <value>Foto</value>
+  </data>
+  <data name="SignatureButton.Content" xml:space="preserve">
+    <value>Allkiri</value>
+  </data>
+  <data name="TravelPassport" xml:space="preserve">
+    <value>Pass</value>
+  </data>
+  <data name="TravelIdentityCard" xml:space="preserve">
+    <value>ID-kaart</value>
+  </data>
+  <data name="TravelGivenNames" xml:space="preserve">
+    <value>Eesnimed</value>
+  </data>
+  <data name="TravelSurname" xml:space="preserve">
+    <value>Perekonnanimi</value>
+  </data>
+  <data name="TravelBirth" xml:space="preserve">
+    <value>Sünniaeg</value>
+  </data>
+  <data name="TravelSex" xml:space="preserve">
+    <value>Sugu</value>
+  </data>
+  <data name="TravelFemale" xml:space="preserve">
+    <value>Naine</value>
+  </data>
+  <data name="TravelMale" xml:space="preserve">
+    <value>Mees</value>
+  </data>
+  <data name="TravelUnspecified" xml:space="preserve">
+    <value>Määramata</value>
+  </data>
+  <data name="TravelPersonalNumber" xml:space="preserve">
+    <value>Isikukood</value>
+  </data>
+  <data name="TravelNationality" xml:space="preserve">
+    <value>Kodakondsus</value>
+  </data>
+  <data name="TravelIssuer" xml:space="preserve">
+    <value>Väljaandjariik</value>
+  </data>
+  <data name="TravelNationalityIssuer" xml:space="preserve">
+    <value>Kodakondsus ja väljaandjariik</value>
+  </data>
+  <data name="TravelNumber" xml:space="preserve">
+    <value>Dokumendi number</value>
+  </data>
+  <data name="TravelExpiry" xml:space="preserve">
+    <value>Kehtib kuni</value>
+  </data>
+  <data name="TravelDifferent" xml:space="preserve">
+    <value>Dokument on vahetunud.</value>
+  </data>
+  <data name="TravelFailed" xml:space="preserve">
+    <value>Reisidokumendi lugemine ebaõnnestus.</value>
+  </data>
+  <data name="TravelNoSignature" xml:space="preserve">
+    <value>Kiibil pole allkirja.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
     <value>Sidumiskatse ebaõnnestus.</value>
   </data>

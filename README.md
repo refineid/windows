@@ -442,10 +442,21 @@ local card. Removing the card lets Windows reconnect without pairing again.
 Only the agent writes that entry. WinUI and Firefox check the selected
 phone and card independently before releasing an operation's result.
 
-The native requester accepts a `TravelRequest` selecting individual DG1
-fields, a portrait or a signature image (§9.4). The phone asks for consent
-to that selection. A standalone scan needs no login card. An identity-bound
-scan requires the same authentication certificate throughout the operation.
+### Read a passport or identity card
+
+Open RefineID on the paired phone. When the phone reports a scanner,
+choose **Travel document** and **Scan** on Windows. Approve the requested
+fields on the phone and follow its reader prompts. A passport needs no
+login certificate. If a cardholder is shown, the same card must stay
+available throughout that request.
+
+**Photo** and **Signature** each request a separate read and approval.
+Windows shows an image only if its document type, issuing country and
+document number match the details on screen. Leaving the window clears
+the result. The phone checks the disclosed data against the chip's
+security object. The display makes no claim about issuer trust.
+
+### Pairing and transport
 
 Windows reuses its saved pairing. To change phones, forget the pairing
 first. Forgetting sends a best-effort `pairing_revoked` close on an open

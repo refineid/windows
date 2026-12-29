@@ -16,6 +16,9 @@ crate-type = ["cdylib"]
 name = "refineid_rapp_ffi"
 
 [dependencies]
+# Decode in the foreground requester. No image framework, C codec or SIMD dependency.
+hayro-jpeg2000 = { version = "0.6", default-features = false, features = ["std"] }
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 refineid-cms.workspace = true
 refineid-dev-errors.workspace = true
 refineid-rapp-core.workspace = true

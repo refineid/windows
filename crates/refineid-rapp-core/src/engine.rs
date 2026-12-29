@@ -574,6 +574,16 @@ pub struct Observation {
     selection: Selection,
 }
 
+/// A requester must withdraw the selected document immediately, including
+/// while the peer is still sending the terminal rejection (RAPP §9.4).
+#[derive(Clone, Copy, Debug)]
+pub enum SelectionEvent {
+    /// Progress of the active operation on this selection.
+    Progress(ProgressEvent),
+    /// The original selection can no longer be used to release any result.
+    Withdrawn,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Selection {
     Identity(u64),
@@ -612,6 +622,26 @@ impl CardAdmission {
 }
 
 impl<Transport: FrameTransport> Session<Transport> {
+    /// A rejected local request is an admission error. Once admitted, a
+    /// failed send is terminal for this session and must never be replayed.
+    fn send_request(&mut self, request: OperationRequest) -> Result<bool, AdmissionError> {
+        let message = self
+            .operations
+            .begin(request)
+            .map_err(|error| match error {
+                RequesterEngineError::LiveOperation => AdmissionError::OperationActive,
+                RequesterEngineError::InvalidLocalRequest(error) => {
+                    AdmissionError::Operation(error)
+                }
+                _ => AdmissionError::SessionNotHealthy,
+            })?;
+        let Ok(frame) = self.runtime.endpoint_mut().send(&message) else {
+            self.finish(SessionEnd::TransportLoss);
+            return Ok(false);
+        };
+        Ok(self.deliver(&frame))
+    }
+
     /// Select the current identity. Signing availability, attaching an
     /// empty reader or toggling a scanner cannot change the holder.
     #[must_use]
@@ -1721,7 +1751,11 @@ impl<Store: PairingStore> Requester<Store> {
             session,
             operation,
             expires_after_ms,
-            observe,
+            &mut |event| {
+                if let SelectionEvent::Progress(progress) = event {
+                    observe(progress);
+                }
+            },
             CardAdmission::Ordinary,
         )
     }
@@ -1761,7 +1795,7 @@ impl<Store: PairingStore> Requester<Store> {
         selection: Observation,
         operation: &CardOperation,
         expires_after_ms: u64,
-        observe: &mut dyn FnMut(ProgressEvent),
+        observe: &mut dyn FnMut(SelectionEvent),
     ) -> Result<OperationOutcome, AdmissionError> {
         self.execute_admitted(
             session,
@@ -1777,7 +1811,7 @@ impl<Store: PairingStore> Requester<Store> {
         session: &mut Session<Transport>,
         operation: &CardOperation,
         expires_after_ms: u64,
-        observe: &mut dyn FnMut(ProgressEvent),
+        observe: &mut dyn FnMut(SelectionEvent),
         admit: CardAdmission,
     ) -> Result<OperationOutcome, AdmissionError> {
         let outcome = self.run_operation(session, operation, expires_after_ms, observe, admit);
@@ -1809,7 +1843,7 @@ impl<Store: PairingStore> Requester<Store> {
         session: &mut Session<Transport>,
         operation: &CardOperation,
         expires_after_ms: u64,
-        observe: &mut dyn FnMut(ProgressEvent),
+        observe: &mut dyn FnMut(SelectionEvent),
         admit: CardAdmission,
     ) -> Result<OperationOutcome, AdmissionError> {
         self.close_if_withdrawn(session);
@@ -1831,6 +1865,7 @@ impl<Store: PairingStore> Requester<Store> {
         if let CardAdmission::Observed(selection) = admit
             && !session.selected(selection)
         {
+            observe(SelectionEvent::Withdrawn);
             return Ok(OperationOutcome::Lost);
         }
         if let CardOperation::ReadTravelDocument(scan) = operation
@@ -1862,29 +1897,24 @@ impl<Store: PairingStore> Requester<Store> {
         let Some(binding) = admit.begin(&mut session.card, &request) else {
             return Ok(OperationOutcome::Rejected(ResultError::CardError));
         };
-        let message = session
-            .operations
-            .begin(request)
-            .map_err(|error| match error {
-                RequesterEngineError::LiveOperation => AdmissionError::OperationActive,
-                RequesterEngineError::InvalidLocalRequest(error) => {
-                    AdmissionError::Operation(error)
-                }
-                _ => AdmissionError::SessionNotHealthy,
-            })?;
-        let Ok(frame) = session.runtime.endpoint_mut().send(&message) else {
-            session.finish(SessionEnd::TransportLoss);
-            return Ok(OperationOutcome::Lost);
-        };
-        if !session.deliver(&frame) {
+        if !session.send_request(request)? {
             return Ok(OperationOutcome::Lost);
         }
+        let mut withdrawn = false;
         loop {
             let next = self.next_event(session);
-            if let Event::Progress(id, event) = &next
+            if let CardAdmission::Observed(selection) = admit
+                && !withdrawn
+                && !session.selected(selection)
+            {
+                withdrawn = true;
+                observe(SelectionEvent::Withdrawn);
+            }
+            if !withdrawn
+                && let Event::Progress(id, event) = &next
                 && *id == operation_id
             {
-                observe(*event);
+                observe(SelectionEvent::Progress(*event));
             }
             if let Some(deadline) = travel_deadline {
                 if current_time_ms() > deadline

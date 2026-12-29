@@ -964,6 +964,58 @@ fn travel_selection_honors_queued_scanner_and_card_changes_before_sending() {
 }
 
 #[test]
+fn withdraw_travel_immediately_even_while_waiting_for_the_peer_to_reject() {
+    use refineid_rapp_core::engine::SelectionEvent;
+    let ready = CardStatusMessage {
+        travel: true,
+        ..card_present()
+    };
+    let removed = CardStatusMessage {
+        travel: true,
+        ..card_absent(CardReader::Absent)
+    };
+    let scan = refineid_rapp::TravelRequest::reconstruct(
+        refineid_rapp::TravelRequest::DOCUMENT_TYPE,
+        Some(card_fingerprint()),
+    )
+    .unwrap();
+    let mut requester = test_requester();
+    let (pair, keys) = paired(&mut requester, &[ProfileName::CardStatus]);
+    let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let (withdraw, withdrawn) = std::sync::mpsc::channel();
+    let proxy = std::thread::spawn(move || {
+        let mut peer = proxy_accept_session_with_card(&keys, there, ready);
+        let request = peer.receive_request();
+        peer.send(&TypedMessage::CardStatus(removed));
+        // Releasing this rejection depends on the foreground notification.
+        withdrawn.recv_timeout(DEADLINE).unwrap();
+        peer.send(&TypedMessage::OperationResult(
+            OperationResultMessage::failure(request.operation_id, ProxyFailure::CardError),
+        ));
+        peer.receive_close()
+    });
+    let mut session = requester.connect(pair, here).unwrap();
+    assert_eq!(requester.await_card_report(&mut session), Some(ready));
+    let selected = session.scanner().unwrap();
+    let outcome = requester
+        .execute_selected(
+            &mut session,
+            selected,
+            &CardOperation::ReadTravelDocument(scan),
+            OPERATION_LIFETIME_MS,
+            &mut |event| {
+                assert!(matches!(event, SelectionEvent::Withdrawn));
+                withdraw.send(()).unwrap();
+            },
+        )
+        .unwrap();
+    assert_eq!(outcome, OperationOutcome::Rejected(ResultError::CardError));
+    assert_ne!(session.scanner(), Some(selected));
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+}
+
+#[test]
 fn standalone_travel_waits_for_the_scanner_and_checks_withdrawal_on_receipt() {
     use refineid_rapp::TravelRequest;
 

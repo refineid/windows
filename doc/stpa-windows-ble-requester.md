@@ -16,8 +16,8 @@ The system-level STPA in refineid-core (`doc/security/stpa-rapp.md`)
 draws the requester as one box. Its section 16 analyses a browser login
 over BLE alone, with a Windows requester and an iPhone custodian whose
 card sits in a wired reader. This document opens the requester box for
-Windows. It keeps the system analysis's losses (L-1 to L-5), hazards
-(H-1 to H-7) and identifiers, and adds its own with a `W-` prefix. A
+Windows. It uses the system analysis's losses, hazards and identifiers,
+including L-7 and H-9 for travel disclosure, and adds its own with a `W-` prefix. A
 requirement here refines a system requirement where it names one; where
 it names none, it is local to this platform.
 
@@ -130,6 +130,7 @@ program placed, and logins and connections that chain to it fail (L-3).
 | W-UCA-49 | PKCS#11 module | Dial the phone | P | At a call refineid-core grants no wait (`C_Initialize`, the non-blocking slot-event poll), or so that a call outlasts its wait: the browser is held past the bound of core CC-124. | H-5 |
 | W-UCA-50 | Requester | Offer or request document signing | T | During browser identity grace, after the phone withdrew signing or after the selected card changed. | H-1, H-5 |
 | W-UCA-51 | Windows requester | Dial, publish or continue an operation from an old selection | T | A local insertion, loss of the reader inventory, another phone report or a new pairing invalidated the selection, even if the same card subsequently returns. | H-1, H-3, H-5 |
+| W-UCA-52 | WinUI | Request or show a travel disclosure | P, T | The user did not ask for those fields, a second tap belongs to another document, the scanner changed, the app left the foreground or the transfer never completed. | H-9 |
 
 ## 4. Loss scenarios
 
@@ -210,6 +211,7 @@ requirement; an empty cell records no state.
 | W-R-26 | After a stable reader pass, the agent presents only intermediates from a ready insertion's complete Core issuer path in `CurrentUser\CA`. Core reads PKCS#15 CA directories before falling back to legacy files. It checks every signature from the leaf to the self-signed CA. The watcher marks only entries it added. It retires contributions on removal, replacement, known registration loss, activation required or CA expiry. A transient failure can retain a previous path only for the same reader, ATR and nonzero insertion counter. Deferred passes retry without a physical swap. The intermediate store grants no trust. No root enters a store in a release build. A development build (`debug_assertions`) also puts a DVV test card's root (self-signed, a CA, named with the word `TEST`) there, valid for TLS client authentication alone (`CERT_ENHKEY_USAGE_PROP_ID`); its chain still ends at an untrusted root. No Root store is written. An entry the store already held is left unmarked and untouched. | W-UCA-46, W-UCA-47 | | Decision in host tests of `refineid-windows-credential-store` (`card_cas`). That an EKU property on a root narrows its chains to that usage was observed on a test computer with a synthetic root in `LocalMachine\Root`; that `SmartCardRoot` refuses a user's write, too. With an activated organizational card on ARM64, Windows built the complete test chain through the card's intermediate. The test root remained untrusted. |
 | W-R-27 | Keep the browser grace separate from signing (Core CC-126). WinUI carries the displayed pairing and authentication fingerprint through the signing request. Only an explicit document request may select an on-demand leaf. Drain queued status changes before a qualified read or signature. Core binds a signature to a successful read on that session and invalidates pending work on withdrawal or replacement. The phone must still check eligibility before prompting and the card before PIN 2 use. | W-UCA-50 | | Requester loopback tests cover restriction, a mismatched document, deferred selection, queued withdrawal and return during a read. FFI tests cover a different displayed identity. |
 | W-R-28 | Use Core's document registry to permit a phone only after observing all physical slots clear. Stop on any insertion or unknown inventory. Invalidate queued requests and withdraw owned offers under the same lock as publication. Start a fresh session after removal. Keep the saved pairing. | W-UCA-51 | CC-86 | Inventory, offer gate, loopback and provider collision tests. For hardware acceptance see below. |
+| W-R-29 | Bind each explicit request to the current scanner and any displayed identity. Release a complete result only to the same active window. | W-UCA-52 | CC-128, CC-129, CC-130, CC-131 | Requester loopback tests, bridge image fixtures and managed disclosure tests. |
 
 Residual, accepted (core STPA section 28): a session whose handshake is
 still in flight when the agent quits closes without a notice, as RAPP
@@ -253,6 +255,22 @@ leaf restore only the RefineID link without restarting the service.
 Repeat with a muted or unactivated card. It suppresses the phone even
 when it has no usable authentication certificate. An empty reader and
 Windows Hello for Business alone leave the phone available.
+
+### Foreground travel document (W-R-29)
+
+WinUI shows the travel action only on a live scanner observation. A
+standalone passport cannot supply a login target. A scan requests text.
+Each image needs a new consent for that image and the three fields that
+identify the document. Windows compares those fields before attaching
+an image. A change to the session, report, local route or pairing ends
+the selection. Cancellation closes an active scan without retrying it.
+
+Core checks the transfer and selected fields. Chip progress is independent
+of a complete answer. The Windows bridge bounds each image axis before
+pixel allocation, decodes into memory and wipes the temporary pixel copy.
+WinUI drops the result on dismissal or deactivation. No document is put in
+a certificate store, file or clipboard. The phone's security-object hash
+check supplies no independent Windows assertion of authenticity.
 
 ### Returning contact card (W-R-22d, W-R-26)
 

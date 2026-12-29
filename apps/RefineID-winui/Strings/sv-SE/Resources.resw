@@ -189,6 +189,81 @@
   <data name="ForgetPairingFailed" xml:space="preserve">
     <value>Det gick inte att ta bort parkopplingen.</value>
   </data>
+  <data name="TravelButton.Content" xml:space="preserve">
+    <value>Resehandling</value>
+  </data>
+  <data name="TravelDialog.Title" xml:space="preserve">
+    <value>Resehandling</value>
+  </data>
+  <data name="TravelDialog.CloseButtonText" xml:space="preserve">
+    <value>Stäng</value>
+  </data>
+  <data name="TravelDialog.PrimaryButtonText" xml:space="preserve">
+    <value>Läs av</value>
+  </data>
+  <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
+    <value>Läser resehandling</value>
+  </data>
+  <data name="PortraitButton.Content" xml:space="preserve">
+    <value>Foto</value>
+  </data>
+  <data name="SignatureButton.Content" xml:space="preserve">
+    <value>Namnteckning</value>
+  </data>
+  <data name="TravelPassport" xml:space="preserve">
+    <value>Pass</value>
+  </data>
+  <data name="TravelIdentityCard" xml:space="preserve">
+    <value>Identitetskort</value>
+  </data>
+  <data name="TravelGivenNames" xml:space="preserve">
+    <value>Förnamn</value>
+  </data>
+  <data name="TravelSurname" xml:space="preserve">
+    <value>Efternamn</value>
+  </data>
+  <data name="TravelBirth" xml:space="preserve">
+    <value>Födelsedatum</value>
+  </data>
+  <data name="TravelSex" xml:space="preserve">
+    <value>Kön</value>
+  </data>
+  <data name="TravelFemale" xml:space="preserve">
+    <value>Kvinna</value>
+  </data>
+  <data name="TravelMale" xml:space="preserve">
+    <value>Man</value>
+  </data>
+  <data name="TravelUnspecified" xml:space="preserve">
+    <value>Ej angivet</value>
+  </data>
+  <data name="TravelPersonalNumber" xml:space="preserve">
+    <value>Personbeteckning</value>
+  </data>
+  <data name="TravelNationality" xml:space="preserve">
+    <value>Medborgarskap</value>
+  </data>
+  <data name="TravelIssuer" xml:space="preserve">
+    <value>Utfärdande land</value>
+  </data>
+  <data name="TravelNationalityIssuer" xml:space="preserve">
+    <value>Medborgarskap och utfärdande land</value>
+  </data>
+  <data name="TravelNumber" xml:space="preserve">
+    <value>Handlingsnummer</value>
+  </data>
+  <data name="TravelExpiry" xml:space="preserve">
+    <value>Giltigt till</value>
+  </data>
+  <data name="TravelDifferent" xml:space="preserve">
+    <value>Handlingen har bytts ut.</value>
+  </data>
+  <data name="TravelFailed" xml:space="preserve">
+    <value>Det gick inte att läsa resehandlingen.</value>
+  </data>
+  <data name="TravelNoSignature" xml:space="preserve">
+    <value>Chippet saknar namnteckning.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
     <value>Parkopplingen misslyckades.</value>
   </data>

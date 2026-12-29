@@ -19,6 +19,12 @@ criteria = "safe-to-deploy"
 delta = "0.5.1 -> 0.6.0"
 notes = "Pure safe Rust migration to polyval 0.7 and edition 2024; removes opaque-debug dependency. No unsafe code."
 
+[[audits.hayro-jpeg2000]]
+who = "Codex (automated source review)"
+criteria = "safe-to-deploy"
+version = "0.6.0"
+notes = "Reviewed the std-only library used for JPEG 2000 in the Windows travel reader. No build script or runtime dependencies in this configuration. Forbids unsafe code. File access is confined to examples, profiles are packaged constants, and the decoder reads caller-owned data. The requester limits the encoded length, raster extent and component count. No image, ICC transformation or SIMD feature is enabled."
+
 [[audits.if-addrs]]
 who = "Petri Koistinen"
 criteria = "safe-to-deploy"
@@ -42,6 +48,18 @@ who = "Petri Koistinen"
 criteria = "safe-to-deploy"
 delta = "1.9.0 -> 1.9.1"
 notes = "Zeroizing no longer derives Debug (the wrapped secret is not printed); Vec zeroing wipes the spare capacity before clear so elements are wiped once; the internal optimization_barrier calls after volatile writes are removed; the fallback barrier reads the byte as MaybeUninit. The project's fixed arrays and byte vectors still end in the same volatile writes."
+
+[[audits.zune-core]]
+who = "Codex (automated source review)"
+criteria = "safe-to-deploy"
+version = "0.5.6"
+notes = "Reviewed the std-only library and manifest. Forbids unsafe code. No build script or enabled dependencies. The bytestream methods operate on supplied buffers and readers, with no ambient file, process or network access. No logging or serialization feature is enabled."
+
+[[audits.zune-jpeg]]
+who = "Codex (automated source review)"
+criteria = "safe-to-deploy"
+version = "0.5.19"
+notes = "Scoped to the std-only Windows build enforced by tools/run-source-checks.sh. No build script. Only zune-core is linked. The crate forbids unsafe code for these features. Excludes the optional x86 and NEON implementations from this assessment. The example uses a file argument, the decoder operates on caller-provided readers and buffers. Windows uses an in-memory cursor and enforces input, dimension and output bounds."
 
 [[trusted.socket2]]
 criteria = "safe-to-deploy"

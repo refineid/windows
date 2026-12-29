@@ -18,6 +18,7 @@
       Include="DriverRelease.fixture.json"
       LogicalName="RefineID.DriverRelease.json"
     />
+    <Compile Include="../../apps/RefineID-winui/TravelModel.cs" Link="TravelModel.cs" />
     <Compile Include="../../apps/RefineID-winui/RappModel.cs" Link="RappModel.cs" />
     <Compile Include="../../apps/RefineID-winui/PendingPdf.cs" Link="PendingPdf.cs" />
     <Compile Include="../../apps/RefineID-winui/PairingEntry.cs" Link="PairingEntry.cs" />

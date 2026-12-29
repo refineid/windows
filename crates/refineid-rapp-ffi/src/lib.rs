@@ -25,6 +25,8 @@
 )]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod travel;
+
 use core::ffi::c_char;
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -72,7 +74,7 @@ const PAIRING_SEARCH_MS: u64 = refineid_rapp::OFFER_TTL_MS;
 const MAX_SESSION_BROWSE_ROUNDS: u32 = 3;
 
 /// Operation expiry sent on the wire; the holder approves within this.
-const OPERATION_EXPIRY_MS: u64 = 300_000;
+const OPERATION_EXPIRY_MS: u64 = refineid_rapp::DEFAULT_OPERATION_LIFETIME_MS;
 
 /// Longest typed pairing code accepted, in bytes, before normalization.
 const MAX_CODE_BYTES: usize = 64;
@@ -178,6 +180,7 @@ struct PairingStateDto {
     message: Option<String>,
     /// Only a live report for this handle's own card permits its display.
     displayed_card: DisplayedCard,
+    scanner: Option<travel::ScannerDto>,
 }
 
 #[derive(Serialize)]
@@ -194,8 +197,9 @@ struct AckDto {
 
 #[derive(Serialize)]
 struct CardReadDto {
-    identity: IdentityDto,
-    target: PhoneSelectionDto,
+    identity: Option<IdentityDto>,
+    target: Option<PhoneSelectionDto>,
+    scanner_only: bool,
 }
 
 #[derive(Serialize)]
@@ -292,9 +296,24 @@ struct Shared {
     end_requested: bool,
     paired: Option<Paired>,
     displayed: Option<CertificateFingerprint>,
+    scanner: Option<travel::Scanner>,
     card: DisplayedCard,
     /// A line for the user about the phone, or nothing.
     status: Option<String>,
+}
+
+impl Shared {
+    fn observe(&mut self, session: &Session<TcpFrameTransport>) {
+        self.card = DisplayedCard::from_session(
+            self.displayed,
+            session.card_status(),
+            session.document_card(),
+        );
+        let selected = self
+            .displayed
+            .filter(|_| self.card != DisplayedCard::Unavailable);
+        travel::Scanner::observe(&mut self.scanner, session.scanner(), selected);
+    }
 }
 
 /// One pairing handle: its shared state and the background pairing thread.
@@ -324,7 +343,9 @@ pub unsafe extern "C" fn refineid_rapp_string_free(json: *mut c_char) {
     // SAFETY: The C ABI contract above requires a pointer produced by
     // CString::into_raw in reply_json. Reconstructing it exactly once returns
     // the allocation to Rust.
-    drop(unsafe { CString::from_raw(json) });
+    drop(Zeroizing::new(
+        unsafe { CString::from_raw(json) }.into_bytes_with_nul(),
+    ));
 }
 
 /// Forget every stored pairing (RAPP v26.11.8 section 4.6).
@@ -495,13 +516,13 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
         // Take the paired card out under a brief lock so the blocking read
         // does not hold the global registry while it waits for a session.
         let mut paired = take_paired(handle)?;
-        paired.requester = paired
-            .requester
-            .following(phone_window(move || ended(handle)));
+        paired.requester = paired.requester.following(phone_window(move || {
+            ended(handle) || travel::cancelled(handle)
+        }));
         let IdentityRead {
             card,
             mut session,
-            certificate,
+            displayed,
         } = match read_paired_card(handle, &mut paired) {
             Ok(read) => read,
             Err(error) => {
@@ -511,12 +532,8 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
         };
         let (finished, receiver) = channel();
         let started = registry_entry_apply(handle, |shared| {
-            shared.displayed = Some(certificate.fingerprint());
-            shared.card = DisplayedCard::from_session(
-                shared.displayed,
-                session.card_status(),
-                session.document_card(),
-            );
+            shared.displayed = displayed;
+            shared.observe(&session);
             if shared.end_requested {
                 return false;
             }
@@ -597,6 +614,7 @@ fn begin_pairing(code: PairingCode) -> Result<BeginPairingDto, ApiFailure> {
         end_requested: false,
         paired: None,
         displayed: None,
+        scanner: None,
         card: DisplayedCard::Unavailable,
         status: None,
     })?;
@@ -627,6 +645,7 @@ fn open_pairing() -> Result<BeginPairingDto, ApiFailure> {
         end_requested: false,
         paired: Some(Paired { requester, pair_id }),
         displayed: None,
+        scanner: None,
         card: DisplayedCard::Unavailable,
         status: None,
     })?;
@@ -756,11 +775,11 @@ fn no_remote_card() -> ApiFailure {
     ApiFailure::new(NO_PAIRING_CODE, NO_PAIRING_STATUS)
 }
 
-/// The open session and the certificate returned by its identity read.
+/// A live scanner need not be a login card. Only a selected certificate has a target.
 struct IdentityRead {
     card: CardReadDto,
     session: Session<TcpFrameTransport>,
-    certificate: IdentifiedCertificate,
+    displayed: Option<CertificateFingerprint>,
 }
 
 fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead, ApiFailure> {
@@ -808,6 +827,30 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         return Err(no_remote_card());
     }
     check_session(&mut paired.requester, &mut session).map_err(|_| no_remote_card())?;
+    if session.scanner().is_some()
+        && (session
+            .card_status()
+            .is_some_and(|status| status.card == CardPresence::Absent)
+            || !paired
+                .requester
+                .store()
+                .get(paired.pair_id)
+                .is_ok_and(|record| {
+                    record
+                        .granted_profiles()
+                        .contains(&CardOperation::ReadIdentity.required_profile())
+                }))
+    {
+        return Ok(IdentityRead {
+            card: CardReadDto {
+                identity: None,
+                target: None,
+                scanner_only: true,
+            },
+            session,
+            displayed: None,
+        });
+    }
     let result = run_operation(
         handle_id,
         paired,
@@ -832,14 +875,15 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
     };
     Ok(IdentityRead {
         card: CardReadDto {
-            identity: IdentityDto::from(&certificate),
-            target: PhoneSelectionDto {
+            scanner_only: false,
+            identity: Some(IdentityDto::from(&certificate)),
+            target: Some(PhoneSelectionDto {
                 pair: *session.pair_id().as_bytes(),
                 authentication: *certificate.fingerprint().as_bytes(),
-            },
+            }),
         },
         session,
-        certificate,
+        displayed: Some(certificate.fingerprint()),
     })
 }
 
@@ -850,6 +894,7 @@ fn watch_display(handle_id: u64, mut paired: Paired, mut session: Session<TcpFra
         follow_display(handle_id, &mut paired.requester, &mut session);
         registry_entry_apply(handle_id, |shared| {
             shared.card = DisplayedCard::Unavailable;
+            shared.scanner = None;
         });
         clear_watch_status(handle_id);
         if !watching(handle_id) {
@@ -884,7 +929,7 @@ fn watch_display(handle_id: u64, mut paired: Paired, mut session: Session<TcpFra
 fn reconnect(handle_id: u64, paired: &mut Paired) -> Option<Session<TcpFrameTransport>> {
     let pair_id = paired.pair_id;
     while watching(handle_id) {
-        let window = phone_window(move || !watching(handle_id));
+        let window = phone_window(move || !watching(handle_id) || travel::cancelled(handle_id));
         if window.is_raised() {
             wait_watching(handle_id, WATCH_TICK_MS);
             continue;
@@ -985,11 +1030,7 @@ fn follow_display(
     let mut store_checked = std::time::Instant::now();
     while watching(handle_id) && session.end().is_none() {
         registry_entry_apply(handle_id, |shared| {
-            shared.card = DisplayedCard::from_session(
-                shared.displayed,
-                session.card_status(),
-                session.document_card(),
-            );
+            shared.observe(session);
             match session.card_status() {
                 Some(CardStatusMessage {
                     card: CardPresence::Absent,
@@ -1014,6 +1055,9 @@ fn follow_display(
                 set_phase(handle_id, phase);
                 return;
             }
+        }
+        if travel::serve(handle_id, requester, session) {
+            continue;
         }
         if !watching(handle_id) || requester.keep_alive(session).is_err() {
             break;
@@ -1191,6 +1235,7 @@ fn handle_state(shared: &Shared) -> PairingStateDto {
     let mut dto = state_dto(&shared.phase);
     if !shared.end_requested && matches!(shared.phase, Phase::Paired { .. }) {
         dto.displayed_card = shared.card;
+        dto.scanner = shared.scanner.as_ref().and_then(travel::Scanner::snapshot);
     }
     if dto.message.is_none() {
         dto.message.clone_from(&shared.status);
@@ -1235,6 +1280,7 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
         pair_id_hex,
         message: failure,
         displayed_card: DisplayedCard::Unavailable,
+        scanner: None,
     }
 }
 
@@ -1530,6 +1576,7 @@ mod tests {
             end_requested: false,
             paired: None,
             displayed: None,
+            scanner: None,
             card: DisplayedCard::Signing,
             status: None,
         };
