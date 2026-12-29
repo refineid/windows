@@ -20,6 +20,15 @@ credentials off VM shared folders.
    live in `git/hook`. Native MSVC tools must match the host even when
    cross-compiling. Test ARM64 on ARM64 and x64 on x64.
 
+For local builds, tests and pushes in the same PowerShell session, reuse
+the Cargo target that the MSI build uses. Keep an existing override.
+
+```powershell
+if (!$env:CARGO_TARGET_DIR) {
+    $env:CARGO_TARGET_DIR = Join-Path ([IO.Path]::GetTempPath()) 'refineid-cargo-target'
+}
+```
+
 ## GitHub and signed commits
 
 Use a separate key per VM. In an elevated PowerShell, enable the Windows
@@ -83,14 +92,13 @@ An SSH session has a different session ID.
 
 ## Deploy one matching build
 
-Use ordinary PowerShell on the signed-in desktop. From the target VM's
-worktree, use a fresh destination. The desktop and
+Use ordinary PowerShell on the signed-in desktop. Run the build in
+the target VM's worktree. The desktop and
 the unsigned test MSI share a UTC version. This is a local development
 build. It does not publish to the Store.
 
 ```powershell
-$bundle = Join-Path $env:TEMP ("RefineID-" + [guid]::NewGuid())
-./scripts/build-dev.ps1 -Destination $bundle
+$bundle = ./scripts/build-dev.ps1
 $msi = Get-ChildItem -LiteralPath $bundle -Filter '*.msi' -File
 $desktop = Join-Path $bundle 'Desktop'
 ./scripts/install-dev-drivers.ps1 -Package $msi.FullName
@@ -151,6 +159,17 @@ For screenshots or UI-only work, `-AppOnly` deploys a standalone desktop
 without proving driver readiness. Keep the trusted inputs until testing
 finishes. The check establishes agreement with that build, not whether
 GitHub has a newer commit. Fetch and check the intended revision first.
+
+The default build returns a temporary folder shared across this clone's
+worktrees. A successful paired install removes older temporary builds
+immediately. It keeps the matching inputs for verification and preserves
+MSI logs. App-only installs skip cleanup. Run `scripts/agent-housekeeping.sh`
+in Git Bash to preview deferred cleanup and add `--clean` to retry it.
+The first successful paired install records the hashes needed for retries.
+To keep a build, pass `-Destination <new-folder>` and manage it yourself.
+Use that option for parallel deployments. A newer paired install can
+retire an older temporary bundle between its driver and desktop steps.
+See [build cleanup](process/agent-worktrees.md#temporary-windows-builds).
 
 ## Readers, browsers and phones
 

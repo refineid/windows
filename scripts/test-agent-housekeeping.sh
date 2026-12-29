@@ -333,4 +333,8 @@ expect_present "${label}" "${worktrees}/hidden-work" hidden-work
 [[ "$(git -C "${repo}/${module}" rev-parse HEAD)" == "${original}" ]]
 echo "ok: ${label}"
 
+if [[ "$(uname -s)" == MINGW* ]]; then
+  pwsh -NoProfile -NonInteractive -File "$(dirname "${housekeeping}")/test-dev-builds.ps1"
+fi
+
 echo "ok: all housekeeping verdicts"

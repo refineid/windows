@@ -69,10 +69,31 @@ Ordinary worktrees keep Git's normal removal checks.
 `scripts/test-agent-housekeeping.sh` exercises the verdicts in a throwaway
 repository, including a worktree with a populated submodule.
 
+## Temporary Windows builds
+
+On Windows, `$bundle = ./scripts/build-dev.ps1` creates a unique folder
+under `refineid-dev-builds` in the clone's common Git directory. A successful
+build writes a receipt beside that folder. Its SHA-256 digest covers the
+folder ID, branch, version, directory names, desktop files and MSI.
+An explicit `-Destination` stays under the caller's control.
+
+A successful paired desktop install immediately removes unchanged bundles
+with a lower version. It keeps the installed version, newer candidates and
+MSI logs. Incomplete, changed, busy or linked builds stay in place. The
+driver and desktop installers share one update lock across worktrees.
+
+`scripts/agent-housekeeping.sh` previews the same cleanup independently of
+worktree age. With `--clean` it retries deferred builds only when the desktop
+and all three driver files match the hashes from the last successful paired
+installation. This works even after the original worktree is gone.
+`--branch NAME` limits both checks to that branch.
+
 ## Build artifacts and disk space
 
-Each worktree that compiles code maintains an independent `target/` directory,
-which across dozens of worktrees can exhaust disk space quickly.
+By default Cargo builds in each worktree's own `target/` directory. On
+Windows, use the [shared Cargo target](../windows-development.md#prepare-a-machine)
+for local builds and pushes. The build cleanup above never removes Cargo
+targets.
 
 - `Cargo.toml` sets `debug = 1` for the `dev` profile (inherited by `test`).
   This generates line number tables so panic backtraces (with `RUST_BACKTRACE=1`)
@@ -80,9 +101,8 @@ which across dozens of worktrees can exhaust disk space quickly.
   omitting heavy type and variable debug information. If full variable inspection
   in a debugger is ever needed, it can be overridden locally without modifying the
   repository via `CARGO_PROFILE_DEV_DEBUG=2 cargo build` (or `cargo test`).
-- Inactive or blocked worktrees should have their `target/` directories pruned
-  (`rm -rf target/`) to keep disk space under control. Deleting `target/` loses
-  no work and no git state.
+- Before cleaning a private target, check its resolved path, confirm that
+  nothing is using it and pass that exact directory to `cargo clean --target-dir`.
 
 ## Finishing a task
 

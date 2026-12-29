@@ -2,8 +2,8 @@
 # Copyright 2026 Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 #
-# Report agent worktree health, and with --clean remove only what is
-# provably done. See doc/process/agent-worktrees.md.
+# Report agent worktrees and temporary Windows builds. With --clean remove
+# only what is provably done. See doc/process/agent-worktrees.md.
 #
 # Usage (a bash script; run it directly, not with sh):
 #
@@ -49,6 +49,15 @@ wt_root="${primary%/*}/wt"
 
 stale_after_seconds=86400
 now=$(date +%s)
+
+# Only the shared clone cache can contain managed build-dev.ps1 output.
+# Run this before retiring a worktree that supplied the scripts.
+if [[ -d "$(git rev-parse --path-format=absolute --git-common-dir)/refineid-dev-builds" ]]; then
+  build_args=(-Repository "${repo}")
+  if [[ "${clean}" == 1 ]]; then build_args+=(-Clean); fi
+  if [[ -n "${selected}" ]]; then build_args+=(-Branch "${selected}"); fi
+  pwsh -NoProfile -NonInteractive -File "${script_dir}/clean-dev-builds.ps1" "${build_args[@]}"
+fi
 
 # Print how main contains the checkout commit, or nothing when it does not.
 # Any probe that fails prints nothing, so the worktree is kept.

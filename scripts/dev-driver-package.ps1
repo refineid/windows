@@ -5,6 +5,15 @@
 . "$PSScriptRoot/../packaging/windows/driver-package.ps1"
 . "$PSScriptRoot/loaded-image.ps1"
 
+function Get-DevDriverPaths {
+    $folder = Join-Path $env:ProgramFiles 'RefineID'
+    @{
+        'refineid-agent.exe' = Join-Path $folder 'refineid-agent.exe'
+        'refineid_pkcs11.dll' = Join-Path $folder 'refineid_pkcs11.dll'
+        'refineid_minidriver.dll' = Join-Path ([Environment]::SystemDirectory) 'refineid_minidriver.dll'
+    }
+}
+
 # Check the native development package before asking for elevation. The
 # caller must already trust its source. These builds are unsigned.
 function Read-DevDriverPackage([string]$Package) {
@@ -19,14 +28,7 @@ function Read-DevDriverPackage([string]$Package) {
     }
     $version = [version]$Matches[1]
 
-    $folder = Join-Path $env:ProgramFiles 'RefineID'
-    $agent = 'refineid-agent.exe'
-    $pkcs = 'refineid_pkcs11.dll'
-    $paths = @{
-        $agent = Join-Path $folder $agent
-        $pkcs = Join-Path $folder $pkcs
-        'refineid_minidriver.dll' = Join-Path ([Environment]::SystemDirectory) 'refineid_minidriver.dll'
-    }
+    $paths = Get-DevDriverPaths
     $expected = @{}
     $images = @(Get-DriverPayload $msi.FullName $cpu $version -Nightly)
     try {

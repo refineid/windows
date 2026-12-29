@@ -3,6 +3,8 @@
 #requires -Version 7.3
 
 $manifest = '.refineid-build'
+$devRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RefineID\Development'
+$desktopFiles = 'RefineID.exe', 'RefineID.dll', 'RefineID.pri', 'refineid_rapp_ffi.dll', 'refineid_settings_ffi.dll'
 
 function Assert-PlainDirectory([string]$Path) {
     $dir = Get-Item -LiteralPath $Path -Force
@@ -12,9 +14,34 @@ function Assert-PlainDirectory([string]$Path) {
     }
 }
 
-# The manifest covers every file. An added document, changed binary or link
-# stops retirement. Never use a manifest entry as a path for deletion.
-function Get-Inventory([string]$Directory) {
+# All worktrees install into the same desktop. Serialize driver changes,
+# paired verification, desktop publication and cleanup for this user.
+function Open-DevUpdateLock([string]$Root) {
+    foreach ($path in @((Split-Path $Root), $Root)) {
+        if (!(Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path | Out-Null }
+        Assert-PlainDirectory $path
+    }
+    [IO.File]::Open((Join-Path $Root 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+}
+
+function Assert-DesktopFiles([string]$Directory) {
+    foreach ($file in $desktopFiles) {
+        if (!(Test-Path -LiteralPath (Join-Path $Directory $file) -PathType Leaf)) {
+            throw "Missing $file. Select an unpackaged RefineID build."
+        }
+    }
+}
+
+function Assert-NativeDesktop([string]$Directory, [string]$Architecture, [version]$Version) {
+    Assert-DesktopFiles $Directory
+    $deps = Get-Content -LiteralPath (Join-Path $Directory 'RefineID.deps.json') -Raw | ConvertFrom-Json
+    if ($deps.runtimeTarget.name -notlike "*/win-$Architecture") { throw "Expected a native Windows $Architecture build." }
+    if ($Version -and [version](Get-Item -LiteralPath "$Directory/RefineID.dll").VersionInfo.FileVersion -ne $Version) {
+        throw 'Staged desktop version does not match the verified driver package.'
+    }
+}
+
+function Get-DesktopPayload([string]$Directory) {
     Assert-PlainDirectory $Directory
     Get-ChildItem -LiteralPath $Directory -Force -Recurse | Sort-Object FullName | ForEach-Object {
         if ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in build.' }
@@ -23,8 +50,16 @@ function Get-Inventory([string]$Directory) {
             if ($_.Extension -notin '.dll','.exe','.pdb','.json','.png','.ico','.pri','.xbf','.mui','.winmd','.html') {
                 throw 'Expected a clean deployment folder containing only app files.'
             }
-            "$((Get-FileHash -LiteralPath $_.FullName).Hash) $relative"
+            $_
         }
+    }
+}
+
+# The manifest covers every file. An added document, changed binary or link
+# stops retirement. Never use a manifest entry as a path for deletion.
+function Get-Inventory([string]$Directory) {
+    foreach ($file in Get-DesktopPayload $Directory) {
+        "$((Get-FileHash -LiteralPath $file.FullName).Hash) $([IO.Path]::GetRelativePath($Directory, $file.FullName))"
     }
 }
 
