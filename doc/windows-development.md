@@ -90,12 +90,31 @@ That file is shared by administrators. Follow
 Use the signed-in desktop for user certificate, pairing and browser tests.
 An SSH session has a different session ID.
 
+## Install on another Windows PC
+
+Use a trusted SSH host alias with key access, a verified host key and
+PowerShell 7 on the target. Create `$HOME/rid` there once. From the build
+machine run `./scripts/build-dev.ps1 -Architecture x64 -TransferTo test-pc`.
+Substitute your SSH alias and use `arm64` for an ARM target.
+
+The command copies a unique build, its receipt and the matching deployment
+scripts over SSH. Run the printed command in ordinary PowerShell 7 on the
+target's signed-in desktop. Approve Windows elevation there. The target
+checks its copy, installs the MSI and desktop, launches the app and runs
+the live checks below. Only then does the sender retire its temporary
+copy. Keep the target folder for repeat checks with `install-dev-app.ps1`.
+
+The sender waits up to ten minutes. If disconnected, use the printed
+`send-dev-build.ps1 -Resume` command on the build host. Failed or unconfirmed
+installs keep the build. If the matching build is already installed, for
+example after closing a browser that held the old driver, add `-VerifyOnly`
+to the target command. Each transfer can succeed once. For a new installation
+start a new transfer. An explicit `-Destination` creates an unmanaged export.
+
 ## Deploy one matching build
 
-Use ordinary PowerShell on the signed-in desktop. Run the build in
-the target VM's worktree. The desktop and
-the unsigned test MSI share a UTC version. This is a local development
-build. It does not publish to the Store.
+Use ordinary PowerShell on the signed-in desktop. The app and unsigned
+test MSI share a UTC version. This command builds for the current machine.
 
 ```powershell
 $bundle = ./scripts/build-dev.ps1

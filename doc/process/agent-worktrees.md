@@ -77,6 +77,13 @@ build writes a receipt beside that folder. Its SHA-256 digest covers the
 folder ID, branch, version, directory names, desktop files and MSI.
 An explicit `-Destination` stays under the caller's control.
 
+Managed transfers (`build-dev.ps1 -TransferTo`) include the architecture,
+SSH target and deployment scripts in the digest. The sender waits for
+the matching digest from the target after live verification, marks the
+transfer confirmed and immediately retires its build-host copy. A busy
+copy stays eligible for the next `--clean` run. Housekeeping itself stays
+offline. Local version numbers cannot retire an unconfirmed transfer.
+
 A successful paired desktop install immediately removes unchanged bundles
 with a lower version. It keeps the installed version, newer candidates and
 MSI logs. Incomplete, changed, busy or linked builds stay in place. The

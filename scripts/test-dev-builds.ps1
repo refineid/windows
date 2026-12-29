@@ -28,6 +28,15 @@ function Invoke-Housekeeping([switch]$Clean, [string]$Branch) {
     $output -join [Environment]::NewLine
 }
 
+function New-TransferFixture {
+    $foreign = if ($cpu -eq 'arm64') { 'x64' } else { 'arm64' }
+    $folder = Get-Item -LiteralPath (New-Fixture)
+    Rename-Item -LiteralPath "$($folder.FullName)/$msiName" -NewName "RefineID.CardDriver-26.1.1.9-$foreign.msi"
+    Remove-Item -LiteralPath "$($folder.FullName)$receiptName"
+    New-DevTransfer $folder.FullName 'refs/heads/test' '26.1.1.9' 'test-pc' $foreign
+    $folder
+}
+
 Push-Location -LiteralPath $sandbox.FullName
 try {
     git init -q -b main
@@ -161,6 +170,58 @@ try {
     (Get-Item "$readOnly/$launcher").IsReadOnly = $false
     $result = Invoke-Housekeeping -Clean
     if (Test-Path -LiteralPath $busy, $readOnly, $heldDirectory | Where-Object { $_ }) { throw "Missed released build. $result" }
+    # A host install cannot retire a pending transfer, even at a higher
+    # version. Replaying a different transfer's proof must also fail.
+    $pending = New-TransferFixture
+    $otherPC = New-TransferFixture
+    $answer = (Get-Content -LiteralPath "$($pending.FullName)$transferName")[2]
+    $log = Invoke-Housekeeping -Clean
+    foreach ($case in @(@($pending, 'other-pc', $answer), @($otherPC, 'test-pc', $answer), @($pending, 'test-pc', ''))) {
+        $blocked = $false
+        try { Confirm-DevTransfer $case[0] $case[1] $case[2] $PWD.Path } catch { $blocked = $true }
+        if (!$blocked) { throw 'Wrong target, transfer or missing acknowledgment accepted.' }
+    }
+    if (!(Test-Path -LiteralPath $pending.FullName) -or !(Test-Path -LiteralPath $otherPC.FullName)) {
+        throw 'Lost a pending build.'
+    }
+
+    # Check target-side rejection without running the real installer.
+    $target = New-TransferFixture
+    $proof = "$($target.FullName)$confirmedName"
+    $check = Join-Path $target.FullName 'scripts/install-dev-transfer.ps1'
+    try {
+        & $check -VerifyOnly
+        throw 'Accepted the wrong architecture.'
+    } catch { if ($_.Exception.Message -notlike 'The transferred build does not match*') { throw } }
+    if (Test-Path -LiteralPath $proof) { throw 'Failed verification produced confirmation.' }
+    Set-Content -LiteralPath $proof -Value 'previous confirmation'
+    try {
+        & $check -VerifyOnly
+        throw 'Reused a successful transfer.'
+    } catch { if ($_.Exception.Message -notlike 'Already verified.*') { throw } }
+    if ((Get-Content -LiteralPath $proof) -cne 'previous confirmation') { throw 'Replaced existing proof.' }
+    $changed = New-TransferFixture
+    $proof = (Get-Content -LiteralPath "$($changed.FullName)$transferName")[2]
+    Set-Content -LiteralPath "$($changed.FullName)/scripts/install-dev-app.ps1" -Value 'changed'
+    Confirm-DevTransfer $changed 'test-pc' $proof $PWD.Path
+    if (!(Test-Path -LiteralPath $changed.FullName)) { throw 'Removed a modified transfer.' }
+
+    $held = [IO.File]::Open("$($pending.FullName)/$launcher", 'Open', 'Read', 'None')
+    try {
+        Confirm-DevTransfer $pending 'test-pc' $answer $PWD.Path
+        if (!(Test-Path -LiteralPath "$($pending.FullName)$confirmedName")) { throw 'Lost proof for busy build.' }
+    } finally { $held.Dispose() }
+    Invoke-DevBuildCleanup -Repository $PWD.Path -Branch 'refs/heads/another' -Clean 6>$null
+    if (!(Test-Path -LiteralPath $pending.FullName)) { throw 'Crossed branch boundary.' }
+    Invoke-DevBuildCleanup -Repository $PWD.Path 6>$null
+    if (!(Test-Path -LiteralPath $pending.FullName)) { throw 'Preview removed a transfer.' }
+    Invoke-DevBuildCleanup -Repository $PWD.Path -Clean 6>$null
+    if (Test-Path -LiteralPath $pending.FullName) { throw 'Missed verified cross-build without local install.' }
+    $proof = (Get-Content -LiteralPath "$($otherPC.FullName)$transferName")[2]
+    Confirm-DevTransfer $otherPC 'test-pc' $proof $PWD.Path
+    if (Test-Path -LiteralPath $otherPC.FullName) { throw 'Confirmed transfer not retired immediately.' }
+    if (!(Test-Path -LiteralPath $changed.FullName) -or !(Test-Path -LiteralPath $current)) { throw 'Unrelated build removed.' }
+
     Write-Host 'ok: temporary Windows build cleanup'
 } finally {
     Pop-Location

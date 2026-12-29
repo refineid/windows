@@ -51,6 +51,7 @@ stale_after_seconds=86400
 now=$(date +%s)
 
 # Only the shared clone cache can contain managed build-dev.ps1 output.
+# Include confirmed transfers even without a paired installation here.
 # Run this before retiring a worktree that supplied the scripts.
 if [[ -d "$(git rev-parse --path-format=absolute --git-common-dir)/refineid-dev-builds" ]]; then
   build_args=(-Repository "${repo}")
