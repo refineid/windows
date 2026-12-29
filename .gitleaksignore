@@ -1,2 +1,5 @@
 # Cargo.lock lists refineid-auth and refineid-pkcs15 on adjacent dependency lines.
 3be6faf030c2520b7aa49141bd67609c07da5965:Cargo.lock:generic-api-key:1163
+
+# ServerCertificate triggers generic-api-key on the X509Certificate2 parameter type after CngKey.
+31ab02fbe422626ec9e23344107d8848351e04897a0579d59e7f1995f4c65bb0:apps/RefineID-winui/ScsIdentity.cs:generic-api-key:132
