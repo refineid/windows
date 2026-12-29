@@ -272,6 +272,12 @@ internal sealed partial class MainPage : Page
                 return;
             }
 
+            if (this.remoteIdentity is { Scanner: ulong ticket } remote)
+            {
+                await this.ShowTravelAsync(remote, ticket).ConfigureAwait(true);
+                return;
+            }
+
             await this.RunRemoteCardAsync(quiet: false).ConfigureAwait(true);
         }
         catch (Exception error)
@@ -505,13 +511,12 @@ internal sealed partial class MainPage : Page
         }
     }
 
-    private async void Travel_Click(object sender, RoutedEventArgs args)
+    private async Task ShowTravelAsync(RemoteIdentity reader, ulong ticket)
     {
         if (
             this.modalDialogOpen
             || this.documentBusy
             || this.readingGeneration is not null
-            || this.remoteIdentity is not { Scanner: ulong ticket } reader
             || App.MainWindow is not Window window
         )
         {
@@ -584,7 +589,7 @@ internal sealed partial class MainPage : Page
                     return;
                 default:
                     card = state.Card;
-                    scanner = state.Scanner?.Ticket;
+                    scanner = state.ScannerAction;
                     break;
             }
         }
@@ -2080,6 +2085,7 @@ internal sealed partial class MainPage : Page
         this.IdentityLabelText.Text = text;
         this.IdentityLabelText.Foreground = foreground;
         this.IdentityLabelText.Visibility = interactive ? Visibility.Collapsed : Visibility.Visible;
+        this.IdentityIcon.Visibility = this.IdentityLabelText.Visibility;
         AutomationProperties.SetName(this.IdentityLabelText, text);
 
         this.IdentityActionText.Text = text;
@@ -2158,18 +2164,22 @@ internal sealed partial class MainPage : Page
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }
-        else if (this.remoteIdentity is { Card: not DisplayedCard.Unavailable } identity)
+        else if (
+            this.remoteIdentity is { Card: DisplayedCard.Present or DisplayedCard.Signing } identity
+        )
         {
             this.SetIdentityDisplay(
                 identity.DisplayName ?? Strings.Get("PairingDialog/Title"),
                 LookupBrush("TextFillColorPrimaryBrush"),
-                interactive: false
+                interactive: identity.Scanner is not null
             );
             this.ForgetIdentityButton.Visibility = Visibility.Visible;
         }
         else
         {
-            string label = Strings.Get("ConnectRemoteReader");
+            string label = Strings.Get(
+                this.remoteIdentity?.Scanner is not null ? "ScanWithPhone" : "ConnectRemoteReader"
+            );
             this.SetIdentityDisplay(
                 label,
                 LookupBrush("TextFillColorSecondaryBrush"),
@@ -2180,11 +2190,12 @@ internal sealed partial class MainPage : Page
                 : Visibility.Collapsed;
         }
 
-        this.TravelButton.Visibility =
+        string? hint =
             !hasLocalReader && this.remoteIdentity?.Scanner is not null
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        this.TravelButton.IsEnabled = !this.documentBusy;
+                ? Strings.Get("ReadTravelDocument")
+                : null;
+        ToolTipService.SetToolTip(this.IdentityActionButton, hint);
+        AutomationProperties.SetHelpText(this.IdentityActionButton, hint ?? string.Empty);
         this.ReaderSelectorBox.IsEnabled = !this.documentBusy;
 
         bool showPinCodesButton = !hasStatusMessage && hasLocalReader;

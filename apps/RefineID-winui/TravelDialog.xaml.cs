@@ -17,6 +17,9 @@ using Microsoft.UI.Xaml.Media.Imaging;
 // loss of app activity or a change to the phone's authenticated report.
 internal sealed partial class TravelDialog : ContentDialog
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
     private readonly Window window;
     private readonly ulong handle;
     private readonly ulong ticket;
@@ -39,13 +42,18 @@ internal sealed partial class TravelDialog : ContentDialog
             this.Holder.Text = holder;
             this.Holder.Visibility = Visibility.Visible;
         }
-        this.Opened += (_, _) =>
+        this.Opened += async (_, _) =>
         {
+            if (GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(this.window))
+            {
+                this.Hide();
+                return;
+            }
             this.active = true;
             this.window.Activated += this.Activated;
             this.window.Closed += this.OnWindowClosed;
             this.timer.Start();
-            this.CheckScanner();
+            await this.ReadAsync(TravelPart.Details).ConfigureAwait(true);
         };
         this.Closing += (_, _) => this.Clear();
     }
@@ -110,12 +118,6 @@ internal sealed partial class TravelDialog : ContentDialog
         return false;
     }
 
-    private async void Scan_Click(ContentDialog sender, ContentDialogButtonClickEventArgs args)
-    {
-        args.Cancel = true;
-        await this.ReadAsync(TravelPart.Details).ConfigureAwait(true);
-    }
-
     private async void Media_Click(object sender, RoutedEventArgs args)
     {
         var part = ReferenceEquals(sender, this.PortraitButton)
@@ -165,9 +167,16 @@ internal sealed partial class TravelDialog : ContentDialog
         }
         catch (NativeRappException error)
         {
-            if (this.CheckScanner() && error.Code != "cancelled")
+            if (this.CheckScanner())
             {
-                this.ShowMessage("TravelFailed");
+                if (error.Code != "cancelled")
+                {
+                    this.ShowMessage("TravelFailed");
+                }
+                else if (part == TravelPart.Details)
+                {
+                    this.Hide();
+                }
             }
         }
         catch (Exception error)
@@ -188,7 +197,6 @@ internal sealed partial class TravelDialog : ContentDialog
     private void SetReading(bool busy)
     {
         this.reading = busy;
-        this.IsPrimaryButtonEnabled = !busy;
         this.PortraitButton.IsEnabled = !busy;
         this.SignatureButton.IsEnabled = !busy;
         this.Meter.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
@@ -223,8 +231,6 @@ internal sealed partial class TravelDialog : ContentDialog
     {
         this.details = value;
         this.Holder.Visibility = Visibility.Collapsed;
-        this.PrimaryButtonText = string.Empty;
-        this.DefaultButton = ContentDialogButton.None;
         this.Title = Strings.Get(
             value.Kind == TravelKind.Passport ? "TravelPassport" : "TravelIdentityCard"
         );

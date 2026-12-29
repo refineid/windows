@@ -205,7 +205,7 @@ pub fn serve(
         },
     );
     if check_session(requester, session).is_err()
-        || session.scanner() != Some(job.selection)
+        || session.scanner(job.request.fingerprint()) != Some(job.selection)
         || !watching(handle)
     {
         return true;

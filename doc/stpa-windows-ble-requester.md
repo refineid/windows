@@ -260,8 +260,10 @@ Windows Hello for Business alone leave the phone available.
 
 ### Foreground travel document (W-R-29)
 
-WinUI shows the travel action only on a live scanner observation. A
-standalone passport cannot supply a login target. A scan requests text.
+The name and icon start a read bound to the selected identity on a live
+scanner observation. Losing the selected identity cannot turn the
+request into a standalone scan. A standalone passport cannot supply a
+login target. Selecting the action requests text.
 Each image request includes the three fields that identify the document.
 Only the phone may reuse explicit image consent under RAPP §9.4 for
 the same document, uninterrupted presence and live session. Windows

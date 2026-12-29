@@ -189,17 +189,17 @@
   <data name="ForgetPairingFailed" xml:space="preserve">
     <value>Couldn’t remove the pairing.</value>
   </data>
-  <data name="TravelButton.Content" xml:space="preserve">
-    <value>Travel document</value>
+  <data name="ScanWithPhone" xml:space="preserve">
+    <value>Scan with phone</value>
+  </data>
+  <data name="ReadTravelDocument" xml:space="preserve">
+    <value>Read travel document</value>
   </data>
   <data name="TravelDialog.Title" xml:space="preserve">
     <value>Travel document</value>
   </data>
   <data name="TravelDialog.CloseButtonText" xml:space="preserve">
     <value>Close</value>
-  </data>
-  <data name="TravelDialog.PrimaryButtonText" xml:space="preserve">
-    <value>Scan</value>
   </data>
   <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
     <value>Reading travel document</value>

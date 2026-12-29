@@ -95,6 +95,19 @@ public sealed class PairingTests
         Assert.ThrowsAny<JsonException>(() => Read(state));
 
     [Fact]
+    public void Arriving_identity_takes_the_row_without_rebinding_the_open_scan()
+    {
+        const ulong ticket = 7;
+        var empty = Read("""{"state":"paired","scanner":{"ticket":7}}""");
+        Assert.Equal(ticket, empty.ScannerAction);
+        var arrived = Read(
+            """{"state":"paired","displayed_card":"unselected","scanner":{"ticket":7}}"""
+        );
+        Assert.Null(arrived.ScannerAction);
+        Assert.Equal(ticket, arrived.Scanner?.Ticket);
+    }
+
+    [Fact]
     public void Only_a_live_paired_card_can_offer_signing()
     {
         Assert.Equal(DisplayedCard.Unavailable, Read("""{"state":"paired"}""").Card);

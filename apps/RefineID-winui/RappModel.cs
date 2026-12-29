@@ -41,6 +41,7 @@ internal sealed class BeginPairingResult
 internal enum DisplayedCard
 {
     Unavailable,
+    Unselected,
     Present,
     Signing,
 }
@@ -56,6 +57,7 @@ internal sealed class DisplayedCardConverter : JsonConverter<DisplayedCard>
             ? reader.GetString() switch
             {
                 "unavailable" => DisplayedCard.Unavailable,
+                "unselected" => DisplayedCard.Unselected,
                 "present" => DisplayedCard.Present,
                 "signing" => DisplayedCard.Signing,
                 _ => throw new JsonException(),
@@ -74,6 +76,12 @@ internal sealed class PairingState : IJsonOnDeserialized
 {
     [JsonPropertyName("scanner")]
     public TravelScanner? Scanner { get; init; }
+
+    // A card arriving during a standalone scan can be selected on the main
+    // page. The open dialog keeps its original, independent scanner ticket.
+    [JsonIgnore]
+    internal ulong? ScannerAction =>
+        this.Card == DisplayedCard.Unselected ? null : this.Scanner?.Ticket;
 
     [JsonPropertyName("displayed_card")]
     public DisplayedCard Card { get; init; }

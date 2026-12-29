@@ -189,17 +189,17 @@
   <data name="ForgetPairingFailed" xml:space="preserve">
     <value>Det gick inte att ta bort parkopplingen.</value>
   </data>
-  <data name="TravelButton.Content" xml:space="preserve">
-    <value>Resehandling</value>
+  <data name="ScanWithPhone" xml:space="preserve">
+    <value>Läs av med telefonen</value>
+  </data>
+  <data name="ReadTravelDocument" xml:space="preserve">
+    <value>Läs av resehandling</value>
   </data>
   <data name="TravelDialog.Title" xml:space="preserve">
     <value>Resehandling</value>
   </data>
   <data name="TravelDialog.CloseButtonText" xml:space="preserve">
     <value>Stäng</value>
-  </data>
-  <data name="TravelDialog.PrimaryButtonText" xml:space="preserve">
-    <value>Läs av</value>
   </data>
   <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
     <value>Läser resehandling</value>

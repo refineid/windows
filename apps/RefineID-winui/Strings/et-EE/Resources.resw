@@ -189,17 +189,17 @@
   <data name="ForgetPairingFailed" xml:space="preserve">
     <value>Seadmete sidumist ei saanud eemaldada.</value>
   </data>
-  <data name="TravelButton.Content" xml:space="preserve">
-    <value>Reisidokument</value>
+  <data name="ScanWithPhone" xml:space="preserve">
+    <value>Loe telefoniga</value>
+  </data>
+  <data name="ReadTravelDocument" xml:space="preserve">
+    <value>Loe reisidokumenti</value>
   </data>
   <data name="TravelDialog.Title" xml:space="preserve">
     <value>Reisidokument</value>
   </data>
   <data name="TravelDialog.CloseButtonText" xml:space="preserve">
     <value>Sulge</value>
-  </data>
-  <data name="TravelDialog.PrimaryButtonText" xml:space="preserve">
-    <value>Loe</value>
   </data>
   <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
     <value>Reisidokumendi lugemine</value>

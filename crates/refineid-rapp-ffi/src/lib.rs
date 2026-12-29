@@ -258,6 +258,7 @@ struct Paired {
 enum DisplayedCard {
     #[default]
     Unavailable,
+    Unselected,
     Present,
     Signing,
 }
@@ -269,7 +270,7 @@ impl DisplayedCard {
         signing: Option<CertificateFingerprint>,
     ) -> Self {
         let Some(CardStatusMessage {
-            card: CardPresence::Present(current, _),
+            card: CardPresence::Present(current, ..),
             ..
         }) = status
         else {
@@ -300,15 +301,20 @@ struct Shared {
 
 impl Shared {
     fn observe(&mut self, session: &Session<PhoneLink>) {
-        self.card = DisplayedCard::from_session(
+        self.card = if self.displayed.is_none() && session.can_read_identity() {
+            DisplayedCard::Unselected
+        } else {
+            DisplayedCard::from_session(
+                self.displayed,
+                session.card_status(),
+                session.document_card(),
+            )
+        };
+        travel::Scanner::observe(
+            &mut self.scanner,
+            session.scanner(self.displayed),
             self.displayed,
-            session.card_status(),
-            session.document_card(),
         );
-        let selected = self
-            .displayed
-            .filter(|_| self.card != DisplayedCard::Unavailable);
-        travel::Scanner::observe(&mut self.scanner, session.scanner(), selected);
     }
 }
 
@@ -813,20 +819,7 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         return Err(no_remote_card());
     }
     check_session(&mut paired.requester, &mut session).map_err(|_| no_remote_card())?;
-    if session.scanner().is_some()
-        && (session
-            .card_status()
-            .is_some_and(|status| status.card == CardPresence::Absent)
-            || !paired
-                .requester
-                .store()
-                .get(paired.pair_id)
-                .is_ok_and(|record| {
-                    record
-                        .granted_profiles()
-                        .contains(&CardOperation::ReadIdentity.required_profile())
-                }))
-    {
+    if session.scanner(None).is_some() && !session.can_read_identity() {
         return Ok(IdentityRead {
             card: CardReadDto {
                 identity: None,
@@ -1788,7 +1781,11 @@ mod tests {
         let other = CertificateFingerprint::of_certificate(DUAL_USAGE_CERTIFICATE_DER);
         let report = CardStatusMessage {
             travel: false,
-            card: CardPresence::Present(other, refineid_rapp::RappSigningAvailability::Unavailable),
+            card: CardPresence::Present(
+                other,
+                refineid_rapp::RappSigningAvailability::Unavailable,
+                refineid_rapp::RappCardTravel::Unavailable,
+            ),
             reader: CardReader::Attached,
         };
         assert!(
@@ -1803,7 +1800,11 @@ mod tests {
         let other = CertificateFingerprint::of_certificate(DUAL_USAGE_CERTIFICATE_DER);
         let present = CardStatusMessage {
             travel: false,
-            card: CardPresence::Present(id, refineid_rapp::RappSigningAvailability::Available),
+            card: CardPresence::Present(
+                id,
+                refineid_rapp::RappSigningAvailability::Available,
+                refineid_rapp::RappCardTravel::Unavailable,
+            ),
             reader: CardReader::Attached,
         };
         let absent = CardStatusMessage {
@@ -1830,6 +1831,7 @@ mod tests {
             card: CardPresence::Present(
                 CertificateFingerprint::of_certificate(AUTHENTICATION_CERTIFICATE_DER),
                 refineid_rapp::RappSigningAvailability::Pin2ChangeRequired,
+                refineid_rapp::RappCardTravel::Unavailable,
             ),
             reader: CardReader::Absent,
         };

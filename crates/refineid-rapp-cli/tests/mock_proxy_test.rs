@@ -233,7 +233,8 @@ fn test_mock_proxy_pairing_and_card_operations() {
             travel: false,
             card: CardPresence::Present(
                 CertificateFingerprint::of_certificate(&der),
-                refineid_rapp::RappSigningAvailability::Available
+                refineid_rapp::RappSigningAvailability::Available,
+                refineid_rapp::RappCardTravel::Unavailable
             ),
             reader: CardReader::Absent,
         })

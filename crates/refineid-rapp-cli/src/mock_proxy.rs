@@ -187,6 +187,7 @@ impl MockProxyOptions {
             CardPresence::Present(
                 CertificateFingerprint::of_certificate(&self.certificate.to_der()),
                 signing,
+                refineid_rapp::RappCardTravel::Unavailable,
             )
         };
         CardStatusMessage {
