@@ -66,6 +66,7 @@ internal enum PairingPhase
     Denied,
     Revoked,
     VersionMismatch,
+    ProtocolFailure,
     Cancelled,
     Failed,
 }
@@ -87,6 +88,7 @@ internal sealed class PairingPhaseConverter : JsonConverter<PairingPhase>
                 "revoked" => PairingPhase.Revoked,
                 "cancelled" => PairingPhase.Cancelled,
                 "version_mismatch" => PairingPhase.VersionMismatch,
+                "protocol_failure" => PairingPhase.ProtocolFailure,
                 "failed" => PairingPhase.Failed,
                 _ => throw new JsonException(),
             }

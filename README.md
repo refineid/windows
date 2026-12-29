@@ -472,9 +472,11 @@ trust. RefineID never adds a test root to Trusted Root Certification Authorities
 
 During pairing, Windows skips incompatible offers and keeps looking for
 a compatible phone. If the search ends with only incompatible offers,
-WinUI suggests updating RefineID on both devices. A discovery timeout
-alone does not establish a version mismatch. Keep the existing pairing
-when updating the app and its native libraries together.
+WinUI asks you to update RefineID on both devices. A saved pairing does
+not exchange version numbers in the clear. If the handshake fails or the
+phone closes it early, an explicit connection attempt suggests checking
+for updates. An offline phone or discovery timeout gives no version hint.
+Keep the existing pairing when updating the app and its native libraries.
 
 WinUI accepts a live document-signing offer for the displayed card,
 including `on_demand`. Discovery never asks the phone for that deferred

@@ -161,3 +161,20 @@ internal sealed class CardIdentity
 [JsonSerializable(typeof(SigningBatch))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]
 internal sealed partial class RappJsonContext : JsonSerializerContext;
+
+internal static class PhoneNotice
+{
+    // A verified protocol error can be shown at startup. An early disconnect
+    // only warrants a troubleshooting hint after the user asks to connect.
+    internal static string? ForFailure(string code, bool quiet) =>
+        code switch
+        {
+            "version_mismatch" => "PairingVersionMismatch",
+            "protocol_failure" => "PhoneCheckUpdates",
+            "denied" or "cancelled" => null,
+            _ when quiet => null,
+            "handshake_failed" => "PhoneCheckUpdates",
+            "card_unavailable" or "no_certificate" => "PhoneCardUnavailable",
+            _ => "PhoneConnectionFailed",
+        };
+}

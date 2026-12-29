@@ -188,6 +188,9 @@ internal sealed partial class PairingDialog : ContentDialog
             case PairingPhase.VersionMismatch:
                 this.TakeNextCode(Strings.Get("PairingVersionMismatch"));
                 break;
+            case PairingPhase.ProtocolFailure:
+                this.TakeNextCode(Strings.Get("PhoneCheckUpdates"));
+                break;
             case PairingPhase.Failed:
                 this.TakeNextCode(Strings.Get("PairingFailed"));
                 break;

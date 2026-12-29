@@ -240,6 +240,7 @@ enum Phase {
     Denied,
     Revoked,
     VersionMismatch,
+    ProtocolFailure,
     Cancelled,
     Failed(String),
 }
@@ -785,10 +786,11 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
             stop_older_watch(handle_id);
             return Err(revoked_failure());
         }
-        Err(error) => return Err(ApiFailure::new("session_failed", format!("{error}"))),
+        Err(error) => return Err(connection_failure(error)),
     };
 
     if paired.requester.await_card_report(&mut session).is_none() {
+        check_end(handle_id, session.treatment())?;
         paired
             .requester
             .disconnect(&mut session, CloseReason::UserDisconnect);
@@ -801,10 +803,7 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         &mut session,
         &CardOperation::ReadIdentity,
     );
-    if session.treatment() == Some(refineid_rapp::RequesterSessionEnd::Revoked) {
-        stop_older_watch(handle_id);
-        return Err(revoked_failure());
-    }
+    check_end(handle_id, session.treatment())?;
     check_session(&mut paired.requester, &mut session).map_err(|_| no_remote_card())?;
     let CardOperationResult::Identity(identity) = result? else {
         return Err(unexpected_result("read_identity"));
@@ -906,6 +905,46 @@ fn reconnect(handle_id: u64, paired: &mut Paired) -> Option<Session<TcpFrameTran
         wait_watching(handle_id, WATCH_RETRY_MS);
     }
     None
+}
+
+// A saved pairing has no cleartext version negotiation. A different
+// handshake prologue can look exactly like a dropped connection. Give
+// an update hint on an explicit attempt, never diagnose a version from it.
+fn connection_failure(error: SessionError) -> ApiFailure {
+    match error {
+        SessionError::Violation(_) | SessionError::ClosedByPeer(CloseReason::ProtocolViolation) => {
+            protocol_failure()
+        }
+        SessionError::HandshakeFailed
+        | SessionError::Transport(refineid_rapp_core::transport::TransportError::Eof) => {
+            ApiFailure::new(
+                "handshake_failed",
+                "Could not connect. Check for RefineID updates on both devices.",
+            )
+        }
+        _ => ApiFailure::new("session_failed", format!("{error}")),
+    }
+}
+
+fn protocol_failure() -> ApiFailure {
+    ApiFailure::new(
+        "protocol_failure",
+        "Check for RefineID updates on both devices.",
+    )
+}
+
+fn check_end(
+    handle_id: u64,
+    treatment: Option<refineid_rapp::RequesterSessionEnd>,
+) -> Result<(), ApiFailure> {
+    match treatment {
+        Some(refineid_rapp::RequesterSessionEnd::Revoked) => {
+            stop_older_watch(handle_id);
+            Err(revoked_failure())
+        }
+        Some(refineid_rapp::RequesterSessionEnd::Violation) => Err(protocol_failure()),
+        _ => Ok(()),
+    }
 }
 
 fn revoked_failure() -> ApiFailure {
@@ -1169,6 +1208,7 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
         Phase::Denied => "denied",
         Phase::Revoked => "revoked",
         Phase::VersionMismatch => "version_mismatch",
+        Phase::ProtocolFailure => "protocol_failure",
         Phase::Cancelled => "cancelled",
         Phase::Failed(message) => {
             failure = Some(message.clone());
@@ -1248,6 +1288,9 @@ fn search_failure_phase(error: PairingSearchError) -> Phase {
             Phase::Failed(NONE_IN_PAIRING_MODE_STATUS.to_owned())
         }
         PairingSearchError::NotAccepted => Phase::Failed(CODE_NOT_ACCEPTED_STATUS.to_owned()),
+        PairingSearchError::Ceremony(
+            PairingError::ProtocolViolation | PairingError::ParameterMismatch,
+        ) => Phase::ProtocolFailure,
         PairingSearchError::Ceremony(_) => Phase::Failed(PAIRING_INCOMPLETE_STATUS.to_owned()),
     }
 }
@@ -1409,6 +1452,35 @@ mod tests {
 
     /// A synthetic pair identifier.
     const PAIR: PairId = PairId::from_array(*b"synthetic pair 1");
+
+    #[test]
+    fn authenticated_protocol_errors_and_unverified_failures_remain_distinct() {
+        use super::{CloseReason, SessionError, connection_failure};
+        use refineid_rapp_core::transport::TransportError;
+        assert_eq!(
+            connection_failure(SessionError::ClosedByPeer(CloseReason::ProtocolViolation)).code,
+            "protocol_failure"
+        );
+        assert_eq!(
+            connection_failure(SessionError::HandshakeFailed).code,
+            "handshake_failed"
+        );
+        assert_eq!(
+            connection_failure(SessionError::Transport(TransportError::Eof)).code,
+            "handshake_failed"
+        );
+        assert_eq!(
+            connection_failure(SessionError::Transport(TransportError::TimedOut)).code,
+            "session_failed"
+        );
+        assert_eq!(
+            state_dto(&search_failure_phase(PairingSearchError::Ceremony(
+                PairingError::ProtocolViolation
+            )))
+            .state,
+            "protocol_failure"
+        );
+    }
 
     #[test]
     fn the_watch_clears_only_its_own_lines() {
