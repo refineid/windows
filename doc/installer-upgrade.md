@@ -254,18 +254,22 @@ pairing store (`crates/refineid-windows-credential-store/src/pairing.rs`)
 judges `%LOCALAPPDATA%\RefineID` at every load, and the agent loads it
 at every sign-in:
 
-- `agent.log` (a log of builds that logged), `pairing-set.lock` (an
-  unreleased build's lock file) and `bin\` (agent copies outside Program
-  Files, which the pipe client refuses) are removed.
-- A stored pairing record of a superseded revision is refused and the set
-  is written back without it, as before. Revision 10 and earlier records
-  could hold the card's authentication certificate; revision 11 holds none,
-  so a pairing made by an earlier build is paired again.
-- A stored set this build cannot decode is deleted with its card sightings,
-  unless it is of a revision above this build's: a later build wrote it,
-  and a downgrade keeps it for that build. A set DPAPI cannot unprotect is
-  kept: that may be a profile whose keys are not loaded, not a format.
-- In both cases the store leaves the empty file `earlier-pairing-removed`.
+- `agent.log` (a log of builds that logged) and `bin\` (agent copies
+  outside Program Files, which the pipe client refuses) are removed.
+- `pairing-set.lock` coordinates pairing updates across processes. Cleanup
+  holds that lock from the read through any deletion or rewrite so it
+  cannot erase a pairing another process has just stored.
+- The protected set and each record begin with their format tag followed
+  by the RAPP wire date, one byte each for year, month and day. Core
+  checks the same date inside the key record. A superseded record or an
+  incompatible inner key record is omitted when rewriting a current set.
+  Windows never migrates a pairing between RAPP versions.
+- The store removes a superseded or malformed set with its card sightings.
+  A later RAPP date on the set or on a record stops the load and preserves
+  the file for that build. A set DPAPI cannot unprotect is also kept
+  because the user's profile keys may be unavailable.
+- When removing incompatible pairings the store leaves the empty file
+  `earlier-pairing-removed`.
   While it is there and nothing is paired, the app shows "The pairing was
   made with an earlier RefineID. Pair again." in place of "No phone is
   paired with this device."; storing a pairing removes it.
@@ -312,4 +316,4 @@ stored on the machine.
 | UCA-3: A card stays bound to a registration that no installed package owns, or to an old module copy, after install or uninstall. | H-3, H-5 | CC-3: the package removes every registration naming its module, and replaces the System32 copy whatever its dates. |
 | UCA-4: The cleanup removes another vendor's registration, so that vendor's cards stop working. | L-3 | CC-4: a registration is removed only when its `80000001` names `refineid_minidriver.dll`. |
 | UCA-5: A pairing set this build cannot read stays, so every load fails and the user is not told to pair again. | H-5, H-7 | CC-5: an unreadable set no later build wrote is removed, and the user is told to pair again until a pairing is stored. |
-| UCA-6: A pairing a later build wrote is removed by an earlier one. | H-7 | CC-6: a set of a later revision is kept. |
+| UCA-6: A pairing a later build wrote is removed by an earlier one. | H-7 | CC-6: a later RAPP date on the protected set or any record prevents a downgrade from rewriting the set. |
