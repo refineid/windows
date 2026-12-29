@@ -50,7 +50,7 @@ use refineid_rapp_core::message::{
 };
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
 use refineid_rapp_core::store::{PairingRecord, PairingStore};
-use refineid_rapp_core::stream::{DialCause, PairingServices, StreamError, dial_session};
+use refineid_rapp_core::stream::{DialCause, PairingServices, StreamError, dial_session_until};
 use refineid_rapp_core::transport::TcpFrameTransport;
 use refineid_windows_credential_store::routing::{SessionChange, check_session, phone_window};
 use refineid_windows_credential_store::{ProtectedPairingStore, delete_pairing_set};
@@ -767,7 +767,13 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         let Some(keys) = serving_keys(&paired.requester, paired.pair_id) else {
             return Err(no_remote_card());
         };
-        outcome = dial_session(keys, &[], browse_window(), DialCause::ConsumerRequest);
+        outcome = dial_session_until(
+            keys,
+            &[],
+            browse_window(),
+            DialCause::ConsumerRequest,
+            &|| paired.requester.withdrawn(),
+        );
         if matches!(outcome, Ok(_) | Err(StreamError::Withdrawn)) {
             break;
         }
@@ -888,7 +894,9 @@ fn reconnect(handle_id: u64, paired: &mut Paired) -> Option<Session<TcpFrameTran
             set_phase(handle_id, Phase::Cancelled);
             break;
         };
-        match dial_session(keys, &[], browse_window(), DialCause::Holding) {
+        match dial_session_until(keys, &[], browse_window(), DialCause::Holding, &|| {
+            requester.withdrawn()
+        }) {
             Ok(transport) => match requester.connect(pair_id, transport) {
                 Ok(session) => return Some(session),
                 Err(SessionError::ClosedByPeer(CloseReason::PairingRevoked)) => {
@@ -1025,9 +1033,10 @@ fn close_if_forgotten(
 ) -> Option<Phase> {
     check_session(requester, session)
         .err()
-        .map(|change| match change {
-            SessionChange::Revoked => Phase::Revoked,
-            SessionChange::Unavailable => Phase::Cancelled,
+        .and_then(|change| match change {
+            SessionChange::Revoked => Some(Phase::Revoked),
+            SessionChange::Unavailable => Some(Phase::Cancelled),
+            SessionChange::Suspended => None,
         })
 }
 

@@ -29,7 +29,7 @@ use refineid_rapp_core::message::CloseReason;
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
 use refineid_rapp_core::profiles::ProfileName;
 use refineid_rapp_core::store::{PairingRecord, PairingStore as _};
-use refineid_rapp_core::stream::{DialCause, StreamError, dial_session};
+use refineid_rapp_core::stream::{DialCause, StreamError, dial_session_until};
 use refineid_rapp_core::transport::TcpFrameTransport;
 use refineid_rapp_requester::phone_sign::{PhoneLink, refusal_of_result, sign_with_link};
 use refineid_windows_credential_store::routing::{check_session, phone_available, phone_window};
@@ -210,9 +210,14 @@ impl PairedPhoneLink {
                 .ok()
                 .and_then(PairingRecord::serving_record)
                 .ok_or(PhoneLinkError::NotPaired)?;
-            let transport =
-                dial_session(keys, &[], SESSION_BROWSE_WINDOW, DialCause::ConsumerRequest)
-                    .map_err(PhoneLinkError::Dial)?;
+            let transport = dial_session_until(
+                keys,
+                &[],
+                SESSION_BROWSE_WINDOW,
+                DialCause::ConsumerRequest,
+                &|| self.requester.withdrawn(),
+            )
+            .map_err(PhoneLinkError::Dial)?;
             let session = self
                 .requester
                 .connect(self.pair_id, transport)

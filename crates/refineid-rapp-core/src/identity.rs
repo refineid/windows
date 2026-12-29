@@ -127,6 +127,12 @@ impl ReportedCard {
         self.card
     }
 
+    /// Whether this report still has a matching, unexpired browser sighting.
+    #[must_use]
+    pub fn stands(self, store: &impl PairingStore, now_ms: u64) -> bool {
+        fingerprint_offer_stands(store, self.pair, self.card, now_ms)
+    }
+
     fn confirm(
         self,
         current: Option<Self>,
@@ -169,7 +175,7 @@ impl ConfirmedIdentity {
     /// Whether this leaf remains eligible for display to a browser.
     #[must_use]
     pub fn stands(&self, store: &impl PairingStore, now_ms: u64) -> bool {
-        fingerprint_offer_stands(store, self.report.pair, self.report.card, now_ms)
+        self.report.stands(store, now_ms)
     }
 }
 

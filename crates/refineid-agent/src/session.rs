@@ -1,6 +1,6 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
-//! The agent's two threads: the pipe server and the phone session.
+//! Coordinate the agent pipe, phone session, reader inventory and pairing notifications.
 
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
@@ -27,12 +27,13 @@ use refineid_rapp_core::ids::PairId;
 use refineid_rapp_core::message::{CloseReason, ResultError};
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
 use refineid_rapp_core::store::{PairingRecord, PairingStore};
-use refineid_rapp_core::stream::{DialCause, StreamError, dial_session};
+use refineid_rapp_core::stream::{DialCause, StreamError, dial_session_until};
 use refineid_rapp_core::transport::FrameTransport;
 use refineid_windows_credential_store::card_cas::present_phone_cas;
 use refineid_windows_credential_store::phone_issuers::PhoneIssuers;
 use refineid_windows_credential_store::{
-    BrowserLink, ProtectedPairingStore, install_browser_certificate, remove_browser_certificates,
+    BrowserLink, PairingChanges, ProtectedPairingStore, install_browser_certificate,
+    remove_browser_certificates,
 };
 
 use crate::offer_gate::OfferGate;
@@ -61,10 +62,15 @@ const QUIT_WITHDRAWAL_BOUND: Duration =
 static OFFER_GATE: std::sync::LazyLock<OfferGate> = std::sync::LazyLock::new(OfferGate::new);
 static WAKE: std::sync::OnceLock<Sender<Work>> = std::sync::OnceLock::new();
 
-pub fn readers(inventory: Option<&[refineid_pcsc::ReaderInfo]>) {
-    if OFFER_GATE.observe(inventory, remove_offer)
-        && let Some(sender) = WAKE.get()
-    {
+pub fn readers(inventory: Option<&[refineid_pcsc::ReaderInfo]>) -> bool {
+    if OFFER_GATE.observe(inventory, remove_offer) {
+        wake();
+    }
+    OFFER_GATE.cleaned()
+}
+
+fn wake() {
+    if let Some(sender) = WAKE.get() {
         let _ = sender.send(Work::ReadersChanged);
     }
 }
@@ -109,6 +115,7 @@ struct Offer {
 
 /// One signature request on its way from the pipe to the session.
 struct Job {
+    queued: Instant,
     permit: Withdrawal,
     request: SignRequest,
     /// The asking party the operation context carries (W-R-10).
@@ -181,10 +188,11 @@ pub fn run(start: Start) -> ExitCode {
         refineid_dev_errors::report!(Agent, "quit not handled", status code);
     }
     // Purge an earlier agent's entries before accepting any inventory.
-    OFFER_GATE.change(remove_offer);
+    OFFER_GATE.withdraw(remove_offer);
     let (jobs, inbox) = channel();
     let _ = WAKE.set(jobs.clone());
     thread::spawn(cards::watch);
+    thread::spawn(watch_pairings);
     thread::spawn(move || serve_phone(&inbox));
     let computer = computer_name();
     loop {
@@ -233,11 +241,13 @@ pub fn run(start: Start) -> ExitCode {
 
 /// Hands one request to the phone's thread and waits for its answer.
 fn relay(jobs: &Sender<Work>, request: SignRequest, requester: String) -> SignAnswer {
-    let Some(permit) = OFFER_GATE.permission() else {
+    let Some(permit) = OFFER_GATE.job(|card| request.targets(card.pair(), card.fingerprint()))
+    else {
         return SignAnswer::NoPhone;
     };
     let (reply, answered) = channel();
     let job = Job {
+        queued: Instant::now(),
         permit,
         request,
         requester,
@@ -308,6 +318,11 @@ fn sync_offer(requester: &AgentRequester, pair_id: PairId, offered: &mut Offer) 
     if requester.withdrawn() {
         return;
     }
+    if offered.published.is_some() && OFFER_GATE.published().is_none() {
+        // The store observer withdrew this link while the session was busy.
+        *offered = Offer::default();
+        return;
+    }
     let Some(learned) = offered.learned.as_ref().filter(|identity| {
         identity.report().pair() == pair_id && identity.stands(requester.store(), unix_time_ms())
     }) else {
@@ -323,7 +338,7 @@ fn sync_offer(requester: &AgentRequester, pair_id: PairId, offered: &mut Offer) 
         .as_ref()
         .is_some_and(|(previous, _)| *previous != wanted)
     {
-        OFFER_GATE.change(remove_offer);
+        OFFER_GATE.withdraw(remove_offer);
         offered.published = None;
     }
     let linked = offered.issuers.resolve(certificate.clone());
@@ -334,13 +349,14 @@ fn sync_offer(requester: &AgentRequester, pair_id: PairId, offered: &mut Offer) 
     {
         return;
     }
-    let result = OFFER_GATE.change(|| {
-        if requester.withdrawn() {
+    let result = OFFER_GATE.change(|published| {
+        if requester.withdrawn() || requester.store().pairing_changed() {
             return Ok(BrowserLink::Occupied);
         }
         let link = install_browser_certificate(certificate, pair_id)?;
         if link == BrowserLink::Linked {
             present_phone_cas(Some(&linked))?;
+            *published = Some(wanted);
         }
         Ok::<_, refineid_windows_credential_store::CredentialStoreError>(link)
     });
@@ -350,7 +366,7 @@ fn sync_offer(requester: &AgentRequester, pair_id: PairId, offered: &mut Offer) 
             // Local cleanup may still be removing its own key. Retry only
             // while this live session still confirms the same leaf.
             if offered.published.take().is_some() {
-                OFFER_GATE.change(remove_offer);
+                OFFER_GATE.withdraw(remove_offer);
             }
         }
         None => *offered = Offer::default(),
@@ -386,17 +402,80 @@ fn bounded_by_offer(step: Duration, until_lapse: Option<Duration>) -> Duration {
 
 /// Withdraws the offer to browsers and forgets the learned certificate.
 fn withdraw_certificates(offered: &mut Offer) {
-    OFFER_GATE.change(remove_offer);
+    OFFER_GATE.withdraw(remove_offer);
     *offered = Offer::default();
 }
 
 /// Removes every certificate offered to browsers.
-fn remove_offer() {
-    if let Err(error) = present_phone_cas(None) {
+fn remove_offer() -> bool {
+    let issuers = present_phone_cas(None);
+    let entries = remove_browser_certificates();
+    if let Err(error) = &issuers {
         refineid_dev_errors::report!(Agent, "phone issuers not withdrawn", error);
     }
-    if let Err(error) = remove_browser_certificates() {
+    if let Err(error) = &entries {
         refineid_dev_errors::report!(Agent, "offered certificates not withdrawn", error);
+    }
+    entries.is_ok() && issuers.is_ok()
+}
+
+/// A slow discovery, handshake or consent dialog must never hold a
+/// forgotten identity in Personal. The notification thread may withdraw
+/// an existing link, but only the live session can publish one.
+fn watch_pairings() {
+    let mut store = None;
+    let mut notifications = PairingChanges::arm();
+    loop {
+        if store.is_none() {
+            store = ProtectedPairingStore::load().ok();
+        }
+        let mut until_lapse = None;
+        let mut changed = false;
+        let removed = OFFER_GATE.retain(
+            |report| {
+                let Some(current) = store.as_mut() else {
+                    return false;
+                };
+                changed = current.pairing_changed();
+                let now = unix_time_ms();
+                if current.follow().is_err()
+                    || current.usable_pairing().map(PairingRecord::pair_id) != Some(report.pair())
+                    || !report.stands(current, now)
+                {
+                    return false;
+                }
+                until_lapse = current.card_sighting(report.pair()).map(|seen| {
+                    Duration::from_millis(seen.offer_lapses_at_ms().saturating_sub(now))
+                });
+                true
+            },
+            remove_offer,
+        );
+        if !changed
+            && let Some(current) = store.as_mut()
+            && current.pairing_changed()
+        {
+            changed = true;
+            if current.follow().is_err() {
+                store = None;
+            }
+        }
+        if removed || changed {
+            wake();
+        }
+        let wait = if OFFER_GATE.cleaned() {
+            bounded_by_offer(STORE_PAUSE, until_lapse)
+        } else {
+            PIPE_PAUSE
+        };
+        if let Some(watch) = notifications.as_mut() {
+            if !watch.wait(wait) {
+                notifications = None;
+            }
+        } else {
+            thread::sleep(wait);
+            notifications = PairingChanges::arm();
+        }
     }
 }
 
@@ -510,7 +589,9 @@ fn reach_and_serve(
         .ok()
         .and_then(PairingRecord::serving_record)
         .ok_or(ReachError::NotReached)?;
-    match dial_session(record, &[], network_window(budget), cause) {
+    match dial_session_until(record, &[], network_window(budget), cause, &|| {
+        pairing.requester.withdrawn()
+    }) {
         Ok(link) => {
             let session = pairing
                 .requester
@@ -652,6 +733,9 @@ fn follow_card(
     let report = ReportedCard::current(session);
     let observed = session.observation();
     if observed != *card_checked {
+        if card_checked.is_some() {
+            OFFER_GATE.expire_jobs();
+        }
         *card_checked = observed;
         if let Some(current) = report {
             if offered
@@ -757,7 +841,8 @@ fn sign(pairing: &mut Pairing, session: &mut Session<impl FrameTransport>, job: 
         job.answer(SignAnswer::NoPhone);
         return;
     };
-    if job.permit.is_raised()
+    if job.queued.elapsed() >= REACH_WINDOW
+        || job.permit.is_raised()
         || !job.request.targets(card.pair(), card.fingerprint())
         || pairing.requester.withdrawn()
     {
@@ -783,6 +868,7 @@ fn sign(pairing: &mut Pairing, session: &mut Session<impl FrameTransport>, job: 
         .map_or(SignAnswer::Failed, answer_for);
     if refineid_windows_credential_store::routing::check_session(&mut pairing.requester, session)
         .is_err()
+        || job.permit.is_raised()
         || ReportedCard::current(session) != Some(card)
     {
         job.answer(SignAnswer::Lost);

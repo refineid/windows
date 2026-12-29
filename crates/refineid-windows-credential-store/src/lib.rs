@@ -59,6 +59,8 @@ pub use certstore::{
     BrowserLink, install_browser_certificate, offered_phone_certificate,
     remove_browser_certificates,
 };
+#[cfg(windows)]
+pub use pairing::PairingChanges;
 pub use pairing::{ProtectedPairingStore, delete_pairing_set};
 
 /// Maximum PC/SC ATR size accepted by the shared credential namespace.

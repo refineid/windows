@@ -6,6 +6,7 @@
 
 use refineid_pcsc::ReaderInfo;
 use refineid_rapp_core::engine::Withdrawal;
+use refineid_rapp_core::identity::ReportedCard;
 use refineid_windows_credential_store::routing::{Inventory, Route};
 use std::sync::{Mutex, PoisonError};
 
@@ -14,6 +15,9 @@ struct State {
     inventory: Inventory,
     current: Option<Withdrawal>,
     closed: bool,
+    queue: Withdrawal,
+    published: Option<ReportedCard>,
+    cleanup_pending: bool,
 }
 
 #[derive(Debug, Default)]
@@ -28,48 +32,104 @@ impl OfferGate {
         self.0.lock().ok()?.current.clone()
     }
 
-    /// The calling thread supplies the already-decoded reader events.
-    /// Tell the session thread only when its work has changed.
-    pub fn observe(&self, inventory: Option<&[ReaderInfo]>, remove: impl FnOnce()) -> bool {
+    /// A queued signature belongs to the offer visible at submission,
+    /// even if the same card subsequently returns to this phone.
+    pub fn job(&self, matches: impl FnOnce(ReportedCard) -> bool) -> Option<Withdrawal> {
+        let state = self.0.lock().ok()?;
+        matches(state.published?).then(|| state.queue.clone())
+    }
+
+    pub fn expire_jobs(&self) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut state.queue).raise();
+    }
+
+    pub fn published(&self) -> Option<ReportedCard> {
+        self.0.lock().ok()?.published
+    }
+
+    /// The caller rechecks before retrying local propagation. Even when
+    /// the first removal failed the old ticket is permanently withdrawn.
+    pub fn cleaned(&self) -> bool {
+        self.0.lock().is_ok_and(|state| !state.cleanup_pending)
+    }
+
+    pub fn observe(&self, inventory: Option<&[ReaderInfo]>, remove: impl FnOnce() -> bool) -> bool {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if state.closed {
             return false;
         }
         let route = state.inventory.observe(inventory);
-        if route == Route::Current {
+        if route == Route::Current && !state.cleanup_pending {
             return false;
         }
         let previous = state.current.take();
         if let Some(active) = &previous {
             active.raise();
-            remove();
         }
-        if route == Route::New {
+        if previous.is_some() || state.cleanup_pending {
+            state.remove(remove);
+        }
+        if route != Route::Suspended && !state.cleanup_pending {
             state.current = Some(Withdrawal::new());
         }
         previous.is_some() || state.current.is_some()
     }
 
-    pub fn change<T>(&self, change: impl FnOnce() -> T) -> Option<T> {
-        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.closed {
+    /// Only successful publication creates an offer. The publication and
+    /// registration are atomic with respect to local arrival and shutdown.
+    pub fn change<T>(&self, change: impl FnOnce(&mut Option<ReportedCard>) -> T) -> Option<T> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closed || state.cleanup_pending {
             return None;
         }
-        let changed = change();
+        let changed = change(&mut state.published);
         drop(state);
         Some(changed)
     }
 
-    pub fn close(&self, remove: impl FnOnce()) -> Option<Withdrawal> {
+    pub fn withdraw(&self, remove: impl FnOnce() -> bool) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !state.closed {
+            state.remove(remove);
+        }
+    }
+
+    /// The snapshot is taken under the same lock as publication. Nothing
+    /// learned earlier by a delayed file notification can cancel a new link.
+    pub fn retain(
+        &self,
+        valid: impl FnOnce(ReportedCard) -> bool,
+        remove: impl FnOnce() -> bool,
+    ) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closed
+            || !(state.cleanup_pending || state.published.is_some_and(|report| !valid(report)))
+        {
+            return false;
+        }
+        state.remove(remove);
+        true
+    }
+
+    pub fn close(&self, remove: impl FnOnce() -> bool) -> Option<Withdrawal> {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         state.closed = true;
         let old = state.current.take();
         if let Some(active) = &old {
             active.raise();
         }
-        remove();
+        state.remove(remove);
         drop(state);
         old
+    }
+}
+
+impl State {
+    fn remove(&mut self, remove: impl FnOnce() -> bool) {
+        self.published = None;
+        std::mem::take(&mut self.queue).raise();
+        self.cleanup_pending = !remove();
     }
 }
 
@@ -101,48 +161,85 @@ mod tests {
         let mut withdrawals = Vec::new();
         assert!(gate.permission().is_none());
         assert!(gate.observe(Some(&[slot(false, initial)]), || {
-            withdrawals.push("unexpected")
+            withdrawals.push("unexpected");
+            true
         }));
         let reading = gate.permission().expect("empty reader");
         assert!(!gate.observe(Some(&[slot(false, initial)]), || {
-            withdrawals.push("unexpected")
+            withdrawals.push("unexpected");
+            true
         }));
         assert!(!reading.is_raised());
         assert!(gate.observe(Some(&[slot(true, inserted)]), || {
-            withdrawals.push("inserted")
+            withdrawals.push("inserted");
+            true
         }));
         assert!(reading.is_raised());
         assert!(gate.permission().is_none());
         assert!(gate.observe(Some(&[slot(false, removed)]), || {
-            withdrawals.push("unexpected")
+            withdrawals.push("unexpected");
+            true
         }));
         assert!(reading.is_raised());
         let next = gate.permission().expect("removed");
         assert!(!next.is_raised());
         assert!(gate.observe(Some(&[slot(false, missed_round_trip)]), || {
-            withdrawals.push("missed")
+            withdrawals.push("missed");
+            true
         }));
         assert!(next.is_raised());
         let last = gate.permission().expect("clear again");
-        assert!(gate.observe(None, || withdrawals.push("unknown")));
+        assert!(gate.observe(None, || {
+            withdrawals.push("unknown");
+            true
+        }));
         assert!(last.is_raised());
         assert!(gate.permission().is_none());
         assert_eq!(withdrawals, ["inserted", "missed", "unknown"]);
     }
 
     #[test]
+    fn a_failed_cleanup_retries_on_an_unchanged_occupied_inventory() {
+        let gate = OfferGate::new();
+        assert!(gate.observe(Some(&[]), || true));
+        let old = gate.permission().expect("clear readers");
+        assert!(gate.observe(Some(&[slot(true, 1)]), || false));
+        assert!(old.is_raised());
+        assert!(!gate.cleaned());
+        assert!(gate.permission().is_none());
+        assert!(!gate.observe(Some(&[slot(true, 1)]), || true));
+        assert!(gate.cleaned());
+        assert!(gate.permission().is_none());
+        assert!(gate.observe(Some(&[]), || true));
+        assert!(gate.permission().is_some());
+        assert!(old.is_raised());
+    }
+
+    #[test]
+    fn a_returning_identity_cannot_run_a_job_queued_before_the_swap() {
+        let gate = OfferGate::new();
+        assert!(gate.observe(Some(&[]), || true));
+        let old = gate.0.lock().expect("queue").queue.clone();
+        gate.expire_jobs();
+        gate.expire_jobs();
+        assert!(old.is_raised());
+        assert!(!gate.0.lock().expect("queue").queue.is_raised());
+        assert!(!gate.permission().expect("clear readers").is_raised());
+    }
+
+    #[test]
     fn a_change_after_the_close_does_nothing() {
         let gate = OfferGate::new();
-        let _ = gate.close(|| {});
-        assert!(!gate.observe(Some(&[]), || {}));
+        let _ = gate.close(|| true);
+        assert!(!gate.observe(Some(&[]), || true));
         assert!(gate.permission().is_none());
-        assert_eq!(gate.change(|| "installed"), None);
+        assert_eq!(gate.change(|_| "installed"), None);
     }
 
     #[test]
     fn a_change_before_the_close_runs() {
         let gate = OfferGate::new();
-        assert_eq!(gate.change(|| "installed"), Some("installed"));
+        assert_eq!(gate.change(|_| "installed"), Some("installed"));
     }
 
     #[test]
@@ -156,7 +253,7 @@ mod tests {
             let gate = Arc::clone(&gate);
             let events = Arc::clone(&events);
             thread::spawn(move || {
-                gate.change(|| {
+                gate.change(|_| {
                     entered.send(()).expect("the test waits for the install");
                     install_released
                         .recv()
@@ -170,7 +267,12 @@ mod tests {
         let closing = {
             let gate = Arc::clone(&gate);
             let events = Arc::clone(&events);
-            thread::spawn(move || gate.close(|| events.lock().expect("events").push("remove")))
+            thread::spawn(move || {
+                gate.close(|| {
+                    events.lock().expect("events").push("remove");
+                    true
+                })
+            })
         };
         assert!(!closing.is_finished());
         assert!(events.lock().expect("events").is_empty());
@@ -179,6 +281,6 @@ mod tests {
         assert_eq!(installing.join().expect("install"), Some(()));
         let _ = closing.join().expect("close");
         assert_eq!(*events.lock().expect("events"), ["install", "remove"]);
-        assert_eq!(gate.change(|| "installed"), None);
+        assert_eq!(gate.change(|_| "installed"), None);
     }
 }

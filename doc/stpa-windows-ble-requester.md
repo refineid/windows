@@ -236,6 +236,14 @@ For Firefox, trust remains subject to Core's verified EU list policy.
 
 ### Local precedence (W-R-28)
 
+The agent watches the protected pairing directory independently of the
+phone connection. Every notification is a reason to check the stored
+pairing and sighting again, never authority to add a certificate. On a
+failed withdrawal it invalidates queued work and retries cleanup before
+local publication. A different authentication fingerprint or a transition
+through absence cancels old work, even if the same identity returns.
+Changing the scanner alone leaves authentication alone.
+
 With WinUI and the agent running, offer the paired phone to Edge. Insert
 the same document locally, then repeat with an unrelated local card. For
 each insertion check that the phone link disappears and the local link

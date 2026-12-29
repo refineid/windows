@@ -381,16 +381,37 @@ pub fn dial(
     receive_deadline: Duration,
     purpose: DialPurpose<'_>,
 ) -> Result<TcpFrameTransport, StreamError> {
+    dial_while(endpoints, candidate_id, receive_deadline, purpose, &|| {
+        false
+    })
+}
+
+fn dial_while(
+    endpoints: &[String],
+    candidate_id: &str,
+    receive_deadline: Duration,
+    purpose: DialPurpose<'_>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<TcpFrameTransport, StreamError> {
     for endpoint in endpoints {
+        if stopped() {
+            return Err(StreamError::NotDue);
+        }
         let Ok(mut addresses) = endpoint.as_str().to_socket_addrs() else {
             continue;
         };
         let Some(address) = addresses.next() else {
             continue;
         };
+        if stopped() {
+            return Err(StreamError::NotDue);
+        }
         let Ok(socket) = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) else {
             continue;
         };
+        if stopped() {
+            return Err(StreamError::NotDue);
+        }
         let preamble = purpose.preamble(TransportProfile::Stream)?;
         let mut transport = TcpFrameTransport::new(socket, candidate_id, receive_deadline)
             .map_err(|_| StreamError::Accept)?;
@@ -441,7 +462,22 @@ pub fn dial_session(
     browse_window: Duration,
     cause: DialCause,
 ) -> Result<TcpFrameTransport, StreamError> {
-    dialled_session(pairing, preferred, browse_window, cause).inspect_err(|error| {
+    dial_session_until(pairing, preferred, browse_window, cause, &|| false)
+}
+
+/// Stop discovery and skip remaining endpoints on a local insertion.
+///
+/// # Errors
+///
+/// As for [`dial_session`]. Local cancellation suppresses the dial.
+pub fn dial_session_until(
+    pairing: &PairRecord,
+    preferred: &[String],
+    browse_window: Duration,
+    cause: DialCause,
+    stopped: &dyn Fn() -> bool,
+) -> Result<TcpFrameTransport, StreamError> {
+    dialled_session(pairing, preferred, browse_window, cause, stopped).inspect_err(|error| {
         if !matches!(error, StreamError::NotDue) {
             refineid_dev_errors::report!(
                 Rapp,
@@ -460,17 +496,19 @@ fn dialled_session(
     preferred: &[String],
     browse_window: Duration,
     cause: DialCause,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<TcpFrameTransport, StreamError> {
     let key = RoutingKey::derive(pairing).map_err(|_| StreamError::Malformed)?;
     let attempt = |endpoints: &[String]| {
         if endpoints.is_empty() {
             return None;
         }
-        dial(
+        dial_while(
             endpoints,
             STREAM_CANDIDATE_ID,
             SESSION_RECEIVE_TICK,
             DialPurpose::Session(&key),
+            stopped,
         )
         .ok()
     };
@@ -479,7 +517,11 @@ fn dialled_session(
     }
     let pair_id = pairing.pair_id();
     let unix_seconds = crate::clock::unix_time_seconds();
-    let found = session_candidates(browse_stream_services(browse_window), pairing, unix_seconds);
+    let services = browse_until(browse_window, stopped);
+    if stopped() {
+        return Err(StreamError::NotDue);
+    }
+    let found = session_candidates(services, pairing, unix_seconds);
     let appeared = view::look(
         pair_id,
         found
@@ -953,6 +995,13 @@ impl BrowseSockets {
 /// custodian does not answer every single question.
 #[must_use]
 pub fn browse_stream_services(timeout: Duration) -> Vec<StreamService> {
+    browse_until(timeout, &|| false)
+}
+
+fn browse_until(timeout: Duration, stopped: &dyn Fn() -> bool) -> Vec<StreamService> {
+    if stopped() {
+        return Vec::new();
+    }
     let Some(sockets) = BrowseSockets::open() else {
         return Vec::new();
     };
@@ -964,7 +1013,7 @@ pub fn browse_stream_services(timeout: Duration) -> Vec<StreamService> {
     let mut next_query = MDNS_REQUERY;
     let mut records = MdnsRecords::default();
     let mut buffer = [0u8; MDNS_RESPONSE_BYTES];
-    while start.elapsed() < timeout {
+    while start.elapsed() < timeout && !stopped() {
         if start.elapsed() >= next_query {
             // A failed repeat is not fatal: the first question went out.
             sockets.ask();
@@ -1071,7 +1120,14 @@ impl<Stopped: Fn() -> bool> PairingCandidateSource for PairingServices<Stopped> 
         if Instant::now() >= self.search_until {
             return None;
         }
-        let services = browse(DiscoveryMode::Pairing, self.browse_window);
+        let services: Vec<_> = browse_until(
+            self.browse_window
+                .min(self.search_until.saturating_duration_since(Instant::now())),
+            &self.stopped,
+        )
+        .into_iter()
+        .filter(|service| service.advertises(DiscoveryMode::Pairing))
+        .collect();
         let instances = services
             .iter()
             .map(|service| service.instance.clone())
@@ -1165,11 +1221,12 @@ fn dial_pairing(
 ) -> Option<PairingConnection<TcpFrameTransport>> {
     let started = Instant::now();
     let error = loop {
-        match dial(
+        match dial_while(
             endpoints,
             STREAM_CANDIDATE_ID,
             receive_deadline,
             DialPurpose::Pairing,
+            stopped,
         ) {
             Ok(transport) => return read_bootstrap_answer(transport).ok(),
             Err(StreamError::Unreachable)

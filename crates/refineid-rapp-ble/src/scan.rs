@@ -79,7 +79,19 @@ impl From<windows::core::Error> for ScanError {
 /// [`ScanError::RadioUnavailable`] when the radio is off or the scan was
 /// aborted, and [`ScanError::Platform`] for other Windows Runtime failures.
 pub fn scan(window: Duration) -> Result<Vec<ScannedAdvertiser>, ScanError> {
-    let scanned = scanned(window);
+    scan_until(window, &|| false)
+}
+
+/// Stop observing advertisements as soon as the requester withdraws.
+///
+/// # Errors
+///
+/// As for [`scan`].
+pub fn scan_until(
+    window: Duration,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Vec<ScannedAdvertiser>, ScanError> {
+    let scanned = scanned(window, stopped);
     match &scanned {
         Ok(_) => {}
         Err(ScanError::Platform(code)) => {
@@ -91,7 +103,13 @@ pub fn scan(window: Duration) -> Result<Vec<ScannedAdvertiser>, ScanError> {
 }
 
 /// [`scan`], unreported.
-fn scanned(window: Duration) -> Result<Vec<ScannedAdvertiser>, ScanError> {
+fn scanned(
+    window: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<ScannedAdvertiser>, ScanError> {
+    if window.is_zero() || cancelled() {
+        return Ok(Vec::new());
+    }
     let watcher = BluetoothLEAdvertisementWatcher::new()?;
     watcher.SetScanningMode(BluetoothLEScanningMode::Active)?;
     watcher
@@ -109,12 +127,16 @@ fn scanned(window: Duration) -> Result<Vec<ScannedAdvertiser>, ScanError> {
         }
         Ok(())
     }))?;
+    if cancelled() {
+        watcher.RemoveReceived(token)?;
+        return Ok(Vec::new());
+    }
     watcher.Start()?;
     let deadline = Instant::now() + window;
     let mut strongest: BTreeMap<AdvertiserAddress, Rssi> = BTreeMap::new();
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || watcher_aborted(&watcher) {
+        if remaining.is_zero() || cancelled() || watcher_aborted(&watcher) {
             break;
         }
         let (raw_address, raw_rssi) =
@@ -139,6 +161,9 @@ fn scanned(window: Duration) -> Result<Vec<ScannedAdvertiser>, ScanError> {
     // and the handler is unhooked regardless.
     let stopped = watcher.Stop();
     let unhooked = watcher.RemoveReceived(token);
+    if cancelled() {
+        return Ok(Vec::new());
+    }
     if aborted {
         return Err(ScanError::RadioUnavailable);
     }

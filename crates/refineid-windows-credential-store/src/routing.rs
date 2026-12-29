@@ -107,6 +107,8 @@ fn scope(observe: impl FnMut() -> Route + Send + 'static) -> Withdrawal {
 /// Why the live session can no longer be used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionChange {
+    /// A local route or cancellation closed the session. Keep the saved pairing.
+    Suspended,
     /// The peer explicitly revoked the pairing.
     Revoked,
     /// A forgotten, replaced or unavailable pairing.
@@ -123,7 +125,11 @@ pub fn check_session(
     session: &mut Session<impl FrameTransport>,
 ) -> Result<(), SessionChange> {
     let pair = session.pair_id();
-    if requester.withdrawn() || requester.store_mut().follow().is_err() {
+    if requester.withdrawn() {
+        requester.disconnect(session, CloseReason::ServiceWithdrawn);
+        return Err(SessionChange::Suspended);
+    }
+    if requester.store_mut().follow().is_err() {
         requester.disconnect(session, CloseReason::ServiceWithdrawn);
         return Err(SessionChange::Unavailable);
     }

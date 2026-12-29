@@ -629,6 +629,78 @@ pub fn profile_directory() -> Result<PathBuf, CredentialStoreError> {
         .ok_or(CredentialStoreError::ProfileUnavailable)
 }
 
+/// Windows directory notification for the current pairing and sightings.
+///
+/// The pairing set and its sighting files
+/// are replaced atomically. Watch names, including the sighting subdirectory.
+/// A notification is only a wake-up. Always re-read the protected store.
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct PairingChanges(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl PairingChanges {
+    /// Arm before checking the store to cover a concurrent replace or delete.
+    #[must_use]
+    pub fn arm() -> Option<Self> {
+        Self::watch(&profile_directory().ok()?)
+    }
+
+    fn watch(directory: &Path) -> Option<Self> {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FindFirstChangeNotificationW,
+        };
+        if !is_real_directory(directory) {
+            return None;
+        }
+        let path: Vec<_> = directory.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: NUL-terminated path lives through the call and Windows
+        // does not retain its address. Only success produces an owner.
+        let handle = unsafe {
+            FindFirstChangeNotificationW(
+                path.as_ptr(),
+                1,
+                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            None
+        } else {
+            Some(Self(handle))
+        }
+    }
+
+    /// Wait at most until the current link expires. False requires a new watch.
+    #[must_use]
+    pub fn wait(&mut self, bound: std::time::Duration) -> bool {
+        use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::Storage::FileSystem::FindNextChangeNotification;
+        use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+        let millis = u32::try_from(bound.as_millis())
+            .unwrap_or(INFINITE)
+            .min(INFINITE - 1);
+        // SAFETY: this object exclusively owns the open change handle.
+        match unsafe { WaitForSingleObject(self.0, millis) } {
+            WAIT_TIMEOUT => true,
+            // SAFETY: re-arm only after receiving this handle's signal.
+            WAIT_OBJECT_0 => unsafe { FindNextChangeNotification(self.0) != 0 },
+            _ => false,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PairingChanges {
+    fn drop(&mut self) {
+        // SAFETY: the uniquely owned notification handle is closed once.
+        unsafe {
+            windows_sys::Win32::Storage::FileSystem::FindCloseChangeNotification(self.0);
+        }
+    }
+}
+
 /// Overwrites `path` with zeroes (when it is a regular non-reparse file) and
 /// removes it. Never follows symlinks or directory junctions.
 #[cfg(windows)]
@@ -1417,6 +1489,31 @@ mod tests {
         assert!(load_from(directory.0.clone()).is_err());
         assert!(directory.0.join(PAIRING_SET_FILE).exists());
         assert!(!directory.0.join(EARLIER_PAIRING_NOTICE).exists());
+    }
+
+    #[test]
+    fn directory_observation_reports_replacement_and_forgetting_between_processes() {
+        let directory = TestDirectory::new("changes");
+        let mut reader = load_from(directory.0.clone()).expect("reader");
+        let mut writer = load_from(directory.0.clone()).expect("writer");
+        let mut watch = super::PairingChanges::watch(&directory.0).expect("notification");
+        let deadline = std::time::Duration::from_secs(1);
+        writer
+            .insert(record_created_at(
+                FIRST_PAIR,
+                refineid_rapp_core::clock::unix_time_ms(),
+            ))
+            .expect("pair");
+        assert!(watch.wait(deadline));
+        assert!(reader.pairing_changed());
+        reader.follow().expect("follow");
+        assert!(!reader.pairing_changed());
+        assert!(reader.usable_pairing().is_some());
+        delete_pairing_set_in(&directory.0).expect("forget");
+        assert!(watch.wait(deadline));
+        assert!(reader.pairing_changed());
+        reader.follow().expect("follow deletion");
+        assert!(reader.usable_pairing().is_none());
     }
 
     #[test]

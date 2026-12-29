@@ -556,6 +556,7 @@ pub struct Session<Transport: FrameTransport> {
     transport_label: &'static str,
     end: Option<SessionEnd>,
     card: refineid_rapp::RequesterCard,
+    identity_revision: u64,
     report_revision: u64,
     /// When, on the continuous clock, this session last recorded the card
     /// it hears present; `None` until it records the present status.
@@ -570,7 +571,13 @@ pub struct Session<Transport: FrameTransport> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Observation {
     session: SessionId,
-    revision: u64,
+    selection: Selection,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Identity(u64),
+    Scanner(u64),
 }
 
 impl core::fmt::Debug for Observation {
@@ -605,14 +612,34 @@ impl CardAdmission {
 }
 
 impl<Transport: FrameTransport> Session<Transport> {
-    /// Select the current report, without any browser grace.
+    /// Select the current identity. Signing availability, attaching an
+    /// empty reader or toggling a scanner cannot change the holder.
     #[must_use]
     pub fn observation(&self) -> Option<Observation> {
         self.card_status()?;
         self.end.is_none().then_some(Observation {
             session: self.session_id,
-            revision: self.report_revision,
+            selection: Selection::Identity(self.identity_revision),
         })
+    }
+
+    /// The scanner exists only for the lifetime of this exact report.
+    #[must_use]
+    pub fn scanner(&self) -> Option<Observation> {
+        (self.end.is_none()
+            && self.granted_profiles.contains(&ProfileName::CardStatus)
+            && self.card_status()?.travel)
+            .then_some(Observation {
+                session: self.session_id,
+                selection: Selection::Scanner(self.report_revision),
+            })
+    }
+
+    fn selected(&self, choice: Observation) -> bool {
+        (match choice.selection {
+            Selection::Identity(_) => self.observation(),
+            Selection::Scanner(_) => self.scanner(),
+        }) == Some(choice)
     }
 
     /// What the custodian last said about its card on this session
@@ -912,6 +939,12 @@ impl<Store: PairingStore> Requester<Store> {
     #[must_use]
     pub fn withdrawn(&self) -> bool {
         self.withdrawal.as_ref().is_some_and(Withdrawal::is_raised)
+    }
+
+    /// Cancellation for discovery, before an authenticated session exists.
+    #[must_use]
+    pub fn withdrawal(&self) -> Option<Withdrawal> {
+        self.withdrawal.clone()
     }
 
     /// The pairing store, for inspection.
@@ -1502,6 +1535,7 @@ impl<Store: PairingStore> Requester<Store> {
             transport_label,
             end: None,
             card: refineid_rapp::RequesterCard::default(),
+            identity_revision: 0,
             report_revision: 0,
             sighted_at_ms: None,
             open: self.withdrawal.as_ref().map(Withdrawal::session_opened),
@@ -1782,7 +1816,7 @@ impl<Store: PairingStore> Requester<Store> {
             return Ok(OperationOutcome::Lost);
         }
         if let CardAdmission::Observed(selection) = admit
-            && session.observation() != Some(selection)
+            && !session.selected(selection)
         {
             return Ok(OperationOutcome::Lost);
         }
@@ -1855,7 +1889,7 @@ impl<Store: PairingStore> Requester<Store> {
                 Event::Finished(id, outcome) if id == operation_id => {
                     if matches!(outcome, OperationOutcome::Completed(_))
                         && (!session.card.complete(binding)
-                            || matches!(admit, CardAdmission::Observed(selection) if session.observation() != Some(selection) || self.withdrawn()))
+                            || matches!(admit, CardAdmission::Observed(selection) if !session.selected(selection) || self.withdrawn()))
                     {
                         return Ok(OperationOutcome::Lost);
                     }
@@ -2156,6 +2190,13 @@ fn dispatch<Transport: FrameTransport>(
     Dispatched::Event(
         match session.operations.receive(current_time_ms(), message) {
             Ok(RequesterDispatch::CardStatus(status)) => {
+                let fingerprint = |report: CardStatusMessage| match report.card {
+                    CardPresence::Present(card, _) => Some(card),
+                    CardPresence::Absent => None,
+                };
+                if session.card_status().and_then(fingerprint) != fingerprint(status) {
+                    session.identity_revision += 1;
+                }
                 if session.card_status() != Some(status) {
                     // A report occupies at least one authenticated envelope, so the
                     // session sequence bound also bounds the revision counter.

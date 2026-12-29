@@ -813,6 +813,8 @@ fn read_inventory(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>
     }
     // Give local cards precedence even before a returning-card fast path
     // touches the Personal store. No second PC/SC call or card connection.
-    crate::session::readers(Some(&slots));
+    if !crate::session::readers(Some(&slots)) {
+        return None;
+    }
     Some((ReadersReading::new(readers), states))
 }

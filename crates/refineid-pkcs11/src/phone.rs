@@ -37,7 +37,7 @@ use refineid_rapp_core::ids::PairId;
 use refineid_rapp_core::message::{CertificateFingerprint, CloseReason, ResultError};
 use refineid_rapp_core::operations::{CardKeyProfile, CardOperationResult, SignatureAlgorithm};
 use refineid_rapp_core::store::{PairingRecord, PairingStore as _, offer_stands};
-use refineid_rapp_core::stream::{DialCause, dial_session};
+use refineid_rapp_core::stream::{DialCause, dial_session_until};
 use refineid_remote::{
     DigestLength, DisplayText, RemoteKeyProfile, RsaPkcs1Hash, Sha2Alg, SignatureRequest,
     SignatureScheme,
@@ -213,7 +213,14 @@ fn confirmed_certificate(pair_id: PairId, withdrawal: &Withdrawal) -> Option<Own
     if access.is_raised() {
         return None;
     }
-    let transport = dial_session(keys, &[], BROWSE_WINDOW, DialCause::ConsumerRequest).ok()?;
+    let transport = dial_session_until(
+        keys,
+        &[],
+        BROWSE_WINDOW,
+        DialCause::ConsumerRequest,
+        &|| access.is_raised(),
+    )
+    .ok()?;
     let mut requester = Requester::new(RequesterConfig::this_computer(), store).following(access);
     let mut session = requester.connect(pair_id, transport).ok()?;
     check_session(&mut requester, &mut session).ok()?;
@@ -304,8 +311,14 @@ fn run_signature(
     if access.is_raised() {
         return Err(RemoteSignError::Withdrawn);
     }
-    let transport = dial_session(keys, &[], BROWSE_WINDOW, DialCause::ConsumerRequest)
-        .map_err(|_| RemoteSignError::Unreachable)?;
+    let transport = dial_session_until(
+        keys,
+        &[],
+        BROWSE_WINDOW,
+        DialCause::ConsumerRequest,
+        &|| access.is_raised(),
+    )
+    .map_err(|_| RemoteSignError::Unreachable)?;
     let mut requester = Requester::new(RequesterConfig::this_computer(), store).following(access);
     let mut session = match requester.connect(pair_id, transport) {
         Ok(session) => session,
