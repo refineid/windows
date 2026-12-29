@@ -44,7 +44,7 @@ pub enum TransportError {
     /// A blocking receive reached its deadline with no frame.
     TimedOut,
     /// The BLE custodian declined `CPace` step 1 with the ATT application
-    /// error defined for busy refusal (RAPP v26.12.28 section 4.2). Keep
+    /// error defined for busy refusal (RAPP v26.12.29 section 4.2). Keep
     /// the connection open to read the next pairing offer.
     Refused,
 }

@@ -5,7 +5,7 @@
 //!
 //! The custodian here is test scaffolding, not a product: the real
 //! custodians are the holder's phones. It speaks the exact wire of RAPP
-//! v26.12.28 so the requester is exercised end to end: code pairing through
+//! v26.12.29 so the requester is exercised end to end: code pairing through
 //! `CPace` KC2 and `Noise_XXpsk3` with grant agreement and the storage
 //! confirmation, `Noise_KK` sessions with the Custodian's `session.ready`
 //! and card status, operations and their results inside their session,
@@ -182,7 +182,7 @@ fn custodian_offer_with(offer_id: OfferId) -> PairingOffer {
     .unwrap()
 }
 
-/// Serves a random offer's bootstrap (RAPP v26.12.28 section 4.2) and
+/// Serves a random offer's bootstrap (RAPP v26.12.29 section 4.2) and
 /// returns the offer and its `CPace` context.
 fn serve_offer<T: FrameTransport>(transport: &mut T) -> (PairingOffer, Vec<u8>) {
     let offer = custodian_offer();
@@ -819,7 +819,7 @@ fn standalone_travel_waits_for_the_scanner_and_checks_withdrawal_on_receipt() {
     let mut requester = withdrawing_requester(&withdrawal);
     let (pair_id, record) = paired(&mut requester, &[ProfileName::CardStatus]);
     let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
-    let scan = TravelRequest::reconstruct(TravelRequest::PORTRAIT, None).unwrap();
+    let scan = TravelRequest::reconstruct(TravelRequest::DATE_OF_EXPIRY, None).unwrap();
     let proxy = std::thread::spawn(move || {
         let scanner = CardStatusMessage {
             travel: true,
@@ -1141,7 +1141,7 @@ fn forgetting_while_disconnected_removes_the_pairing_immediately() {
     ));
 }
 
-/// The quit bound of RAPP v26.12.28 section 4.5 item 8.
+/// The quit bound of RAPP v26.12.29 section 4.5 item 8.
 const QUIT_BOUND: Duration = Duration::from_millis(QUIT_WITHDRAWAL_BOUND_MS);
 
 /// A requester that follows `withdrawal`.

@@ -422,7 +422,7 @@ See the [Windows acceptance checks](doc/windows-release-checks.md#scs).
 ## Remote authorization (RAPP)
 
 `crates/refineid-rapp-core` implements the requester role of the Remote
-Authorization Proxy Protocol, [RAPP v26.12.28](core/Documentation/protocols/rapp-v26.12.28.md), through the `refineid_rapp` engine.
+Authorization Proxy Protocol, [RAPP v26.12.29](core/Documentation/protocols/rapp-v26.12.29.md), through the `refineid_rapp` engine.
 RAPP lets this Windows machine use an identity card held by the holder's
 phone: pairing takes the six-character code the phone shows (`CPace`,
 then `Noise_XXpsk3`), every session is a mutually authenticated
@@ -435,6 +435,11 @@ phone's certificate while a session on this computer heard its card
 within the last 120 seconds. WinUI displays the cardholder only while the
 live session confirms that same card. Signing also requires the phone's
 current signing offer.
+
+The native requester accepts a `TravelRequest` selecting individual DG1
+fields, a portrait or a signature image (§9.4). The phone asks for consent
+to that selection. A standalone scan needs no login card. An identity-bound
+scan requires the same authentication certificate throughout the operation.
 
 Windows reuses its saved pairing. To change phones, forget the pairing
 first. Forgetting sends a best-effort `pairing_revoked` close on an open
