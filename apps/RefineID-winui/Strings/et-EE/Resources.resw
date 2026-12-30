@@ -519,8 +519,11 @@
   <data name="VerifyUnsupported" xml:space="preserve">
     <value>Vormingut ei toetata</value>
   </data>
+  <data name="VerifyTooLarge" xml:space="preserve">
+    <value>Dokument on kontrollimiseks liiga suur</value>
+  </data>
   <data name="VerifyReadFailed" xml:space="preserve">
-    <value>Faili ei saanud avada</value>
+    <value>Faili ei saanud lugeda</value>
   </data>
   <data name="VerifyUnreadable" xml:space="preserve">
     <value>Dokumendi struktuuri ei saanud lugeda</value>

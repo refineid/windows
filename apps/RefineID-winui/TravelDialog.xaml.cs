@@ -234,6 +234,12 @@ internal sealed partial class TravelDialog : ContentDialog
         this.Title = Strings.Get(
             value.Kind == TravelKind.Passport ? "TravelPassport" : "TravelIdentityCard"
         );
+        if (value.SignatureAvailable != true)
+        {
+            this.SignatureButton.Visibility = Visibility.Collapsed;
+            Grid.SetColumnSpan(this.PortraitButton, this.Media.ColumnDefinitions.Count);
+            Grid.SetColumnSpan(this.Portrait, this.Media.ColumnDefinitions.Count);
+        }
         this.Media.Visibility = Visibility.Visible;
         this.AddField("TravelSurname", value.Surname);
         this.AddField("TravelGivenNames", value.GivenNames);

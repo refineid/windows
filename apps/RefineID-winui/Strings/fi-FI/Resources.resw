@@ -519,8 +519,11 @@
   <data name="VerifyUnsupported" xml:space="preserve">
     <value>Muotoa ei tueta</value>
   </data>
+  <data name="VerifyTooLarge" xml:space="preserve">
+    <value>Asiakirja on liian suuri tarkastettavaksi</value>
+  </data>
   <data name="VerifyReadFailed" xml:space="preserve">
-    <value>Tiedostoa ei voitu avata</value>
+    <value>Tiedostoa ei voitu lukea</value>
   </data>
   <data name="VerifyUnreadable" xml:space="preserve">
     <value>Asiakirjan rakennetta ei voitu lukea</value>

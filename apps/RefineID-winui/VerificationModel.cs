@@ -26,6 +26,7 @@ internal sealed record VerifiedFile(string Name, FileReport Report);
 [JsonDerivedType(typeof(UnreadableDocument), "Unreadable")]
 [JsonDerivedType(typeof(UnsignedDocument), "Unsigned")]
 [JsonDerivedType(typeof(UnsupportedDocument), "Unsupported")]
+[JsonDerivedType(typeof(OversizedDocument), "TooLarge")]
 [JsonDerivedType(typeof(ReadFailure), "ReadFailed")]
 internal abstract record FileReport;
 
@@ -34,6 +35,8 @@ internal sealed record UnreadableDocument : FileReport;
 internal sealed record UnsignedDocument : FileReport;
 
 internal sealed record UnsupportedDocument : FileReport;
+
+internal sealed record OversizedDocument : FileReport;
 
 internal sealed record ReadFailure : FileReport;
 

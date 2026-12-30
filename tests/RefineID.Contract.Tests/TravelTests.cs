@@ -12,7 +12,7 @@ public sealed class TravelTests
         "document_type":"TD3","issuing_country":"UTO","document_number":"SAMPLE"
         """;
     private const string Holder = """
-        ,"surname":"SAMPLE","sex":"X","nationality":"UTO","date_of_birth":"2000-02-29","date_of_expiry":"2032-01-02"
+        ,"surname":"SAMPLE","sex":"X","nationality":"UTO","date_of_birth":"2000-02-29","date_of_expiry":"2032-01-02","signature_available":true
         """;
 
     private static TravelDisclosure Read(string fields) =>
@@ -113,7 +113,24 @@ public sealed class TravelTests
         );
     }
 
+    [Fact]
+    public void Only_details_carry_signature_availability()
+    {
+        Assert.True(Read(Document + Holder).SignatureAvailable);
+        Assert.False(
+            Read(
+                Document + Holder.Replace("true", "false", StringComparison.Ordinal)
+            ).SignatureAvailable
+        );
+        Assert.Null(Read(Document).SignatureAvailable);
+        Assert.Throws<JsonException>(() => Read(Document + ",\"signature_available\":true"));
+        Assert.Throws<JsonException>(() =>
+            Read(Document + Holder.Replace("true", "null", StringComparison.Ordinal))
+        );
+    }
+
     [Theory]
+    [InlineData("signature_available", "missing")]
     [InlineData("TD3", "TD2")]
     [InlineData("2000-02-29", "1999-02-29")]
     [InlineData("surname", "missing")]

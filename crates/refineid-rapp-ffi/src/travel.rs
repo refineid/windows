@@ -48,7 +48,7 @@ impl Part {
         const DOCUMENT: u16 =
             Field::DOCUMENT_TYPE | Field::ISSUING_COUNTRY | Field::DOCUMENT_NUMBER;
         let fields = match self {
-            Self::Details => Field::ALL & !(Field::PORTRAIT | Field::SIGNATURE),
+            Self::Details => Field::DETAILS,
             Self::Portrait => DOCUMENT | Field::PORTRAIT,
             Self::Signature => DOCUMENT | Field::SIGNATURE,
         };
@@ -266,6 +266,8 @@ struct Disclosure<'a> {
     personal_number: Option<&'a str>,
     nationality: Option<&'a str>,
     date_of_expiry: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature_available: Option<bool>,
 }
 
 impl Serialize for Reply {
@@ -282,6 +284,7 @@ impl Serialize for Reply {
             personal_number: fields.personal_number.as_deref(),
             nationality: fields.nationality.as_deref(),
             date_of_expiry: fields.date_of_expiry.as_deref(),
+            signature_available: fields.signature_available,
         }
         .serialize(serializer)
     }
@@ -389,6 +392,7 @@ mod tests {
             details.fields() & (TravelRequest::PORTRAIT | TravelRequest::SIGNATURE),
             0
         );
+        assert_eq!(details.fields(), TravelRequest::DETAILS);
         assert!(details.fingerprint().is_none());
         let fingerprint = CertificateFingerprint::of_certificate(b"holder");
         assert_eq!(

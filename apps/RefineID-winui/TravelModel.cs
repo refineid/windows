@@ -85,6 +85,9 @@ internal sealed class TravelDisclosure : IJsonOnDeserialized
     [JsonPropertyName("date_of_expiry")]
     public DateOnly? Expiry { get; init; }
 
+    [JsonPropertyName("signature_available")]
+    public bool? SignatureAvailable { get; init; }
+
     internal TravelKind Kind { get; private set; }
     internal TravelSex? Sex { get; private set; }
     internal bool HasDetails => this.Surname is not null;
@@ -112,6 +115,7 @@ internal sealed class TravelDisclosure : IJsonOnDeserialized
             || this.HasDetails != (this.Sex is not null)
             || this.HasDetails != (this.Nationality is not null)
             || this.HasDetails != (this.Expiry is not null)
+            || this.HasDetails != this.SignatureAvailable.HasValue
             || (
                 !this.HasDetails && (this.GivenNames is not null || this.PersonalNumber is not null)
             )

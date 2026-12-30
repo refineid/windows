@@ -25,6 +25,22 @@ public sealed class VerificationTests
             .Data!;
 
     [Fact]
+    public void An_oversized_document_has_no_signature_verdict()
+    {
+        const string Oversized = """{"ok":true,"data":{"kind":"TooLarge"},"error":null}""";
+        Assert.IsType<OversizedDocument>(Read(Oversized));
+        Assert.Throws<JsonException>(() =>
+            Read(
+                Oversized.Replace(
+                    "\"TooLarge\"",
+                    "\"TooLarge\",\"verdict\":\"Valid\"",
+                    StringComparison.Ordinal
+                )
+            )
+        );
+    }
+
+    [Fact]
     public void An_intact_signature_does_not_prove_trust_or_time()
     {
         var document = Assert.IsType<VerifiedDocument>(Read(Reply));

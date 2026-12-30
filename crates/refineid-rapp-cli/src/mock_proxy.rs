@@ -1052,6 +1052,7 @@ fn perform(
         CardOperation::InspectCard => CardOperationResult::Inspection(CardInspection {
             answer_to_reset: Vec::new(),
         }),
+        CardOperation::ScsSign(_) => return Err("mock has no SCS signer".to_owned()),
         CardOperation::ReadTravelDocument(_) => return Err("mock has no travel scanner".to_owned()),
         CardOperation::ReadIdentity => CardOperationResult::Identity(
             CardIdentity::reconstruct(
