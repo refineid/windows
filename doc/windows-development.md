@@ -208,6 +208,13 @@ See [build cleanup](process/agent-worktrees.md#temporary-windows-builds).
   physical card is present. If a reader reports empty after a USB write
   timeout, inspect the Windows System log. Power-cycling the reader and
   assigning it back to the guest restored it in the ARM64 lab.
+- **Firefox with Windows Security**. Start the regular registered profile
+  after the upgrade. Run the matching app check with `-VerifyOnly` and
+  `-RequireFirefoxModule`. Check the token advertises protected authentication
+  without requiring a browser login. Test a fresh DVV authentication with
+  the Finnish card. Record the native prompt and the site result separately.
+  For Estonian eID check the installed card module and the Microsoft Smart
+  Card KSP link, then use a local challenge or a compatible service.
 - **Local NFC**. On the ACR1581 use PICC for the pad and ICC for contact.
   SAM is internal. With a supported citizen card on the pad, select
   **Enter card CAN** and **Save CAN in Windows**. Verify that a second

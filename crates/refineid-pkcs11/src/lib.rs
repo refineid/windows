@@ -7,6 +7,8 @@
 
 #[cfg(windows)]
 mod phone;
+#[cfg(windows)]
+mod provider;
 #[cfg(any(windows, test))]
 mod wake;
 
@@ -30,6 +32,7 @@ pub unsafe extern "system" fn C_GetFunctionList(list: CkFunctionListPtrPtr) -> C
         // source, so the refusal carries nothing.
         #[cfg(windows)]
         {
+            provider::install();
             let _ =
                 refineid_pkcs11::remote::install_remote_source(Box::new(phone::PhoneSource::new()));
         }

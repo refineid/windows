@@ -908,11 +908,13 @@ dependencies = [
  "getrandom",
  "hex",
  "refineid-apdu",
+ "refineid-atr",
  "refineid-auth",
  "refineid-card-ops",
  "refineid-cms",
  "refineid-digest",
  "refineid-doc-sign",
+ "refineid-pace",
  "refineid-pcsc",
  "refineid-pkcs15",
  "refineid-remote",
@@ -1145,14 +1147,19 @@ name = "refineid-windows-pkcs11"
 version = "26.12.30"
 dependencies = [
  "refineid-agent-pipe",
+ "refineid-atr",
  "refineid-cms",
  "refineid-dev-errors",
+ "refineid-digest",
+ "refineid-pace",
+ "refineid-pcsc",
  "refineid-pkcs11",
  "refineid-rapp-ble",
  "refineid-rapp-core",
  "refineid-remote",
  "refineid-stamp",
  "refineid-windows-credential-store",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

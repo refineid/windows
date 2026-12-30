@@ -135,7 +135,10 @@ flowchart TD
     Provider --> Module["RefineID Card Module"]
     Direct["Firefox NSS with RefineID registered"] --> Token["RefineID PKCS#11 token and session"]
     Module -->|Windows card handle| Core["Core card operations"]
-    Token -->|selected insertion| Core
+    Token -->|registry selection and eligibility| Core
+    Core -->|local provider request| KSP["Microsoft Smart Card KSP"]
+    KSP -->|FINEID| Module
+    KSP -->|other supported card| Vendor["Registered card module"]
     Core --> PCSC["PC/SC transaction on the selected card"]
 ```
 
@@ -155,11 +158,25 @@ the existing handle, even if another reader offers the same certificate.
 Windows `cardid` and container GUIDs serve Windows mapping and caching.
 Keep them out of the project-wide definition of document identity.
 
-**Direct PKCS#11** exposes token objects to NSS without waiting for
-Personal store publication. A session and its object handles constrain
-the selection. Both adapters need the same card eligibility checks.
-Neither adapter needs to call through the other or share a process with
-the watcher.
+**Direct PKCS#11** discovers FINEID tokens and issuers independently of
+Personal store publication. Core binds a local request to the selected
+insertion, authentication certificate and allowed signing mechanism.
+The Windows adapter [opens the key](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptopenkey)
+by reader and container. Background discovery opens a silent key and drops it.
+A signature request first matches the reader, certificate and insertion
+silently. It repeats these checks on a fresh key with UI permitted. A silent
+key can cause signing to fail with `NTE_SILENT_CONTEXT` before the PIN prompt.
+FINEID uses the authentication container.
+A directory card can use the container linked to the same certificate in
+Personal by Microsoft Smart Card KSP. Core selects that path at admission.
+
+The adapter checks the provider's reader and parsed certificate before
+[signing](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsignhash).
+Only the real signature operation can display Windows Security. Core
+releases the module lock for that call and checks the insertion again
+before returning a signature. Cancellation, removal or a provider error
+ends the request. The module never asks for a second PIN as a fallback.
+Phone approval remains a separate registry operation.
 
 ### When does Windows need the signing certificate?
 
