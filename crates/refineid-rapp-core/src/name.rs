@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn a_long_host_name_is_shortened_at_a_character_boundary() {
-        let two_byte_character = "\u{e4}";
+        let two_byte_character = "ä";
         let host = two_byte_character.repeat(DISPLAY_NAME_MAX_BYTES);
         let name = computer_named(Some(&host));
         assert!(name.as_str().len() <= DISPLAY_NAME_MAX_BYTES);

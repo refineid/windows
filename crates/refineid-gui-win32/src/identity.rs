@@ -261,7 +261,7 @@ fn view(snapshot: &CardSnapshot) -> IdentityView {
 
 /// The files in the per-user temp directory that hold a holder's face if
 /// they exist: `RefineID` writes none, and removes any it finds at start.
-const PHOTO_LEFTOVER_FILES: [&str; 2] = ["refineid-photo.jpg", "refineid-photo.jp2"];
+const PHOTO_LEFTOVER_FILES: &[&str] = &["refineid-photo.jpg", "refineid-photo.jp2"];
 
 /// Removes every face photo left in `directory`. One that cannot be removed
 /// is tried again at the next start.
@@ -307,8 +307,9 @@ pub fn puk_label(status: Option<&PinStatus>) -> String {
 /// Single-line, length-capped failure text. Card errors never carry
 /// credentials; the cap keeps card-status internals out of the UI.
 pub fn short_error(error: &impl core::fmt::Debug) -> String {
+    const MAX_ERROR_BYTES: usize = 200;
     let mut text = format!("{error:?}").replace(['\r', '\n'], " ");
-    text.truncate(200);
+    text.truncate(text.floor_char_boundary(MAX_ERROR_BYTES));
     text.trim().to_owned()
 }
 
@@ -318,6 +319,14 @@ pub fn short_error(error: &impl core::fmt::Debug) -> String {
     reason = "test scaffolding is constructed to be infallible"
 )]
 mod tests {
+    #[test]
+    fn short_error_stops_before_an_incomplete_character() {
+        const LAST_BYTE: usize = 199;
+        let prefix = "a".repeat(LAST_BYTE - 1);
+        let short = super::short_error(&format!("{prefix}€"));
+        assert_eq!(short, format!("\"{prefix}"));
+    }
+
     use super::{PHOTO_LEFTOVER_FILES, remove_photo_leftovers};
 
     #[test]

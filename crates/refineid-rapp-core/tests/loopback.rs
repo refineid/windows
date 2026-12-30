@@ -1885,7 +1885,7 @@ fn stopping_during_a_busy_wait_ends_the_search_within_a_tick() {
 
 /// A connection whose custodian, while `refusing`, refuses every write, as
 /// a BLE custodian refuses a `CPace` step 1 it cannot admit with the ATT
-/// error `0x80`.
+/// Insufficient Resources error (RAPP §4.2).
 struct StepOneRefusal {
     transport: MemoryTransport,
     refusing: bool,

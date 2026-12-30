@@ -358,8 +358,10 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
     }
     let atr = unsafe { core::slice::from_raw_parts(cd.pbAtr, atr_len) }.to_vec();
 
-    let mut proto_buf = [0_u8; 4];
-    let mut proto_len = 4_u32;
+    let mut proto_buf = [0_u8; size_of::<u32>()];
+    let Some(mut proto_len) = try_dword_len(proto_buf.len()) else {
+        return SCARD_E_INVALID_PARAMETER;
+    };
     let proto_rc = unsafe {
         transport::SCardGetAttrib(
             cd.hScard,
@@ -368,7 +370,7 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
             &raw mut proto_len,
         )
     };
-    let protocol = if proto_rc == SCARD_S_SUCCESS && proto_len == 4 {
+    let protocol = if proto_rc == SCARD_S_SUCCESS && proto_len as usize == proto_buf.len() {
         let raw = u32::from_le_bytes(proto_buf);
         ScardProtocol::from_pcsc(raw).unwrap_or(ScardProtocol::T1)
     } else {
@@ -630,11 +632,6 @@ const CALG_RSA_KEYX: u32 = 0x0000_A400;
 #[cfg(windows)]
 const CALG_RSA_SIGN: u32 = 0x0000_2400;
 #[cfg(windows)]
-const BCRYPT_ECDSA_PUBLIC_P256_MAGIC: u32 = 0x3153_4345;
-#[cfg(windows)]
-const BCRYPT_ECDSA_PUBLIC_P384_MAGIC: u32 = 0x3353_4345;
-
-#[cfg(windows)]
 fn try_dword_len(len: usize) -> Option<DWORD> {
     DWORD::try_from(len).ok()
 }
@@ -668,8 +665,12 @@ fn read_cstr(p: LPSTR) -> String {
     }
     let mut len = 0_usize;
     unsafe {
-        while *p.add(len) != 0 && len < 512 {
+        const FILE_NAME_LIMIT: usize = 512;
+        while len < FILE_NAME_LIMIT && *p.add(len) != 0 {
             len += 1;
+        }
+        if len == FILE_NAME_LIMIT {
+            return String::new();
         }
         let bytes = core::slice::from_raw_parts(p.cast::<u8>(), len);
         String::from_utf8_lossy(bytes).into_owned()
@@ -1150,16 +1151,17 @@ fn reverify_cached_pin1(
 }
 
 #[cfg(any(windows, test))]
-pub(crate) unsafe fn read_wstr(p: LPCWSTR) -> String {
+pub(crate) unsafe fn read_wstr(p: LPCWSTR) -> Option<String> {
+    const NAME_LIMIT_UNITS: usize = 256;
     if p.is_null() {
-        return String::new();
+        return None;
     }
-    let mut len = 0_usize;
-    while unsafe { *p.add(len) } != 0 && len < 256 {
-        len += 1;
+    for len in 0..NAME_LIMIT_UNITS {
+        if unsafe { *p.add(len) } == 0 {
+            return String::from_utf16(unsafe { core::slice::from_raw_parts(p, len) }).ok();
+        }
     }
-    let slice = unsafe { core::slice::from_raw_parts(p, len) };
-    String::from_utf16_lossy(slice)
+    None
 }
 
 #[cfg(any(windows, test))]
@@ -1195,7 +1197,11 @@ pub(crate) unsafe fn parse_signing_padding(
                     if pad.pszAlgId.is_null() {
                         None
                     } else {
-                        Some(unsafe { read_wstr(pad.pszAlgId) }.to_uppercase())
+                        Some(
+                            unsafe { read_wstr(pad.pszAlgId) }
+                                .ok_or(SCARD_E_INVALID_PARAMETER)?
+                                .to_uppercase(),
+                        )
                     }
                 };
                 Ok(ParsedSigningPadding::Pkcs1 { hash_name })
@@ -1208,7 +1214,9 @@ pub(crate) unsafe fn parse_signing_padding(
                 let hash_name = if pad.pszAlgId.is_null() {
                     String::from("SHA256")
                 } else {
-                    unsafe { read_wstr(pad.pszAlgId) }.to_uppercase()
+                    unsafe { read_wstr(pad.pszAlgId) }
+                        .ok_or(SCARD_E_INVALID_PARAMETER)?
+                        .to_uppercase()
                 };
                 let salt_len = pad.cbSalt as usize;
                 Ok(ParsedSigningPadding::Pss {
@@ -1250,34 +1258,41 @@ pub(crate) unsafe fn parse_rsa_decrypt_padding(p_info: PVOID) -> Result<(), DWOR
 }
 
 #[cfg(windows)]
-unsafe fn pin_id_from_user_id(pwszUserId: LPWSTR) -> DWORD {
+unsafe fn pin_id_from_user_id(pwszUserId: LPWSTR) -> Option<DWORD> {
     if pwszUserId.is_null() {
-        return PIN_ID_AUTH;
+        return Some(PIN_ID_AUTH);
     }
-    let text = unsafe { read_wstr(pwszUserId.cast_const()) };
-    if text.eq_ignore_ascii_case("PIN2") || text.eq_ignore_ascii_case("SIGN") || text == "3" {
-        PIN_ID_QUALIFIED_SIG
-    } else if text.eq_ignore_ascii_case("PUK") || text.eq_ignore_ascii_case("ADMIN") || text == "2"
-    {
-        PIN_ID_PUK
-    } else {
-        PIN_ID_AUTH
-    }
+    let text = unsafe { read_wstr(pwszUserId.cast_const()) }?;
+    Some(
+        if text.eq_ignore_ascii_case("PIN2") || text.eq_ignore_ascii_case("SIGN") || text == "3" {
+            PIN_ID_QUALIFIED_SIG
+        } else if text.eq_ignore_ascii_case("PUK")
+            || text.eq_ignore_ascii_case("ADMIN")
+            || text == "2"
+        {
+            PIN_ID_PUK
+        } else {
+            PIN_ID_AUTH
+        },
+    )
 }
 
 #[cfg(windows)]
 unsafe fn write_dword_out(pbData: PBYTE, cbData: DWORD, pdwDataLen: PDWORD, v: DWORD) -> DWORD {
+    let Some(required) = try_dword_len(size_of::<DWORD>()) else {
+        return SCARD_E_INVALID_PARAMETER;
+    };
     if !pdwDataLen.is_null() {
         unsafe {
-            *pdwDataLen = 4;
+            *pdwDataLen = required;
         }
     }
-    if pbData.is_null() || cbData < 4 {
+    if pbData.is_null() || cbData < required {
         return SCARD_E_INSUFFICIENT_BUFFER;
     }
     let bytes = v.to_le_bytes();
     unsafe {
-        core::ptr::copy_nonoverlapping(bytes.as_ptr(), pbData, 4);
+        core::ptr::copy_nonoverlapping(bytes.as_ptr(), pbData, bytes.len());
     }
     SCARD_S_SUCCESS
 }
@@ -1338,13 +1353,15 @@ fn normalize_name(s: &str) -> String {
 
 #[cfg(windows)]
 unsafe fn wstr_eq(p: LPCWSTR, s: &str) -> bool {
-    let got = unsafe { read_wstr(p) };
-    got == s
+    unsafe { read_wstr(p) }.as_deref() == Some(s)
 }
 
 #[cfg(windows)]
 unsafe fn wstr_matches_any(p: LPCWSTR, aliases: &[&str]) -> bool {
-    let got = normalize_name(&unsafe { read_wstr(p) });
+    let Some(name) = (unsafe { read_wstr(p) }) else {
+        return false;
+    };
+    let got = normalize_name(&name);
     aliases.iter().any(|alias| got == normalize_name(alias))
 }
 
@@ -1356,7 +1373,7 @@ fn encode_multisz(values: &[&str]) -> Vec<u8> {
         utf16.push(0);
     }
     utf16.push(0);
-    let mut bytes = Vec::with_capacity(utf16.len() * 2);
+    let mut bytes = Vec::with_capacity(size_of_val(utf16.as_slice()));
     for ch in utf16 {
         bytes.extend_from_slice(&ch.to_le_bytes());
     }
@@ -2054,7 +2071,9 @@ fn refresh_publication(cd: &CARD_DATA, ctx: &mut Ctx) -> Result<(), DWORD> {
 
 #[cfg(windows)]
 fn synth_cardapps() -> Vec<u8> {
-    b"mscp\0\0\0\0".to_vec()
+    // Microsoft Card Minidriver Specification, cardapps application record.
+    const MSCP_RECORD: &[u8] = b"mscp\0\0\0\0";
+    MSCP_RECORD.to_vec()
 }
 
 #[cfg(windows)]
@@ -2145,25 +2164,10 @@ fn build_cng_ecdsa_pubkey_blob(cert: &OwnedCert) -> Option<Vec<u8>> {
     let AuthenticationKey::Ec(key) = AuthenticationKey::from_certificate(cert)? else {
         return None;
     };
-    let field_bytes = match key.curve() {
-        EcCurve::Secp256r1 | EcCurve::BrainpoolP256r1 => 32,
-        EcCurve::Secp384r1 | EcCurve::BrainpoolP384r1 => 48,
-        EcCurve::Other => return None,
-    };
-    let point = key.point().as_bytes();
-    let magic = if field_bytes == 32 {
-        BCRYPT_ECDSA_PUBLIC_P256_MAGIC
-    } else {
-        BCRYPT_ECDSA_PUBLIC_P384_MAGIC
-    };
-    let x = &point[1..=field_bytes];
-    let y = &point[1 + field_bytes..];
-    let mut out = Vec::with_capacity(8 + x.len() + y.len());
-    out.extend_from_slice(&magic.to_le_bytes());
-    out.extend_from_slice(&u32::try_from(field_bytes).ok()?.to_le_bytes());
-    out.extend_from_slice(x);
-    out.extend_from_slice(y);
-    Some(out)
+    if key.curve() == EcCurve::Other {
+        return None;
+    }
+    ksp_codec::ecc_public_blob(key.point().as_bytes())
 }
 
 #[cfg(windows)]
@@ -2451,7 +2455,7 @@ unsafe extern "system" fn CardQueryKeySizes(
                         && container.allow_sign
                         && matches!(
                             container.key_alg,
-                            KeyAlgorithm::Ec(curve) if curve.bits() == 256
+                            KeyAlgorithm::Ec(EcCurve::Secp256r1 | EcCurve::BrainpoolP256r1)
                         )
                 })
                 .map(|container| container.key_alg.bits()),
@@ -2465,7 +2469,7 @@ unsafe extern "system" fn CardQueryKeySizes(
                         && container.allow_sign
                         && matches!(
                             container.key_alg,
-                            KeyAlgorithm::Ec(curve) if curve.bits() == 384
+                            KeyAlgorithm::Ec(EcCurve::Secp384r1 | EcCurve::BrainpoolP384r1)
                         )
                 })
                 .map(|container| container.key_alg.bits()),
@@ -2532,7 +2536,9 @@ unsafe extern "system" fn CardAuthenticatePin(
     if pbPin.is_null() || cbPin == 0 {
         return SCARD_E_INVALID_PARAMETER;
     }
-    let pin_id = unsafe { pin_id_from_user_id(pwszUserId) };
+    let Some(pin_id) = (unsafe { pin_id_from_user_id(pwszUserId) }) else {
+        return SCARD_E_INVALID_PARAMETER;
+    };
     if pin_id == PIN_ID_PUK {
         return SCARD_E_UNSUPPORTED_FEATURE;
     }
@@ -3165,7 +3171,9 @@ unsafe extern "system" fn CardUnblockPin(
     _cRetries: DWORD,
     _dwFlags: DWORD,
 ) -> DWORD {
-    let target_pin_id = unsafe { pin_id_from_user_id(pwszUserId) };
+    let Some(target_pin_id) = (unsafe { pin_id_from_user_id(pwszUserId) }) else {
+        return SCARD_E_INVALID_PARAMETER;
+    };
     let Some(target_slot) = pin_slot_for_id(target_pin_id) else {
         return SCARD_E_INVALID_PARAMETER;
     };
@@ -3197,7 +3205,9 @@ unsafe extern "system" fn CardChangeAuthenticator(
     _dwFlags: DWORD,
     pcAttemptsRemaining: PDWORD,
 ) -> DWORD {
-    let pin_id = unsafe { pin_id_from_user_id(pwszUserId) };
+    let Some(pin_id) = (unsafe { pin_id_from_user_id(pwszUserId) }) else {
+        return SCARD_E_INVALID_PARAMETER;
+    };
     let Some(slot) = pin_slot_for_id(pin_id) else {
         return SCARD_E_INVALID_PARAMETER;
     };
@@ -3499,6 +3509,16 @@ mod tests {
         };
         use crate::{ParsedSigningPadding, parse_rsa_decrypt_padding, parse_signing_padding};
 
+        const IGNORED_PADDING: u32 = 0xBAAD_F00D;
+        const UNKNOWN_PADDING: u32 = 0x9999;
+        const UNSUPPORTED_VERSIONS: &[u32] = &[0, 3, 100];
+
+        #[test]
+        fn unterminated_algorithm_name_is_rejected() {
+            const LONG_NAME: &[u16] = &[1; 256];
+            assert_eq!(unsafe { crate::read_wstr(LONG_NAME.as_ptr()) }, None);
+        }
+
         #[test]
         fn struct_layout_and_offsets() {
             assert!(size_of::<CARD_SIGNING_INFO_BASIC>() < size_of::<CARD_SIGNING_INFO>());
@@ -3569,7 +3589,7 @@ mod tests {
                 bContainerIndex: 0,
                 dwKeySpec: 1,
                 dwSigningFlags: 0,
-                aiHashAlg: 0x8004,
+                aiHashAlg: crate::ffi::CALG_SHA1,
                 pbData: core::ptr::null_mut(),
                 cbData: 0,
                 pbSignedData: core::ptr::null_mut(),
@@ -3587,13 +3607,13 @@ mod tests {
                 bContainerIndex: 0,
                 dwKeySpec: 1,
                 dwSigningFlags: 0, // CARD_PADDING_INFO_PRESENT not set
-                aiHashAlg: 0x8004,
+                aiHashAlg: crate::ffi::CALG_SHA1,
                 pbData: core::ptr::null_mut(),
                 cbData: 0,
                 pbSignedData: core::ptr::null_mut(),
                 cbSignedData: 0,
-                pPaddingInfo: 0xDEAD_BEEF as *mut _,
-                dwPaddingType: 0xBAAD_F00D,
+                pPaddingInfo: core::ptr::dangling_mut(),
+                dwPaddingType: IGNORED_PADDING,
             };
             let parsed = unsafe { parse_signing_padding(&raw const v2) };
             assert_eq!(parsed, Ok(ParsedSigningPadding::Pkcs1 { hash_name: None }));
@@ -3601,7 +3621,8 @@ mod tests {
 
         #[test]
         fn card_signing_info_v2_with_pkcs1_padding_reads_hash_name() {
-            let alg_name: Vec<u16> = "SHA256\0".encode_utf16().collect();
+            const ALGORITHM: &str = "SHA256\0";
+            let alg_name: Vec<u16> = ALGORITHM.encode_utf16().collect();
             let pad_info = BCRYPT_PKCS1_PADDING_INFO {
                 pszAlgId: alg_name.as_ptr(),
             };
@@ -3670,10 +3691,11 @@ mod tests {
 
         #[test]
         fn card_signing_info_v2_with_pss_padding_reads_hash_and_salt() {
-            let alg_name: Vec<u16> = "SHA384\0".encode_utf16().collect();
+            const ALGORITHM: &str = "SHA384\0";
+            let alg_name: Vec<u16> = ALGORITHM.encode_utf16().collect();
             let pad_info = BCRYPT_PSS_PADDING_INFO {
                 pszAlgId: alg_name.as_ptr(),
-                cbSalt: 48,
+                cbSalt: u32::try_from(refineid_digest::SHA384_LEN).expect("digest length"),
             };
             let v2 = CARD_SIGNING_INFO {
                 dwVersion: CARD_SIGNING_INFO_CURRENT_VERSION,
@@ -3692,14 +3714,14 @@ mod tests {
                 unsafe { parse_signing_padding(&raw const v2) },
                 Ok(ParsedSigningPadding::Pss {
                     hash_name: "SHA384".to_string(),
-                    salt_len: 48,
+                    salt_len: refineid_digest::SHA384_LEN,
                 })
             );
 
             // Null pszAlgId defaults to SHA256
             let pad_info_default_alg = BCRYPT_PSS_PADDING_INFO {
                 pszAlgId: core::ptr::null(),
-                cbSalt: 32,
+                cbSalt: u32::try_from(refineid_digest::SHA256_LEN).expect("digest length"),
             };
             let v2_default_alg = CARD_SIGNING_INFO {
                 dwVersion: CARD_SIGNING_INFO_CURRENT_VERSION,
@@ -3718,7 +3740,7 @@ mod tests {
                 unsafe { parse_signing_padding(&raw const v2_default_alg) },
                 Ok(ParsedSigningPadding::Pss {
                     hash_name: "SHA256".to_string(),
-                    salt_len: 32,
+                    salt_len: refineid_digest::SHA256_LEN,
                 })
             );
 
@@ -3744,7 +3766,7 @@ mod tests {
 
         #[test]
         fn card_signing_info_v2_rejects_unsupported_padding() {
-            for pad_type in [CARD_PADDING_NONE, CARD_PADDING_OAEP, 0x9999] {
+            for pad_type in [CARD_PADDING_NONE, CARD_PADDING_OAEP, UNKNOWN_PADDING] {
                 let v2 = CARD_SIGNING_INFO {
                     dwVersion: CARD_SIGNING_INFO_CURRENT_VERSION,
                     bContainerIndex: 0,
@@ -3772,7 +3794,7 @@ mod tests {
                 Err(SCARD_E_INVALID_PARAMETER)
             );
 
-            for bad_version in [0, 3, 100] {
+            for &bad_version in UNSUPPORTED_VERSIONS {
                 let v = CARD_SIGNING_INFO {
                     dwVersion: bad_version,
                     bContainerIndex: 0,
@@ -3855,7 +3877,7 @@ mod tests {
                 Err(SCARD_E_INVALID_PARAMETER)
             );
 
-            for bad_version in [0, 3, 100] {
+            for &bad_version in UNSUPPORTED_VERSIONS {
                 let v = CARD_RSA_DECRYPT_INFO {
                     dwVersion: bad_version,
                     bContainerIndex: 0,

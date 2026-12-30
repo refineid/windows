@@ -15,9 +15,7 @@ use refineid_rapp_core::offer::BootstrapAnswer;
 use refineid_rapp_core::store::{PairingRecord, PairingStore};
 use refineid_rapp_core::stream::{self, DialCause, StreamError, dial_session_until};
 use refineid_rapp_core::transport::{FrameTransport, TcpFrameTransport, TransportError};
-use std::time::Duration;
-#[cfg(windows)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A fixed transport for a single pairing ceremony or authenticated session.
 #[derive(Debug)]

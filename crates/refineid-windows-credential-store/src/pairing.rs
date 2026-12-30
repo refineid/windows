@@ -1233,67 +1233,9 @@ const fn delete_pairing_set_in(_directory: &Path) -> Result<(), CredentialStoreE
     Err(CredentialStoreError::UnsupportedPlatform)
 }
 
-/// Synthetic records for this crate's tests, on every platform.
+/// Shared identifier for synthetic pairing tests.
 #[cfg(test)]
-pub mod test_records {
-    use refineid_cms::x509::OwnedCert;
-    use refineid_rapp::noise::x25519_public_key;
-    use refineid_rapp::{
-        DisplayName, EndpointRole, PairRecord, ProfileName, X25519_KEY_SIZE, compute_grants_hash,
-    };
-    use refineid_rapp_core::ids::PairId;
-    use refineid_rapp_core::store::PairingRecord;
-    #[cfg(windows)]
-    use refineid_rapp_core::store::{REVOCATION_NOTICE_DAYS, REVOCATION_NOTICE_MS};
-
-    /// A synthetic requester static private key.
-    pub const REQUESTER_PRIVATE: [u8; X25519_KEY_SIZE] = *b"synthetic requester private key.";
-    /// A synthetic custodian static private key.
-    const CUSTODIAN_PRIVATE: [u8; X25519_KEY_SIZE] = *b"synthetic custodian private key.";
-    /// A synthetic certificate standing in for a holder's.
-    pub const CERTIFICATE: &[u8] = include_bytes!("../../refineid-rapp-cli/src/mock_cert.der");
-    /// The pairing creation time the fixtures record.
-    pub const CREATED_AT_MS: u64 = 1_700_000_000_000;
-    /// One day in milliseconds.
-    #[cfg(windows)]
-    const DAY_MS: u64 = REVOCATION_NOTICE_MS / REVOCATION_NOTICE_DAYS;
-    /// Six days after creation: short of the revocation notice's bound.
-    #[cfg(windows)]
-    pub const DAY_6_MS: u64 = CREATED_AT_MS + REVOCATION_NOTICE_MS - DAY_MS;
-    /// Eight days after creation: past it.
-    #[cfg(windows)]
-    pub const DAY_8_MS: u64 = CREATED_AT_MS + REVOCATION_NOTICE_MS + DAY_MS;
-    /// The fixtures' pairing.
-    pub const PAIR: PairId = PairId::from_array(*b"synthetic pair 1");
-
-    /// The fixtures' pairing `pair_id`, created at `created_at_ms`.
-    pub fn bare_record(pair_id: PairId, created_at_ms: u64) -> PairingRecord {
-        let profiles = vec![ProfileName::Authentication];
-        let keys = PairRecord::new(
-            pair_id,
-            EndpointRole::Requester,
-            REQUESTER_PRIVATE,
-            x25519_public_key(&REQUESTER_PRIVATE),
-            x25519_public_key(&CUSTODIAN_PRIVATE),
-            compute_grants_hash(&profiles).expect("grants hash"),
-            profiles,
-            DisplayName::parse("Phone".to_owned()).expect("a display name"),
-            created_at_ms,
-        )
-        .expect("record");
-        PairingRecord::new(keys, "iOS".to_owned()).expect("requester fixture")
-    }
-
-    /// The fixtures' certificate, parsed.
-    pub fn certificate() -> OwnedCert {
-        OwnedCert::from_der(CERTIFICATE).expect("certificate")
-    }
-
-    /// [`PAIR`], created at [`CREATED_AT_MS`].
-    pub fn paired_record() -> PairingRecord {
-        bare_record(PAIR, CREATED_AT_MS)
-    }
-}
+pub const TEST_PAIR: PairId = PairId::from_array(*b"synthetic pair 1");
 
 #[cfg(test)]
 #[allow(
@@ -1427,7 +1369,65 @@ mod tests {
         PairingRecord, PairingState, PairingStore, StoreError, forget_pairing, revoke_pairing,
     };
 
-    use super::test_records::{
+    /// Records for the Windows pairing store tests.
+    mod test_records {
+        use refineid_cms::x509::OwnedCert;
+        use refineid_rapp::noise::x25519_public_key;
+        use refineid_rapp::{
+            DisplayName, EndpointRole, PairRecord, ProfileName, X25519_KEY_SIZE,
+            compute_grants_hash,
+        };
+        use refineid_rapp_core::ids::PairId;
+        use refineid_rapp_core::store::PairingRecord;
+        use refineid_rapp_core::store::{REVOCATION_NOTICE_DAYS, REVOCATION_NOTICE_MS};
+
+        /// A synthetic requester static private key.
+        pub const REQUESTER_PRIVATE: [u8; X25519_KEY_SIZE] = *b"synthetic requester private key.";
+        /// A synthetic custodian static private key.
+        const CUSTODIAN_PRIVATE: [u8; X25519_KEY_SIZE] = *b"synthetic custodian private key.";
+        /// A synthetic certificate standing in for a holder's.
+        pub const CERTIFICATE: &[u8] = include_bytes!("../../refineid-rapp-cli/src/mock_cert.der");
+        /// The pairing creation time the fixtures record.
+        pub const CREATED_AT_MS: u64 = 1_700_000_000_000;
+        /// One day in milliseconds.
+        const DAY_MS: u64 = REVOCATION_NOTICE_MS / REVOCATION_NOTICE_DAYS;
+        /// Six days after creation: short of the revocation notice's bound.
+        pub const DAY_6_MS: u64 = CREATED_AT_MS + REVOCATION_NOTICE_MS - DAY_MS;
+        /// Eight days after creation: past it.
+        pub const DAY_8_MS: u64 = CREATED_AT_MS + REVOCATION_NOTICE_MS + DAY_MS;
+        /// The fixtures' pairing.
+        pub const PAIR: PairId = super::super::TEST_PAIR;
+
+        /// The fixtures' pairing `pair_id`, created at `created_at_ms`.
+        pub fn bare_record(pair_id: PairId, created_at_ms: u64) -> PairingRecord {
+            let profiles = vec![ProfileName::Authentication];
+            let keys = PairRecord::new(
+                pair_id,
+                EndpointRole::Requester,
+                REQUESTER_PRIVATE,
+                x25519_public_key(&REQUESTER_PRIVATE),
+                x25519_public_key(&CUSTODIAN_PRIVATE),
+                compute_grants_hash(&profiles).expect("grants hash"),
+                profiles,
+                DisplayName::parse("Phone".to_owned()).expect("a display name"),
+                created_at_ms,
+            )
+            .expect("record");
+            PairingRecord::new(keys, "iOS".to_owned()).expect("requester fixture")
+        }
+
+        /// The fixtures' certificate, parsed.
+        pub fn certificate() -> OwnedCert {
+            OwnedCert::from_der(CERTIFICATE).expect("certificate")
+        }
+
+        /// [`PAIR`], created at [`CREATED_AT_MS`].
+        pub fn paired_record() -> PairingRecord {
+            bare_record(PAIR, CREATED_AT_MS)
+        }
+    }
+
+    use self::test_records::{
         CREATED_AT_MS, DAY_6_MS, DAY_8_MS, PAIR, REQUESTER_PRIVATE, bare_record, certificate,
         paired_record,
     };
@@ -1478,8 +1478,8 @@ mod tests {
         let plain = unprotect(&protected).expect("unprotected");
         plain
             .as_slice()
-            .windows(super::test_records::CERTIFICATE.len())
-            .any(|window| window == super::test_records::CERTIFICATE)
+            .windows(test_records::CERTIFICATE.len())
+            .any(|window| window == test_records::CERTIFICATE)
     }
 
     /// A sighting of the fixtures' certificate heard at `heard_at_ms`.

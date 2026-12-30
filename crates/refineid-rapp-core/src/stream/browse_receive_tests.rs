@@ -10,6 +10,8 @@ use super::{BrowseSockets, MDNS_POLL, MDNS_SOCKET_POLL};
 /// How long a test waits for a datagram it sent to itself.
 const ARRIVAL: Duration = Duration::from_secs(5);
 /// Quiet rounds measured together, so one late timer does not decide.
+const SOCKETS: u32 = 2;
+
 const QUIET_ROUNDS: u32 = 4;
 /// A datagram on the busy socket.
 const NOISE: &[u8] = b"noise";
@@ -48,8 +50,8 @@ fn a_quiet_round_takes_one_poll_and_not_one_per_socket() {
     // wait at all.
     let one_poll_each = MDNS_POLL * QUIET_ROUNDS;
     let took = started.elapsed();
-    assert!(took < one_poll_each * 3 / 2, "took {took:?}");
-    assert!(took > one_poll_each / 2, "took {took:?}");
+    let half_window = MDNS_POLL * QUIET_ROUNDS.div_ceil(SOCKETS);
+    assert!(took.abs_diff(one_poll_each) < half_window, "took {took:?}");
 }
 
 #[test]
@@ -65,7 +67,7 @@ fn multicast_traffic_does_not_hold_back_a_unicast_answer() {
     let started = Instant::now();
     let mut buffer = [0u8; BUFFER_BYTES];
     let mut heard = Vec::new();
-    while heard.len() < 2 && started.elapsed() < ARRIVAL {
+    while heard.len() < SOCKETS as usize && started.elapsed() < ARRIVAL {
         if let Some((read, _peer)) = sockets.receive(&mut buffer) {
             heard.push(buffer[..read].to_vec());
         }

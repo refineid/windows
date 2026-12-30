@@ -59,7 +59,7 @@ const DEFAULT_LE_ATT_MTU: u16 = 23;
 const ATTRIBUTE_VALUE_LIMIT: usize = 512;
 
 /// The ATT error a custodian answers to a `CPace` step 1 write it cannot
-/// admit (RAPP v26.11.2 §4.2, "Busy Refusal"): `0x11 Insufficient
+/// admit (RAPP v26.11.2 §4.2, "Busy Refusal"): `Insufficient
 /// Resources`, Bluetooth Core Specification Vol. 3, Part F, §3.4.1.1. The
 /// requester then reads the Bootstrap Characteristic again.
 const ATT_INSUFFICIENT_RESOURCES: u8 = 0x11;

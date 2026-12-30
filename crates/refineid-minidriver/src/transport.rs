@@ -46,13 +46,12 @@ const SCARD_S_SUCCESS: u32 = 0;
 /// card.
 const SCARD_LEAVE_CARD: u32 = 0;
 
-/// PC/SC `SCARD_ATTR_CURRENT_PROTOCOL_TYPE`: attribute class 8
-/// (`SCARD_CLASS_PROTOCOL`) tag `0x0201`, encoded as
-/// `(class << 16) | tag`. Read via [`SCardGetAttrib`] to learn the
+/// PC/SC winSCard.h, protocol-class current protocol attribute.
+/// Read via [`SCardGetAttrib`] to learn the
 /// active protocol of the handle the Base CSP opened for us.
 pub(crate) const SCARD_ATTR_CURRENT_PROTOCOL_TYPE: u32 = 0x0008_0201;
 
-/// ISO 7816-4 SW1 = `0x6C`: "wrong Le" -- reissue the command with
+/// ISO 7816-4 SW1: "wrong Le" -- reissue the command with
 /// `Le` set to SW2, the exact length the card will return (T=0).
 const SW1_WRONG_LE: u8 = 0x6C;
 
@@ -908,7 +907,7 @@ mod tests {
     use super::{CardSessionTransport, ScardProtocol, WinScardTransport};
 
     /// FINEID S4-1 v3.1 contact ATR for unit tests.
-    const SAMPLE_FINEID_ATR: [u8; 20] = [
+    const SAMPLE_FINEID_ATR: &[u8] = &[
         0x3B, 0x7F, 0x96, 0x00, 0x00, 0x80, 0x31, 0xB8, 0x65, 0xB0, 0x85, 0x04, 0x02, 0x1B, 0x12,
         0x00, 0xF6, 0x82, 0x90, 0x00,
     ];
@@ -1009,7 +1008,7 @@ mod tests {
             ContactStartup::Standard
         ));
         assert!(matches!(
-            ContactStartup::classify(&SAMPLE_FINEID_ATR),
+            ContactStartup::classify(SAMPLE_FINEID_ATR),
             ContactStartup::Standard
         ));
     }

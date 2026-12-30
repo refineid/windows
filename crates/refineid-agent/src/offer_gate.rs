@@ -222,6 +222,16 @@ mod tests {
     }
 
     #[test]
+    fn no_job_can_be_queued_before_publication() {
+        let gate = OfferGate::new();
+        assert!(gate.observe(Some(&[]), || true));
+        assert!(gate.published().is_none());
+        assert!(gate.job(|_| true).is_none());
+        gate.withdraw(|| true);
+        assert!(gate.cleaned());
+    }
+
+    #[test]
     fn a_failed_cleanup_retries_on_an_unchanged_occupied_inventory() {
         let gate = OfferGate::new();
         assert!(gate.observe(Some(&[]), || true));
