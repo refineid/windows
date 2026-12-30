@@ -79,8 +79,15 @@ the RefineID PKCS#11 module.
 An SCS site calls [ScsHost](../apps/RefineID-winui/ScsHost.cs) in the
 desktop app over loopback HTTPS. This entry point is separate from the
 browser's TLS client certificate and Web eID paths. The current
-[LocalService](../crates/refineid-card-manager-core/src/scs.rs) dispatches
-Core SCS requests to a PC/SC reader. The [local SCS release checks](windows-release-checks.md#scs)
+[LocalService](../core/crates/scs-local/src/lib.rs) in Core selects a single
+local card through the desktop document registry. It supports Finnish cards
+and directory-discovered EstEID 2025 contact cards. Core binds PIN 1 to
+authentication and PIN 2 to qualified signing, checks the live card again
+after consent and verifies the returned signature. Windows owns the listener,
+trust settings and consent window. If the PIN is already blocked or at its
+retry floor, EstEID discovery refuses the request before consent. Only an
+interactive PIN attempt can trigger a local PIN warning. The
+[local SCS release checks](windows-release-checks.md#scs)
 cover that path. A paired phone currently supplies no SCS operation.
 
 #### Paired reader design

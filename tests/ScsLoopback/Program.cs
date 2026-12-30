@@ -15,10 +15,12 @@ using RefineID;
 
 const int ChallengeNonceBytes = 64;
 
-if (args.Length != 1)
+var checkReader = args switch
 {
-    throw new ArgumentException("Expected a native build directory.");
-}
+    [_] => false,
+    [_, "--reader"] => true,
+    _ => throw new ArgumentException("Expected a native build directory and optional --reader."),
+};
 NativeLibrary.SetDllImportResolver(
     typeof(ScsNative).Assembly,
     (name, _, _) =>
@@ -56,6 +58,7 @@ try
     catch (CryptographicException) { }
     var endPoint = new IPEndPoint(IPAddress.Loopback, ScsNative.Port());
     var prompts = 0;
+    ScsRequest? lastPrompt = null;
     var handler = new SocketsHttpHandler { UseProxy = false };
     handler.SslOptions.CertificateChainPolicy = new X509ChainPolicy
     {
@@ -82,8 +85,49 @@ try
     }
     Task<byte[]?> Refuse(ScsRequest request, CancellationToken token)
     {
+        Volatile.Write(ref lastPrompt, request);
         Interlocked.Increment(ref prompts);
         return Task.FromResult<byte[]?>(null);
+    }
+
+    async Task CheckRole(PinSlot slot, ScsOperation operation, string usage)
+    {
+        const string origin = "https://example.test";
+        var sample =
+            slot == PinSlot.Pin1
+                ? origin
+                    + ";"
+                    + Convert.ToHexString(RandomNumberGenerator.GetBytes(ChallengeNonceBytes))
+                : "Local SCS cancellation test";
+        var request = new
+        {
+            contentType = "data",
+            content = Convert.ToBase64String(Encoding.UTF8.GetBytes(sample)),
+            hashAlgorithm = "SHA256",
+            selector = new { keyusages = new[] { usage } },
+        };
+        var before = Volatile.Read(ref prompts);
+        using var data = new StringContent(
+            JsonSerializer.Serialize(request),
+            Encoding.UTF8,
+            new MediaTypeHeaderValue("application/json")
+        );
+        using var response = await client.PostAsync("sign", data);
+        using var reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var result = reply.RootElement;
+        if (
+            Volatile.Read(ref prompts) != before + 1
+            || Volatile.Read(ref lastPrompt) is not { } prompt
+            || prompt.Origin != origin
+            || prompt.PinSlot != slot
+            || prompt.Operation != operation
+            || result.GetProperty("reasonCode").GetInt32() != (int)HttpStatusCode.Unauthorized
+            || result.TryGetProperty("signature", out _)
+            || result.TryGetProperty("chain", out _)
+        )
+        {
+            throw new InvalidDataException($"Unexpected SCS selection or refusal for {slot}");
+        }
     }
 
     await using (ScsHost host = ScsHost.Start(Identity, Refuse, null, () => 0))
@@ -133,6 +177,14 @@ try
         )
         {
             throw new InvalidDataException("Origin rejection");
+        }
+        if (checkReader)
+        {
+            await CheckRole(PinSlot.Pin1, ScsOperation.Authenticate, "digitalSignature");
+            await CheckRole(PinSlot.Pin2, ScsOperation.Sign, "nonRepudiation");
+            Console.WriteLine(
+                "Both local PIN roles reached consent and declined without a signature."
+            );
         }
         try
         {

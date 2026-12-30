@@ -12,7 +12,6 @@ publish = false
 refineid-dev-errors.workspace = true
 refineid-doc-sign.workspace = true
 refineid-pace.workspace = true
-refineid-pcsc.workspace = true
 refineid-rapp.workspace = true
 refineid-rapp-ble.workspace = true
 refineid-rapp-core.workspace = true

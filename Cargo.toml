@@ -58,6 +58,7 @@ refineid-rapp = { path = "core/crates/rapp" }
 refineid-rapp-requester = { path = "core/crates/rapp-requester" }
 refineid-remote = { path = "core/crates/remote" }
 refineid-scs = { path = "core/crates/scs" }
+refineid-scs-local = { path = "core/crates/scs-local" }
 refineid-sign = { path = "core/crates/sign" }
 
 getrandom = "0.4"

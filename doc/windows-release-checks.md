@@ -166,6 +166,9 @@ a development build.
 With SCS off, run `dotnet run --project tests/ScsLoopback -- <desktop>`
 on Windows with the native build directory. This exercises the real
 DLL with a disposable key and client-only trust. It needs no card.
+With one activated contact card inserted, append `--reader` to check both
+consent requests and their cancellation. The test supplies no PIN and
+requires both refusals to omit the signature and certificate chain.
 Run `cargo test --manifest-path core/Cargo.toml -p refineid-scs --locked`
 for protocol checks including transaction replay.
 
@@ -176,11 +179,12 @@ For [live acceptance](windows-development.md) use a matched build.
 2. Enable, approve the dedicated localhost issuer for this account,
    check `GET /version`, then close and reopen the app. Check discovery
    again without another trust prompt.
-3. Use a single activated local FINEID card. Request an origin-bound
+3. Test one activated local card at a time, first FINEID and then
+   EstEID 2025 in a contact slot. Request an origin-bound
    authentication challenge and then a known test document with
    `nonRepudiation`. Verify PIN1 and PIN2 respectively, each response
    against its own leaf and the exact message. Keep PINs in RefineID.
-4. Verify [DVV Test signing](https://dvv.fineid.fi/en/signing) from a
+4. With the Finnish card, verify [DVV Test signing](https://dvv.fineid.fi/en/signing) from a
    browser using the Windows trust store. Check the requesting site and
    signature result independently of the direct loopback checks.
 5. Refuse a request. Remove and reinsert the card during another prompt.

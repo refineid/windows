@@ -710,19 +710,13 @@ version = "26.12.30"
 name = "refineid-card-manager-core"
 version = "26.12.30"
 dependencies = [
- "refineid-apdu",
  "refineid-atr",
  "refineid-auth",
  "refineid-card-ops",
- "refineid-cms",
  "refineid-dev-errors",
- "refineid-digest",
  "refineid-emrtd",
  "refineid-pace",
  "refineid-pcsc",
- "refineid-pkcs15",
- "refineid-scs",
- "refineid-sign",
 ]
 
 [[package]]
@@ -1059,6 +1053,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "refineid-scs-local"
+version = "26.12.30"
+dependencies = [
+ "refineid-apdu",
+ "refineid-auth",
+ "refineid-card-ops",
+ "refineid-cms",
+ "refineid-digest",
+ "refineid-pcsc",
+ "refineid-pkcs15",
+ "refineid-scs",
+ "refineid-sign",
+]
+
+[[package]]
 name = "refineid-settings-ffi"
 version = "26.12.30"
 dependencies = [
@@ -1071,6 +1080,7 @@ dependencies = [
  "refineid-pkcs15",
  "refineid-rapp",
  "refineid-scs",
+ "refineid-scs-local",
  "refineid-windows-credential-store",
  "refineid-windows-doc-sign",
  "refineid-windows-driver-probe",
@@ -1122,7 +1132,6 @@ dependencies = [
  "refineid-dev-errors",
  "refineid-doc-sign",
  "refineid-pace",
- "refineid-pcsc",
  "refineid-rapp",
  "refineid-rapp-ble",
  "refineid-rapp-core",
