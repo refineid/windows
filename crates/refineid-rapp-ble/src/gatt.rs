@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 //! The GATT central link of `"fi.refineid.rapp.ble"` over the Windows Runtime
-//! (RAPP v26.11.2 sections 4.2, 5.1 to 5.3).
+//! (RAPP v26.12.29 sections 4.2, 5.1 to 5.3).
 //!
 //! [`BleLink::open`] runs the connection the custodian's peripheral expects,
 //! in order: connect without bonding, discover the RAPP service uncached,
@@ -59,7 +59,7 @@ const DEFAULT_LE_ATT_MTU: u16 = 23;
 const ATTRIBUTE_VALUE_LIMIT: usize = 512;
 
 /// The ATT error a custodian answers to a `CPace` step 1 write it cannot
-/// admit (RAPP v26.11.2 §4.2, "Busy Refusal"): `Insufficient
+/// admit (RAPP v26.12.29 §4.2, "Busy Refusal"): `Insufficient
 /// Resources`, Bluetooth Core Specification Vol. 3, Part F, §3.4.1.1. The
 /// requester then reads the Bootstrap Characteristic again.
 const ATT_INSUFFICIENT_RESOURCES: u8 = 0x11;
@@ -294,6 +294,17 @@ impl BleLink {
             epoch: Instant::now(),
             refused: false,
         }));
+        // WinRT can report an existing subscription after the phone has
+        // dropped the link. Clear it while we own the central's channel.
+        // Only the subsequent Indicate write is required to succeed (§5.2).
+        let _ = channel_characteristic
+            .WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
+                GattClientCharacteristicConfigurationDescriptorValue::None,
+            )
+            .and_then(|operation| operation.join());
+        if stopped() {
+            return Err(BleLinkError::Unreachable);
+        }
         let value_changed = channel_characteristic
             .ValueChanged(&indication_handler(Arc::clone(&reassembly), arrival_sender))?;
         let subscribed = channel_characteristic
