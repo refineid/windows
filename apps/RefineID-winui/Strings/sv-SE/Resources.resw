@@ -426,8 +426,11 @@
   <data name="VerifyUnsupported" xml:space="preserve">
     <value>Formatet stöds inte</value>
   </data>
+  <data name="VerifyTooLarge" xml:space="preserve">
+    <value>Dokumentet är för stort för att verifieras</value>
+  </data>
   <data name="VerifyReadFailed" xml:space="preserve">
-    <value>Filen kunde inte öppnas</value>
+    <value>Filen kunde inte läsas</value>
   </data>
   <data name="VerifyUnreadable" xml:space="preserve">
     <value>Dokumentets struktur kunde inte läsas</value>

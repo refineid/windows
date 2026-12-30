@@ -227,7 +227,7 @@ fn confirmed_certificate(pair_id: PairId, withdrawal: &Withdrawal) -> Option<Own
     }
     let certificate = match session.card_status() {
         Some(CardStatusMessage {
-            card: CardPresence::Present(fingerprint, _),
+            card: CardPresence::Present(fingerprint, ..),
             ..
         }) if session.end().is_none() => {
             let operation = CardOperation::ReadCertificate {

@@ -139,6 +139,7 @@ fn card_present() -> CardStatusMessage {
         card: CardPresence::Present(
             card_fingerprint(),
             refineid_rapp::RappSigningAvailability::Unavailable,
+            refineid_rapp::RappCardTravel::Unavailable,
         ),
         reader: CardReader::Absent,
     }
@@ -635,7 +636,11 @@ fn progress_for_another_operation_is_not_shown() {
 fn signing_report(availability: refineid_rapp::RappSigningAvailability) -> CardStatusMessage {
     CardStatusMessage {
         travel: false,
-        card: CardPresence::Present(card_fingerprint(), availability),
+        card: CardPresence::Present(
+            card_fingerprint(),
+            availability,
+            refineid_rapp::RappCardTravel::Unavailable,
+        ),
         reader: CardReader::Absent,
     }
 }

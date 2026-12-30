@@ -675,7 +675,7 @@ fn follow_card(
     card_checked: &mut Option<CertificateFingerprint>,
 ) {
     let Some(CardStatusMessage {
-        card: CardPresence::Present(fingerprint, _),
+        card: CardPresence::Present(fingerprint, ..),
         ..
     }) = session.card_status()
     else {
@@ -812,7 +812,7 @@ fn learn_certificate(
 /// Runs one job as a `browser_authenticate` and answers it.
 fn sign(pairing: &mut Pairing, session: &mut Session<impl FrameTransport>, job: Job) {
     let Some(CardStatusMessage {
-        card: CardPresence::Present(card, _),
+        card: CardPresence::Present(card, ..),
         ..
     }) = session.card_status()
     else {

@@ -1910,7 +1910,7 @@ impl<Store: PairingStore> Requester<Store> {
     /// the next event.
     fn record_sighting<Transport: FrameTransport>(&mut self, session: &mut Session<Transport>) {
         let Some(CardStatusMessage {
-            card: CardPresence::Present(fingerprint, _),
+            card: CardPresence::Present(fingerprint, ..),
             ..
         }) = session.card_status()
         else {

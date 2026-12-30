@@ -5,7 +5,7 @@
 param(
     [Parameter(Mandatory)][string]$AppDirectory,
     [Parameter(Mandatory)][string]$Destination,
-    [ValidateSet('Queue','Original','Modified','Batch','Pairing','Empty')][string]$Screen = 'Queue'
+    [ValidateSet('Queue','Original','Modified','Batch','Limits','Pairing','Empty')][string]$Screen = 'Queue'
 )
 
 Set-StrictMode -Version Latest
