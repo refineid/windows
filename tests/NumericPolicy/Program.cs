@@ -24,7 +24,8 @@ static bool Named(LiteralExpressionSyntax literal)
                         field.Modifiers.Any(SyntaxKind.StaticKeyword)
                         && field.Modifiers.Any(SyntaxKind.ReadOnlyKeyword)
                     );
-            case StatementSyntax
+            case AssignmentExpressionSyntax
+            or StatementSyntax
             or AnonymousFunctionExpressionSyntax
             or SwitchExpressionSyntax
             or ConditionalExpressionSyntax:
@@ -50,7 +51,7 @@ static IEnumerable<string> Check(string path, string text, string[] symbols)
             continue;
 
         int line = literal.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-        yield return $"{path}:{line}: derive the quantity or define its domain meaning ({literal})";
+        yield return $"{path}:{line}: derive the quantity or define its domain meaning";
     }
 }
 
@@ -60,20 +61,29 @@ const string Probe = """
         string label = "45"; // sleep(99)
         bool Check(int value) => value < 0xff;
         void Poll() => Task.Delay(1500);
+        static readonly Options Settings = new() { Delay = 5000 };
+        #if WINDOWS && !DEBUG && !REFINEID_STORE
+        int Window() => 780;
+        #endif
     }
     """;
-const int ExpectedFindings = 2;
-if (Check("probe.cs", Probe, []).Count() != ExpectedFindings)
-    throw new InvalidOperationException("C# numeric policy self-test failed");
-
 var files = JsonSerializer.Deserialize<Dictionary<string, string>>(Console.In.ReadToEnd())!;
 string[][] builds =
 [
     [],
+    ["WINDOWS"],
     ["WINDOWS", "DEBUG"],
     ["WINDOWS", "REFINEID_STORE"],
     ["WINDOWS", "DEBUG", "REFINEID_STORE"],
 ];
+const int ExpectedFindings = 4;
+var probe = builds.SelectMany(symbols => Check("probe.cs", Probe, symbols)).Distinct().ToList();
+if (
+    probe.Count != ExpectedFindings
+    || probe.Any(message => message.Contains("1500", StringComparison.Ordinal))
+)
+    throw new InvalidOperationException("C# numeric policy self-test failed");
+
 var findings = files
     .SelectMany(pair => builds.SelectMany(symbols => Check(pair.Key, pair.Value, symbols)))
     .Distinct()

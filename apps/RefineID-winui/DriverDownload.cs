@@ -245,13 +245,24 @@ internal sealed class DriverDownload
     {
         if (
             !Path.IsPathFullyQualified(path)
+            || path.StartsWith(@"\\", StringComparison.Ordinal)
+            || path.StartsWith("//", StringComparison.Ordinal)
+            || (
+                OperatingSystem.IsWindows()
+                && (
+                    new Uri(path).IsUnc
+                    || new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network
+                )
+            )
             || !string.Equals(Path.GetExtension(path), ".msi", StringComparison.OrdinalIgnoreCase)
         )
         {
             throw new InvalidDataException("Expected a local Windows Installer path.");
         }
 
-        this.VerifyRelease(installer.Span);
+        // The caller can still mutate a ReadOnlyMemory backing array.
+        byte[] snapshot = installer.ToArray();
+        this.VerifyRelease(snapshot);
         // Keep the previous installer intact until the complete replacement,
         // including its Internet zone marker, is ready on the same volume.
         string temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
@@ -270,7 +281,7 @@ internal sealed class DriverDownload
                         $"[ZoneTransfer]\r\nZoneId={InternetZone}\r\nHostUrl={this.Address.AbsoluteUri}\r\n"
                     )
                     .ConfigureAwait(false);
-                await file.WriteAsync(installer).ConfigureAwait(false);
+                await file.WriteAsync(snapshot).ConfigureAwait(false);
             }
 
             File.Move(temporary, path, overwrite: true);

@@ -38,6 +38,16 @@ public sealed class StableDriverTests
     }
 
     [Theory]
+    [InlineData(@"\\example.invalid\share\installer.msi")]
+    [InlineData(@"\\?\UNC\example.invalid\share\installer.msi")]
+    [InlineData("//example.invalid/share/installer.msi")]
+    public async Task Network_paths_are_rejected_before_publication(string path)
+    {
+        var driver = Select(Architecture.X64)!;
+        await Assert.ThrowsAsync<InvalidDataException>(() => driver.SaveAsync(path, Intel));
+    }
+
+    [Theory]
     [InlineData("24.2.29.0", true)]
     [InlineData("24.2.29.59", true)]
     [InlineData("24.2.29.100", true)]

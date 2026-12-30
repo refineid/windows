@@ -33,7 +33,7 @@ internal static class FirewallService
 
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(3);
 
-    private static string? RunNetsh(string arguments)
+    private static string? RunNetsh(string arguments, CancellationToken deadline)
     {
         string? path = GetNetshPath();
         if (path is null)
@@ -55,16 +55,19 @@ internal static class FirewallService
                     CreateNoWindow = true,
                 },
             };
+            if (deadline.IsCancellationRequested)
+            {
+                return null;
+            }
             process.Start();
             // Drain both streams concurrently. Neither EOF nor exit is
             // guaranteed if the other redirected pipe fills.
-            using var deadline = new CancellationTokenSource(CommandTimeout);
-            var output = process.StandardOutput.ReadToEndAsync(deadline.Token);
-            var errors = process.StandardError.ReadToEndAsync(deadline.Token);
+            var output = process.StandardOutput.ReadToEndAsync(deadline);
+            var errors = process.StandardError.ReadToEndAsync(deadline);
             try
             {
-                Task.WhenAll(output, errors, process.WaitForExitAsync(deadline.Token))
-                    .WaitAsync(deadline.Token)
+                Task.WhenAll(output, errors, process.WaitForExitAsync(deadline))
+                    .WaitAsync(deadline)
                     .GetAwaiter()
                     .GetResult();
             }
@@ -89,7 +92,11 @@ internal static class FirewallService
     /// <summary>Disables the enabled legacy rule without elevation.</summary>
     public static bool DisableLegacyRule()
     {
-        string? output = RunNetsh($"advfirewall firewall show rule name=\"{RuleName}\"");
+        using var deadline = new CancellationTokenSource(CommandTimeout);
+        string? output = RunNetsh(
+            $"advfirewall firewall show rule name=\"{RuleName}\"",
+            deadline.Token
+        );
         if (output is null)
         {
             return false;
@@ -103,7 +110,10 @@ internal static class FirewallService
                 || output.Contains("Oui", StringComparison.OrdinalIgnoreCase)
             );
         return !enabled
-            || RunNetsh($"advfirewall firewall set rule name=\"{RuleName}\" new enable=no")
+            || RunNetsh(
+                $"advfirewall firewall set rule name=\"{RuleName}\" new enable=no",
+                deadline.Token
+            )
                 is not null;
     }
 }

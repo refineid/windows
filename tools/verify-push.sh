@@ -100,7 +100,7 @@ run_cargo_doc() {
 }
 
 if [ "$RUN_RUST" = "0" ]; then
-    run_lane "source checks (meta-only)" sh "$root/tools/run-source-checks.sh" --meta-only
+    run_lane "source checks (meta-only)" sh "$root/tools/run-source-checks.sh" --meta-only --diff-base "$base_rev" --diff-head "$head_rev"
 else
     if [ -n "$base_rev" ]; then
         run_lane "source checks" sh "$root/tools/run-source-checks.sh" --diff-base "$base_rev" --diff-head "$head_rev"
