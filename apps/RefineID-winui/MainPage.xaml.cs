@@ -264,7 +264,7 @@ internal sealed partial class MainPage : Page
             {
                 if (card.Travel is LocalTravelSource selected)
                 {
-                    await this.ShowTravelAsync(selected, card.Person).ConfigureAwait(true);
+                    await this.ShowTravelAsync(selected, holder: null).ConfigureAwait(true);
                 }
                 else
                 {
