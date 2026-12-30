@@ -92,8 +92,7 @@ internal sealed partial class TravelWindow
         this.Status.Visibility = Visibility.Collapsed;
         this.SetReading(true);
         this.TravelCan.Password = string.Empty;
-        this.TravelCan.Visibility = Visibility.Collapsed;
-        this.ReadButton.Visibility = Visibility.Collapsed;
+        this.CanPrompt.Visibility = Visibility.Collapsed;
         try
         {
             var fields = await Task.Run(() =>
@@ -120,8 +119,7 @@ internal sealed partial class TravelWindow
             }
             if (error.Code is "travel_pace" or "travel_can_required")
             {
-                this.TravelCan.Visibility = Visibility.Visible;
-                this.ReadButton.Visibility = Visibility.Visible;
+                this.CanPrompt.Visibility = Visibility.Visible;
                 _ = this.TravelCan.Focus(FocusState.Programmatic);
                 if (error.Code == "travel_can_required")
                 {
@@ -161,6 +159,14 @@ internal sealed partial class TravelWindow
             }
             this.localRead = null;
             this.SetReading(false);
+            if (
+                this.active
+                && this.CanPrompt.Visibility == Visibility.Visible
+                && this.Status.Visibility == Visibility.Visible
+            )
+            {
+                this.Place(expanded: false);
+            }
         }
     }
 }

@@ -76,6 +76,7 @@ internal sealed partial class TravelWindow : Window
         this.Activated += this.OnActivation;
         this.Surface.Loaded += this.Open;
         this.Place(expanded: this.source is PhoneTravelSource);
+        this.CanPrompt.Visibility = Visibility.Collapsed;
         this.Activate();
         return this.closed.Task;
     }
@@ -86,7 +87,10 @@ internal sealed partial class TravelWindow : Window
         var area = DisplayArea.GetFromWindowId(parent.Id, DisplayAreaFallback.Nearest).WorkArea;
         double scale = this.window.Content.XamlRoot.RasterizationScale;
         int width = Math.Min(area.Width, (int)Math.Ceiling(420 * scale));
-        int height = Math.Min(area.Height, (int)Math.Ceiling((expanded ? 554 : 238) * scale));
+        int height = Math.Min(
+            area.Height,
+            expanded ? (int)Math.Ceiling(554 * scale) : this.PromptHeight(width, scale)
+        );
         int x = Math.Clamp(
             parent.Position.X + (parent.Size.Width - width) / 2,
             area.X,
@@ -98,6 +102,17 @@ internal sealed partial class TravelWindow : Window
             area.Y + area.Height - height
         );
         this.AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+    }
+
+    private int PromptHeight(int width, double scale)
+    {
+        var outer = this.AppWindow.Size;
+        var client = this.AppWindow.ClientSize;
+        double available = Math.Max(0, width - (outer.Width - client.Width)) / scale;
+        this.Surface.Measure(new Windows.Foundation.Size(available, double.PositiveInfinity));
+        return (int)Math.Ceiling(this.Surface.DesiredSize.Height * scale)
+            + outer.Height
+            - client.Height;
     }
 
     private async void Open(object sender, RoutedEventArgs args)

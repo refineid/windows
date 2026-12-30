@@ -16,28 +16,29 @@
             HorizontalScrollMode="Disabled"
             HorizontalScrollBarVisibility="Disabled"
             VerticalScrollBarVisibility="Auto"
-            Padding="24,16,24,20"
+            VerticalAlignment="Center"
+            Padding="24,16"
         >
             <StackPanel MaxWidth="420" Spacing="12">
-                <PasswordBox
-                    x:Name="TravelCan"
-                    x:Uid="TravelCan"
-                    AutomationProperties.AutomationId="TravelCan"
-                    MaxLength="6"
-                    InputScope="NumericPin"
-                    PasswordChanged="TravelCan_Changed"
-                    KeyDown="TravelCan_KeyDown"
-                    Visibility="Collapsed"
-                />
-                <Button
-                    x:Name="ReadButton"
-                    AutomationProperties.AutomationId="TravelRead"
-                    Style="{StaticResource AccentButtonStyle}"
-                    HorizontalAlignment="Stretch"
-                    Click="ReadLocal"
-                    IsEnabled="False"
-                    Visibility="Collapsed"
-                />
+                <StackPanel x:Name="CanPrompt" Spacing="12">
+                    <PasswordBox
+                        x:Name="TravelCan"
+                        x:Uid="TravelCan"
+                        AutomationProperties.AutomationId="TravelCan"
+                        MaxLength="6"
+                        InputScope="NumericPin"
+                        PasswordChanged="TravelCan_Changed"
+                        KeyDown="TravelCan_KeyDown"
+                    />
+                    <Button
+                        x:Name="ReadButton"
+                        AutomationProperties.AutomationId="TravelRead"
+                        Style="{StaticResource AccentButtonStyle}"
+                        HorizontalAlignment="Stretch"
+                        Click="ReadLocal"
+                        IsEnabled="False"
+                    />
+                </StackPanel>
                 <StackPanel x:Name="Media" Spacing="4" Visibility="Collapsed">
                     <Button
                         x:Name="PortraitButton"
