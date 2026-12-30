@@ -90,7 +90,8 @@ mod windows_reading {
         let encoded = provider
             .open(&name, KeyUse::Discovery)
             .ok()?
-            .property(NCRYPT_CERTIFICATE_PROPERTY)?;
+            .property(NCRYPT_CERTIFICATE_PROPERTY)
+            .ok()?;
         if !is_fineid_entry(KSP, FINEID_AUTHENTICATION_CONTAINER, &encoded) {
             return None;
         }
@@ -140,7 +141,7 @@ mod windows_reading {
             Ok(Self(key))
         }
 
-        fn property(&self, property: windows_sys::core::PCWSTR) -> Option<Vec<u8>> {
+        fn property(&self, property: windows_sys::core::PCWSTR) -> Result<Vec<u8>, KeyOpenError> {
             let mut size = 0u32;
             // SAFETY: a size query on the open key with no output buffer.
             let status = unsafe {
@@ -154,13 +155,15 @@ mod windows_reading {
                 )
             };
             if status != S_OK {
-                return None;
+                return Err(KeyOpenError::Native(status));
             }
             if size == 0 {
-                return None;
+                return Err(KeyOpenError::Unavailable);
             }
             let mut value = Vec::new();
-            value.try_reserve_exact(size as usize).ok()?;
+            value
+                .try_reserve_exact(size as usize)
+                .map_err(|_| KeyOpenError::Unavailable)?;
             value.resize(size as usize, 0u8);
             // SAFETY: `value` holds `size` bytes.
             let status = unsafe {
@@ -174,12 +177,12 @@ mod windows_reading {
                 )
             };
             if status != S_OK {
-                return None;
+                return Err(KeyOpenError::Native(status));
             }
             if size as usize != value.len() {
-                return None;
+                return Err(KeyOpenError::Unavailable);
             }
-            Some(value)
+            Ok(value)
         }
     }
 
@@ -340,22 +343,25 @@ mod windows_reading {
             let name = qualified_container(reader, container);
             let verified = |purpose| {
                 let key = provider.open(&name, purpose)?;
-                let actual = key
-                    .property(NCRYPT_READER_PROPERTY)
-                    .ok_or(KeyOpenError::Unavailable)?;
-                let certificate = key
-                    .property(NCRYPT_CERTIFICATE_PROPERTY)
-                    .ok_or(KeyOpenError::Unavailable)?;
-                if !matches_reader(&actual, reader)
-                    || leaf(&certificate).as_ref() != Some(expected)
-                    || !source.events_unchanged(&PcscBackend).unwrap_or(false)
+                let actual = key.property(NCRYPT_READER_PROPERTY)?;
+                let certificate = key.property(NCRYPT_CERTIFICATE_PROPERTY)?;
+                if !matches_reader(&actual, reader) || leaf(&certificate).as_ref() != Some(expected)
                 {
                     return Err(KeyOpenError::Changed);
                 }
                 Ok(key)
             };
+            // Closing the discovery key can itself change reader state.
+            // Check both sides of the interactive open, even on provider error.
+            let ensure_current = || match source.events_unchanged(&PcscBackend) {
+                Ok(true) => Ok(()),
+                _ => Err(KeyOpenError::Changed),
+            };
             drop(verified(KeyUse::Discovery)?);
-            let key = verified(KeyUse::Authentication)?;
+            ensure_current()?;
+            let opened = verified(KeyUse::Authentication);
+            ensure_current()?;
+            let key = opened?;
             Ok(Self {
                 key,
                 _provider: provider,
