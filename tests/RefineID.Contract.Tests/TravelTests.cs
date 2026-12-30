@@ -9,6 +9,49 @@ using Xunit;
 
 public sealed class TravelTests
 {
+    [Fact]
+    public void Local_travel_uses_the_selected_slot_even_when_the_reader_counter_is_zero()
+    {
+        var card = JsonSerializer
+            .Deserialize(
+                """
+                {"ok":true,"data":{"reader":"Selected","serial":"SAMPLE","travel_events":0}}
+                """,
+                LocalCardJsonContext.Default.NativeEnvelopeLocalCardSnapshot
+            )!
+            .Data!;
+        var source = Assert.IsType<LocalTravelSource>(card.Travel);
+        Assert.Equal("Selected", source.Reader);
+        Assert.Equal(card.Serial, source.Serial);
+        Assert.Equal(0U, source.Events);
+    }
+
+    [Theory]
+    [InlineData(null, false, false, "activated", "SAMPLE")]
+    [InlineData(1, true, false, "activated", "SAMPLE")]
+    [InlineData(1, false, true, "activated", "SAMPLE")]
+    [InlineData(1, false, false, "unactivated", "SAMPLE")]
+    [InlineData(1, false, false, "activated", "")]
+    public void Local_travel_requires_a_bound_citizen_card(
+        int? generation,
+        bool organization,
+        bool estonian,
+        string state,
+        string serial
+    )
+    {
+        var card = new LocalCardSnapshot
+        {
+            Reader = "Selected",
+            Serial = serial,
+            ActivationState = state,
+            TravelEvents = (uint?)generation,
+            OrganizationCard = organization,
+            EstonianCard = estonian,
+        };
+        Assert.Null(card.Travel);
+    }
+
     private const string Document = """
         "document_type":"TD3","issuing_country":"UTO","document_number":"SAMPLE"
         """;

@@ -119,6 +119,7 @@ struct PinRequirementFlagsDto {
 
 #[derive(Serialize)]
 struct CardSnapshotDto {
+    travel_events: Option<u32>,
     reader: String,
     serial: String,
     person: String,
@@ -189,6 +190,7 @@ impl From<CardSnapshot> for CardSnapshotDto {
         let pin2_requires_change_before_signing = snapshot.pin2_requires_change_before_signing();
         let retry_limit = snapshot.numbering.pin_retry_limit();
         Self {
+            travel_events: refineid_card_manager_core::travel::contact_events(&snapshot),
             reader: snapshot.reader,
             serial: snapshot.serial.as_str().to_owned(),
             person: snapshot.person,
@@ -244,6 +246,7 @@ impl From<ContactlessSnapshot> for CardSnapshotDto {
             PinReferenceScheme::Citizen => "FINEID contactless".to_owned(),
         };
         Self {
+            travel_events: refineid_card_manager_core::travel::contactless_events(&snapshot),
             reader: snapshot.reader.clone(),
             serial: snapshot.serial.as_str().to_owned(),
             person: snapshot.person.clone(),
@@ -351,7 +354,7 @@ pub unsafe extern "C" fn refineid_settings_string_free(json: *mut c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_settings_present_readers() -> *mut c_char {
     reply_json(|| {
-        service::present_readers()
+        refineid_windows_credential_store::routing::inventory_result(service::present_readers())
             .map(|readers| ReaderList { readers })
             .map_err(|error| ApiFailure::new("reader_enumeration_failed", error.to_string()))
     })
@@ -807,11 +810,19 @@ pub unsafe extern "C" fn refineid_settings_inspect(
         // bytes. copy_utf8 validates the pointer, bound, and UTF-8 before the
         // value leaves this FFI frame.
         let reader = unsafe { copy_utf8(reader, reader_length, MAX_READER_NAME_BYTES, "reader") }?;
+        let before = refineid_card_manager_core::travel::event_count(&reader);
         let filter = service::reader_filter(reader);
-        match service::inspect(Some(&filter)) {
-            Ok(snapshot) => Ok(CardSnapshotDto::from(snapshot)),
-            Err(contact_error) => inspect_over_contactless(&filter, &contact_error),
+        let snapshot = match service::inspect(Some(&filter)) {
+            Ok(snapshot) => CardSnapshotDto::from(snapshot),
+            Err(contact_error) => inspect_over_contactless(&filter, &contact_error)?,
+        };
+        if snapshot.travel_events.is_some() && before != snapshot.travel_events {
+            return Err(ApiFailure::new(
+                "card_inspection_failed",
+                "Card changed during inspection.",
+            ));
         }
+        Ok(snapshot)
     })
 }
 

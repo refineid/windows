@@ -13,6 +13,15 @@
         MinWidth="360"
     >
         <StackPanel MinWidth="260" MaxWidth="420" Spacing="8">
+            <PasswordBox
+                x:Name="TravelCan"
+                x:Uid="TravelCan"
+                AutomationProperties.AutomationId="TravelCan"
+                MaxLength="6"
+                InputScope="NumericPin"
+                PasswordChanged="TravelCan_Changed"
+                Visibility="Collapsed"
+            />
             <StackPanel x:Name="Media" Spacing="4" Visibility="Collapsed">
                 <Button
                     x:Name="PortraitButton"

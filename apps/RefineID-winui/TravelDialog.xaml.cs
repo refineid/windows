@@ -11,16 +11,14 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
-// The sheet owns one scanner observation. Discard its result on dismissal,
-// loss of app activity or a change to the phone's authenticated report.
+// Discard the result on dismissal, loss of app activity or a source change.
 internal sealed partial class TravelDialog : ContentDialog
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
     private readonly Window window;
-    private readonly ulong handle;
-    private readonly ulong ticket;
+    private readonly TravelSource source;
     private readonly DispatcherQueueTimer timer;
     private TravelDisclosure? details;
     private bool active;
@@ -28,8 +26,7 @@ internal sealed partial class TravelDialog : ContentDialog
 
     internal TravelDialog(
         Window window,
-        ulong handle,
-        ulong ticket,
+        TravelSource source,
         string? holder,
         TimeSpan poll,
         Action<string> exportError
@@ -38,11 +35,19 @@ internal sealed partial class TravelDialog : ContentDialog
         this.InitializeComponent();
         this.window = window;
         this.exportError = exportError;
-        this.handle = handle;
-        this.ticket = ticket;
+        this.source = source;
         this.timer = this.DispatcherQueue.CreateTimer();
         this.timer.Interval = poll;
-        this.timer.Tick += (_, _) => this.CheckScanner();
+        this.timer.Tick += this.PollSource;
+        if (source is LocalTravelSource)
+        {
+            this.Title = Strings.Get("LocalTravelTitle");
+            this.TravelCan.Visibility = Visibility.Visible;
+            this.PrimaryButtonText = Strings.Get("TravelRead");
+            this.IsPrimaryButtonEnabled = false;
+            this.DefaultButton = ContentDialogButton.Primary;
+            this.PrimaryButtonClick += this.ReadLocal;
+        }
         if (holder is not null)
         {
             this.Holder.Text = holder;
@@ -59,7 +64,14 @@ internal sealed partial class TravelDialog : ContentDialog
             this.window.Activated += this.Activated;
             this.window.Closed += this.OnWindowClosed;
             this.timer.Start();
-            await this.ReadAsync(TravelPart.Details).ConfigureAwait(true);
+            if (this.source is LocalTravelSource)
+            {
+                _ = this.TravelCan.Focus(FocusState.Programmatic);
+            }
+            else
+            {
+                await this.ReadAsync(TravelPart.Details).ConfigureAwait(true);
+            }
         };
         this.Closing += (_, _) => this.Clear();
     }
@@ -86,9 +98,11 @@ internal sealed partial class TravelDialog : ContentDialog
         this.window.Activated -= this.Activated;
         this.window.Closed -= this.OnWindowClosed;
         this.timer.Stop();
-        if (this.reading)
+        this.localRead?.Cancel();
+        this.TravelCan.Password = string.Empty;
+        if (this.reading && this.source is PhoneTravelSource phone)
         {
-            NativeRappService.CancelTravel(this.handle, this.ticket);
+            NativeRappService.CancelTravel(phone.Handle, phone.Ticket);
         }
         this.details = null;
         this.Holder.Text = string.Empty;
@@ -103,10 +117,14 @@ internal sealed partial class TravelDialog : ContentDialog
         {
             return false;
         }
+        if (this.source is not PhoneTravelSource phone)
+        {
+            return true;
+        }
         try
         {
-            var scanner = NativeRappService.PollPairing(this.handle).Scanner;
-            if (scanner?.Ticket == this.ticket)
+            var scanner = NativeRappService.PollPairing(phone.Handle).Scanner;
+            if (scanner?.Ticket == phone.Ticket)
             {
                 if (this.reading && scanner.Progress is byte progress)
                 {
@@ -135,7 +153,12 @@ internal sealed partial class TravelDialog : ContentDialog
 
     private async Task ReadAsync(TravelPart part)
     {
-        if (this.reading || this.encoding is not null || !this.CheckScanner())
+        if (
+            this.source is not PhoneTravelSource phone
+            || this.reading
+            || this.encoding is not null
+            || !this.CheckScanner()
+        )
         {
             return;
         }
@@ -145,7 +168,7 @@ internal sealed partial class TravelDialog : ContentDialog
         {
             using var result = new TravelPixels();
             var disclosure = await Task.Run(() =>
-                    NativeRappService.ReadTravel(this.handle, this.ticket, part, result)
+                    NativeRappService.ReadTravel(phone.Handle, phone.Ticket, part, result)
                 )
                 .ConfigureAwait(true);
             if (!this.CheckScanner())

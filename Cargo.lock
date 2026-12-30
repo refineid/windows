@@ -717,6 +717,7 @@ dependencies = [
  "refineid-cms",
  "refineid-dev-errors",
  "refineid-digest",
+ "refineid-emrtd",
  "refineid-pace",
  "refineid-pcsc",
  "refineid-pkcs15",
@@ -1000,8 +1001,11 @@ dependencies = [
  "getrandom",
  "hayro-jpeg2000",
  "hex",
+ "refineid-card-manager-core",
  "refineid-cms",
  "refineid-dev-errors",
+ "refineid-emrtd",
+ "refineid-pace",
  "refineid-rapp",
  "refineid-rapp-ble",
  "refineid-rapp-core",
@@ -1093,6 +1097,7 @@ name = "refineid-windows-credential-store"
 version = "26.12.30"
 dependencies = [
  "base64ct",
+ "pcsc",
  "refineid-atr",
  "refineid-card-ops",
  "refineid-cms",

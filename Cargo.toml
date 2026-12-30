@@ -48,6 +48,7 @@ refineid-card-ops = { path = "core/crates/card-ops" }
 refineid-cms = { path = "core/crates/cms" }
 refineid-digest = { path = "core/crates/digest" }
 refineid-doc-sign = { path = "core/crates/doc-sign" }
+refineid-emrtd = { path = "core/crates/emrtd" }
 refineid-pace = { path = "core/crates/pace" }
 refineid-pcsc = { path = "core/crates/pcsc" }
 refineid-pkcs11 = { path = "core/crates/pkcs11", default-features = false }

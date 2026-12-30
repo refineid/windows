@@ -91,7 +91,7 @@ internal sealed partial class TravelDialog
         {
             using var png = new InMemoryRandomAccessStream();
             await EncodeAsync(bitmap, png, lifetime.Token).ConfigureAwait(true);
-            if (!this.CheckScanner())
+            if (!await this.CheckSourceAsync().ConfigureAwait(true))
             {
                 return;
             }

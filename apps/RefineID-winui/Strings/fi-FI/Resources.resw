@@ -195,6 +195,21 @@
   <data name="ReadTravelDocument" xml:space="preserve">
     <value>Lue matkustusasiakirja</value>
   </data>
+  <data name="LocalTravelTitle" xml:space="preserve">
+    <value>Matkustajatiedot</value>
+  </data>
+  <data name="TravelCan.Header" xml:space="preserve">
+    <value>Kortin pääsykoodi (CAN)</value>
+  </data>
+  <data name="TravelRead" xml:space="preserve">
+    <value>Lue</value>
+  </data>
+  <data name="TravelCanError" xml:space="preserve">
+    <value>Tarkista kortin pääsykoodi (CAN).</value>
+  </data>
+  <data name="TravelUseNfc" xml:space="preserve">
+    <value>Kokeile lähilukijaa (NFC).</value>
+  </data>
   <data name="TravelDialog.Title" xml:space="preserve">
     <value>Matkustusasiakirja</value>
   </data>

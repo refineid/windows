@@ -195,6 +195,21 @@
   <data name="ReadTravelDocument" xml:space="preserve">
     <value>Read travel document</value>
   </data>
+  <data name="LocalTravelTitle" xml:space="preserve">
+    <value>Travel details</value>
+  </data>
+  <data name="TravelCan.Header" xml:space="preserve">
+    <value>Card access number (CAN)</value>
+  </data>
+  <data name="TravelRead" xml:space="preserve">
+    <value>Read</value>
+  </data>
+  <data name="TravelCanError" xml:space="preserve">
+    <value>Check the card access number (CAN).</value>
+  </data>
+  <data name="TravelUseNfc" xml:space="preserve">
+    <value>Try an NFC reader.</value>
+  </data>
   <data name="TravelDialog.Title" xml:space="preserve">
     <value>Travel document</value>
   </data>

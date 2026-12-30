@@ -258,6 +258,27 @@ Repeat with a muted or unactivated card. It suppresses the phone even
 when it has no usable authentication certificate. An empty reader and
 Windows Hello for Business alone leave the phone available.
 
+### Local reader availability
+
+A missing PC/SC service can also mean the PC has no smart-card hardware.
+On that specific error the desktop and watcher require an idle installer
+and a successful, empty Plug and Play smart-card reader class inventory
+before reporting an empty slot set. A device, failed query, installer
+transition or other PC/SC error suspends the remote route.
+
+### Local identity card travel details (W-UCA-52)
+
+The foreground Read action covers the fields and both images. Only a
+recognized citizen card can open this local CAN entry. The PC/SC event
+counter binds the field to a slot. The operation checks the live profile
+before PACE and the selected chip serial on the same protected channel
+before selecting eMRTD. Only Finnish TD1 data checked against EF.SOD can
+reach the view. This checks data group integrity, not the issuer's trust
+chain. The CAN is neither saved by this action nor sent to a phone.
+Cancellation, removal or loss of focus discards the result. The public
+card inspection never starts PACE for travel. The protected transaction
+ends with a reset to close its secure channel.
+
 ### Foreground travel document (W-R-29)
 
 The name and icon start a read bound to the selected identity on a live

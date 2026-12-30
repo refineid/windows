@@ -8,6 +8,22 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
+// A dialog owns exactly one source. A local read cannot use a phone ticket.
+internal abstract class TravelSource;
+
+internal sealed class PhoneTravelSource(ulong handle, ulong ticket) : TravelSource
+{
+    internal ulong Handle { get; } = handle;
+    internal ulong Ticket { get; } = ticket;
+}
+
+internal sealed class LocalTravelSource(string reader, string serial, uint events) : TravelSource
+{
+    internal string Reader { get; } = reader;
+    internal string Serial { get; } = serial;
+    internal uint Events { get; } = events;
+}
+
 // A new ticket is issued for each uninterrupted scanner observation.
 internal sealed class TravelScanner : IJsonOnDeserialized
 {

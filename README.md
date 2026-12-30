@@ -419,6 +419,14 @@ can also supply that address.
 PIN1 authenticates, PIN2 signs. A website never needs your card PIN.
 See the [Windows acceptance checks](doc/windows-release-checks.md#scs).
 
+## Local identity card travel details
+
+Select the name or icon of a Finnish citizen card in a Windows reader.
+Enter the printed CAN in **Travel details** and choose **Read**. The app
+reads the fields, portrait and available handwritten signature in one
+protected session. Copy or save an image from its menu. Changing cards
+or leaving the window clears the view. The key button opens PIN management.
+
 ## Remote authorization (RAPP)
 
 `crates/refineid-rapp-core` implements the requester role of the Remote

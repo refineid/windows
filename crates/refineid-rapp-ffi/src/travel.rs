@@ -6,6 +6,7 @@
 //! can resume a scan. Only the synchronous caller receives the answer.
 
 mod image;
+mod local;
 
 use std::ffi::c_char;
 use std::sync::atomic::{AtomicU64, Ordering};

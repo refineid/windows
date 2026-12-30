@@ -262,7 +262,14 @@ internal sealed partial class MainPage : Page
         {
             if (this.localCard is LocalCardSnapshot card)
             {
-                this.OpenCardPage(card, PreferredTaskFor(card));
+                if (card.Travel is LocalTravelSource selected)
+                {
+                    await this.ShowTravelAsync(selected, card.Person).ConfigureAwait(true);
+                }
+                else
+                {
+                    this.OpenCardPage(card, PreferredTaskFor(card));
+                }
                 return;
             }
 
@@ -274,7 +281,11 @@ internal sealed partial class MainPage : Page
 
             if (this.remoteIdentity is { Scanner: ulong ticket } remote)
             {
-                await this.ShowTravelAsync(remote, ticket).ConfigureAwait(true);
+                await this.ShowTravelAsync(
+                        new PhoneTravelSource(remote.Handle, ticket),
+                        remote.Card == DisplayedCard.Unavailable ? null : remote.DisplayName
+                    )
+                    .ConfigureAwait(true);
                 return;
             }
 
@@ -511,7 +522,7 @@ internal sealed partial class MainPage : Page
         }
     }
 
-    private async Task ShowTravelAsync(RemoteIdentity reader, ulong ticket)
+    private async Task ShowTravelAsync(TravelSource source, string? holder)
     {
         if (
             this.modalDialogOpen
@@ -525,11 +536,9 @@ internal sealed partial class MainPage : Page
         this.modalDialogOpen = true;
         try
         {
-            string? holder = reader.Card == DisplayedCard.Unavailable ? null : reader.DisplayName;
             var dialog = new TravelDialog(
                 window,
-                reader.Handle,
-                ticket,
+                source,
                 holder,
                 PollInterval,
                 this.ShowStatusError
@@ -547,7 +556,15 @@ internal sealed partial class MainPage : Page
         finally
         {
             this.modalDialogOpen = false;
-            this.RefreshRemoteCard();
+            if (source is LocalTravelSource)
+            {
+                this.inspectedReaders = null;
+                await this.CheckLocalCardAsync().ConfigureAwait(true);
+            }
+            else
+            {
+                this.RefreshRemoteCard();
+            }
         }
     }
 
@@ -2155,7 +2172,7 @@ internal sealed partial class MainPage : Page
             this.SetIdentityDisplay(
                 displayLabel,
                 LookupBrush("TextFillColorPrimaryBrush"),
-                interactive: card.LooksUnactivated
+                interactive: card.LooksUnactivated || card.Travel is not null
             );
             this.ForgetIdentityButton.Visibility = Visibility.Collapsed;
         }
@@ -2198,7 +2215,8 @@ internal sealed partial class MainPage : Page
         }
 
         string? hint =
-            !hasLocalReader && this.remoteIdentity?.Scanner is not null
+            this.localCard?.Travel is not null
+            || (!hasLocalReader && this.remoteIdentity?.Scanner is not null)
                 ? Strings.Get("ReadTravelDocument")
                 : null;
         ToolTipService.SetToolTip(this.IdentityActionButton, hint);
