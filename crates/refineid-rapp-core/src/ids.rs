@@ -21,7 +21,7 @@ fn secure_random<const N: usize>() -> Result<[u8; N], RandomUnavailable> {
 
 /// A random 32-byte liveness challenge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Challenge(pub [u8; 32]);
+pub struct Challenge(pub [u8; refineid_rapp::LIVENESS_CHALLENGE_SIZE]);
 
 impl Challenge {
     /// Creates a fresh random challenge.
@@ -34,7 +34,7 @@ impl Challenge {
 
     /// Public bytes of the challenge.
     #[must_use]
-    pub const fn as_bytes(&self) -> &[u8; 32] {
+    pub const fn as_bytes(&self) -> &[u8; refineid_rapp::LIVENESS_CHALLENGE_SIZE] {
         &self.0
     }
 }

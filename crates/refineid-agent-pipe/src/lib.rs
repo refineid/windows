@@ -138,7 +138,7 @@ pub fn program_label_within(image: &Path, trusted_roots: &[String]) -> Option<St
 }
 
 /// The separators a Windows path accepts.
-const PATH_SEPARATORS: [char; 2] = ['\\', '/'];
+const PATH_SEPARATORS: &[char] = &['\\', '/'];
 
 /// The case-folded components of `path`, or `None` when one climbs (`..`).
 fn path_components(path: &str) -> Option<Vec<String>> {
@@ -418,7 +418,7 @@ mod tests {
 
     #[test]
     fn the_removed_origin_variables_change_nothing() {
-        const VARIABLES: [&str; 2] = ["REFINEID_RP_ORIGIN", "REFINEID_ORIGIN"];
+        const VARIABLES: &[&str] = &["REFINEID_RP_ORIGIN", "REFINEID_ORIGIN"];
         const THIS_TEST: &str = "tests::the_removed_origin_variables_change_nothing";
         const PLANTED: &str = "https://planted.example";
         if std::env::var_os(VARIABLES[0]).is_some() {
@@ -430,7 +430,7 @@ mod tests {
         let mut child =
             std::process::Command::new(std::env::current_exe().expect("the test binary's path"));
         child.args(["--exact", THIS_TEST]);
-        for variable in VARIABLES {
+        for &variable in VARIABLES {
             child.env(variable, PLANTED);
         }
         assert!(child.status().expect("the test binary runs").success());

@@ -97,7 +97,7 @@ impl CardIdentifier {
         if historical.is_empty() {
             return None;
         }
-        let mut text = String::with_capacity(historical.len() * 2);
+        let mut text = String::new();
         for byte in historical.as_bytes() {
             // Writing into a String cannot fail.
             let _ = write!(text, "{byte:02x}");

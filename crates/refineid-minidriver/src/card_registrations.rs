@@ -43,7 +43,7 @@ const MODULE_VALUE_UNITS: usize = 260;
 /// Bytes in one UTF-16 unit.
 const UNIT_BYTES: usize = size_of::<u16>();
 /// Both registry views: a 32-bit tool writes the redirected one.
-const VIEWS: [REG_SAM_FLAGS; 2] = [KEY_WOW64_64KEY, KEY_WOW64_32KEY];
+const VIEWS: &[REG_SAM_FLAGS] = &[KEY_WOW64_64KEY, KEY_WOW64_32KEY];
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(core::iter::once(0)).collect()
@@ -180,7 +180,7 @@ fn remove_in_view(view: REG_SAM_FLAGS) -> Result<(), WIN32_ERROR> {
 /// nothing else.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "system" fn RefineIdRemoveCardRegistrations(_hInstall: u32) -> u32 {
-    for view in VIEWS {
+    for &view in VIEWS {
         if let Err(status) = remove_in_view(view) {
             refineid_dev_errors::report!(
                 CardModule,

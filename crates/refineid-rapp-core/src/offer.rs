@@ -40,15 +40,13 @@ const CODE_SYMBOL_MASK: u8 = 0x1f;
 /// Returns `None` for input that is not a pairing code.
 #[must_use]
 pub fn normalize_pairing_code(input: &str) -> Option<String> {
+    const VERTICAL_TAB: char = '\u{0B}';
     let mut code = String::with_capacity(PAIRING_CODE_LENGTH);
     for character in input.chars() {
         if !character.is_ascii() {
             return None;
         }
-        if matches!(
-            character,
-            ' ' | '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | '-'
-        ) {
+        if character.is_ascii_whitespace() || matches!(character, VERTICAL_TAB | '-') {
             continue;
         }
         let upper = character.to_ascii_uppercase();
@@ -136,12 +134,13 @@ mod tests {
         assert_eq!(normalize_pairing_code("7KX4MU"), None);
         assert_eq!(normalize_pairing_code("7KX4M"), None);
         assert_eq!(normalize_pairing_code("7KX4M99"), None);
-        assert_eq!(normalize_pairing_code("7KX4M\u{FF19}"), None);
+        assert_eq!(normalize_pairing_code("7KX4M９"), None);
     }
 
     fn offer_for(transports: &[TransportProfile]) -> PairingOffer {
+        const TEST_OFFER_BYTE: u8 = 7;
         PairingOffer::create(
-            refineid_rapp::OfferId::from_array([7; refineid_rapp::OFFER_ID_SIZE]),
+            refineid_rapp::OfferId::from_array([TEST_OFFER_BYTE; refineid_rapp::OFFER_ID_SIZE]),
             vec![refineid_rapp::ProfileName::CardStatus],
             transports,
         )

@@ -41,6 +41,9 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// The full path of this DLL, as CNG must load it.
 fn module_path() -> Option<Vec<u16>> {
+    // GetModuleFileNameW (Win32): a full buffer indicates truncation.
+    // Use the extended-length path limit including the terminator.
+    const MAX_PATH_UNITS: usize = 32_768;
     let mut module: HMODULE = core::ptr::null_mut();
     // SAFETY: the address of a function in this module identifies it;
     // the refcount flag keeps the lookup from pinning the DLL.
@@ -54,13 +57,14 @@ fn module_path() -> Option<Vec<u16>> {
     if found == 0 || module.is_null() {
         return None;
     }
-    let mut path = vec![0u16; 1024];
-    // SAFETY: `path` holds the number of units passed.
-    let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), 1024) };
-    if length == 0 || length as usize >= path.len() {
+    let mut path = vec![0u16; MAX_PATH_UNITS];
+    let capacity = u32::try_from(path.len()).ok()?;
+    // SAFETY: capacity is the allocated count of UTF-16 units.
+    let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), capacity) };
+    if length == 0 || length >= capacity {
         return None;
     }
-    path.truncate(length as usize + 1);
+    path.truncate(usize::try_from(length).ok()? + 1);
     Some(path)
 }
 

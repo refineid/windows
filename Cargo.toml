@@ -31,6 +31,7 @@ repository = "https://github.com/refineid/windows"
 
 
 [workspace.dependencies]
+der = { version = "0.8.3", default-features = false }
 refineid-agent-pipe = { path = "crates/refineid-agent-pipe", version = "26" }
 refineid-card-manager-core = { path = "crates/refineid-card-manager-core", version = "26" }
 refineid-dev-errors = { path = "crates/refineid-dev-errors", version = "26" }

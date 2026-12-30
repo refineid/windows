@@ -97,6 +97,7 @@ pub fn build(
     cabinet_name: &str,
     members: &[Member<'_>],
 ) -> Result<PathBuf, CabinetError> {
+    const DIAGNOSTIC_LINES: usize = 6;
     std::fs::create_dir_all(directory).map_err(CabinetError::Io)?;
 
     let mut directives = String::from(".OPTION EXPLICIT\n");
@@ -139,7 +140,12 @@ pub fn build(
     if !output.status.success() {
         let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
         text.push_str(&String::from_utf8_lossy(&output.stderr));
-        let tail: String = text.lines().rev().take(6).collect::<Vec<_>>().join("; ");
+        let tail: String = text
+            .lines()
+            .rev()
+            .take(DIAGNOSTIC_LINES)
+            .collect::<Vec<_>>()
+            .join("; ");
         return Err(CabinetError::MakeCab {
             status: output.status.code(),
             output: tail,

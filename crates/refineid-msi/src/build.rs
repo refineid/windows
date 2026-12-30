@@ -321,7 +321,7 @@ struct CustomActionRow<'a> {
 /// immediately preceded by its rollback action, which a first installation
 /// records.
 fn custom_action_rows<'a>(actions: &[CustomAction<'a>]) -> Vec<CustomActionRow<'a>> {
-    let mut rows = Vec::with_capacity(actions.len() * 2);
+    let mut rows = Vec::new();
     let mut next_install = schema::INSTALL_ACTION_SEQUENCE;
     let mut next_uninstall = schema::UNINSTALL_ACTION_SEQUENCE;
     for action in actions {
@@ -469,7 +469,7 @@ fn encode_registry(data: RegistryData<'_>) -> String {
     match data {
         RegistryData::Text(text) => text.to_owned(),
         RegistryData::Binary(bytes) => {
-            let mut encoded = String::with_capacity(2 + bytes.len() * 2);
+            let mut encoded = String::new();
             encoded.push_str("#x");
             for byte in bytes {
                 // Writing into a String cannot fail.
@@ -494,6 +494,9 @@ fn registry_identifier(index: usize) -> String {
 /// is a single known file, so a deterministic truncation is sufficient and
 /// avoids carrying a collision table for names that do not exist.
 fn short_name(name: &str) -> String {
+    const EXTENSION_LIMIT: usize = 3;
+    // DOS 8.3 file names in the MSI File table.
+    const STEM_LIMIT: usize = 8;
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     let squeeze = |text: &str, limit: usize| -> String {
         text.chars()
@@ -502,8 +505,8 @@ fn short_name(name: &str) -> String {
             .collect::<String>()
             .to_uppercase()
     };
-    let stem = squeeze(stem, 8);
-    let extension = squeeze(extension, 3);
+    let stem = squeeze(stem, STEM_LIMIT);
+    let extension = squeeze(extension, EXTENSION_LIMIT);
     if extension.is_empty() {
         stem
     } else {
@@ -561,6 +564,21 @@ fn sequence_rows(
 /// Returns an error if the description is not installable, the payload
 /// cannot be read, the cabinet cannot be built, or any database write fails.
 pub fn build(package: &Package<'_>, output: &Path, scratch: &Path) -> Result<(), BuildError> {
+    const READ_ONLY_RECOMMENDED: i32 = 2;
+    const COMPRESSED_SOURCE: i32 = 2;
+    const INSTALLER_5: i32 = 500;
+    const PID_DOC_SECURITY: u32 = 19;
+    const PID_APPNAME: u32 = 18;
+    const PID_WORDCOUNT: u32 = 15;
+    const PID_PAGECOUNT: u32 = 14;
+    const PID_REVNUMBER: u32 = 9;
+    const PID_TEMPLATE: u32 = 7;
+    const PID_COMMENTS: u32 = 6;
+    const PID_KEYWORDS: u32 = 5;
+    const PID_AUTHOR: u32 = 4;
+    const PID_SUBJECT: u32 = 3;
+    // Windows Installer SDK, Summary Information Stream property IDs (propidl.h).
+    const PID_TITLE: u32 = 2;
     if package.registry.is_empty() {
         return Err(BuildError::Invalid(
             "the package must register at least one card, or nothing binds the module".to_owned(),
@@ -635,21 +653,31 @@ pub fn build(package: &Package<'_>, output: &Path, scratch: &Path) -> Result<(),
     write_sequences(&database)?;
 
     let package_code_text = package_code.to_string();
+
     database.write_summary_information(&[
-        (2, SummaryValue::Text("Installation Database")),
-        (3, SummaryValue::Text(package.product_name)),
-        (4, SummaryValue::Text(package.manufacturer)),
-        (5, SummaryValue::Text("Installer,MSI,Smart Card,Minidriver")),
-        (6, SummaryValue::Text(package.description)),
-        (7, SummaryValue::Text(package.architecture.template())),
-        (9, SummaryValue::Text(&package_code_text)),
+        (PID_TITLE, SummaryValue::Text("Installation Database")),
+        (PID_SUBJECT, SummaryValue::Text(package.product_name)),
+        (PID_AUTHOR, SummaryValue::Text(package.manufacturer)),
+        (
+            PID_KEYWORDS,
+            SummaryValue::Text("Installer,MSI,Smart Card,Minidriver"),
+        ),
+        (PID_COMMENTS, SummaryValue::Text(package.description)),
+        (
+            PID_TEMPLATE,
+            SummaryValue::Text(package.architecture.template()),
+        ),
+        (PID_REVNUMBER, SummaryValue::Text(&package_code_text)),
         // Windows Installer 5.0, which every supported Windows provides.
-        (14, SummaryValue::Integer(500)),
+        (PID_PAGECOUNT, SummaryValue::Integer(INSTALLER_5)),
         // The payload is compressed inside the package.
-        (15, SummaryValue::Integer(2)),
-        (18, SummaryValue::Text("refineid-msi")),
+        (PID_WORDCOUNT, SummaryValue::Integer(COMPRESSED_SOURCE)),
+        (PID_APPNAME, SummaryValue::Text("refineid-msi")),
         // Read-only recommended.
-        (19, SummaryValue::Integer(2)),
+        (
+            PID_DOC_SECURITY,
+            SummaryValue::Integer(READ_ONLY_RECOMMENDED),
+        ),
     ])?;
 
     database.commit()?;
@@ -1221,7 +1249,9 @@ struct UpgradeRow<'a> {
 /// code, so a package never removes itself; ICE61 warns that the maximum is
 /// not below the product version. The detect-only row starts strictly above
 /// the version, so a downgrade is found but nothing is removed.
-const fn upgrade_rows(version: &str) -> [UpgradeRow<'_>; 2] {
+const UPGRADE_RULES: usize = 2; // Remove older packages and detect newer ones.
+
+const fn upgrade_rows(version: &str) -> [UpgradeRow<'_>; UPGRADE_RULES] {
     [
         UpgradeRow {
             version_min: LOWEST_VERSION,
@@ -1332,6 +1362,7 @@ mod tests {
 
     #[test]
     fn an_install_action_is_preceded_by_its_rollback_action() {
+        const AFTER_ROLLBACK: i32 = 2;
         let rows = custom_action_rows(ACTIONS);
         assert_eq!(
             rows,
@@ -1348,7 +1379,7 @@ mod tests {
                     kind: schema::CUSTOM_ACTION_INSTALLED_DLL_DEFERRED,
                     entry_point: "DoRegister",
                     condition: INSTALL_CONDITION,
-                    sequence: schema::INSTALL_ACTION_SEQUENCE + 2,
+                    sequence: schema::INSTALL_ACTION_SEQUENCE + AFTER_ROLLBACK,
                 },
                 CustomActionRow {
                     action: "Unregister".to_owned(),
@@ -1526,13 +1557,14 @@ mod tests {
 
     #[test]
     fn stray_files_in_one_folder_share_its_directory_row() {
-        let (folders, removals) = stray_rows(&["RefineID\\a.txt", "RefineID\\b.txt"]);
+        let files = ["RefineID\\a.txt", "RefineID\\b.txt"];
+        let (folders, removals) = stray_rows(&files);
         assert_eq!(folders.len(), 1);
-        assert_eq!(removals.len(), 3);
+        assert_eq!(removals.len(), files.len() + folders.len());
         assert!(
             removals
                 .iter()
-                .take(2)
+                .take(files.len())
                 .all(|row| row.directory == folders[0].directory)
         );
     }
@@ -1575,7 +1607,8 @@ mod tests {
 
     #[test]
     fn binary_registry_data_uses_the_hexadecimal_prefix() {
-        let encoded = encode_registry(RegistryData::Binary(&[0x3b, 0x7f, 0x00, 0xff]));
+        const REGISTRY_BYTES: &[u8] = &[0x3b, 0x7f, 0x00, 0xff];
+        let encoded = encode_registry(RegistryData::Binary(REGISTRY_BYTES));
         assert_eq!(encoded, "#x3b7f00ff");
     }
 
@@ -1592,9 +1625,11 @@ mod tests {
 
     #[test]
     fn parses_the_canonical_four_component_form() {
+        const SAMPLE_DATE: (u8, u8, u8) = (26, 8, 7);
+        const SAMPLE_TIME: u16 = 1533;
         let version = Version::parse("26.8.7.1533").expect("parses");
-        assert_eq!(version.stamp().date(), (26, 8, 7));
-        assert_eq!(version.stamp().time_of_day(), 1533);
+        assert_eq!(version.stamp().date(), SAMPLE_DATE);
+        assert_eq!(version.stamp().time_of_day(), SAMPLE_TIME);
         assert_eq!(version.to_string(), "26.8.7.1533");
         assert_eq!(
             Version::parse("26.8.7.0905").expect("parses").to_string(),
@@ -1627,11 +1662,12 @@ mod tests {
 
     #[test]
     fn the_projection_folds_the_day_and_the_slot_of_the_day() {
+        const FIRST_SLOT: u16 = 18_000;
         // 19:44 is minute 1184 of the day, slot 822 of 1000.
         let version = Version::parse("26.10.18.1944").expect("parses");
         assert_eq!(version.product_version().to_string(), "26.10.18822");
         let midnight = Version::parse("26.10.18.0").expect("parses");
-        assert_eq!(midnight.product_version().build, 18_000);
+        assert_eq!(midnight.product_version().build, FIRST_SLOT);
     }
 
     #[test]
@@ -1645,10 +1681,11 @@ mod tests {
 
     #[test]
     fn the_projection_stays_inside_the_installer_limit() {
+        const LAST_SLOT: u16 = 31_999;
         // The largest value the fold can produce: day 31 at 23:59, slot
         // 999. Windows Installer caps the build field at 65535.
         let latest = Version::parse("99.12.31.2359").expect("parses");
-        assert_eq!(latest.product_version().build, 31_999);
+        assert_eq!(latest.product_version().build, LAST_SLOT);
     }
 
     #[test]
@@ -1669,31 +1706,34 @@ mod tests {
             .iter()
             .map(|text| Version::parse(text).expect("parses").product_version())
             .collect();
-        for pair in projected.windows(2) {
-            assert!(
-                pair[0] < pair[1],
-                "{:?} must precede {:?}",
-                pair[0],
-                pair[1]
-            );
+        for (earlier, later) in projected.iter().zip(projected.iter().skip(1)) {
+            assert!(earlier < later, "{earlier:?} must precede {later:?}");
         }
     }
 
     #[test]
     fn builds_two_minutes_apart_get_distinct_versions() {
+        const HHMM_PLACE: u32 = 100;
+        const DISTINCT_MINUTES: u32 = 2;
         // A slot is 1.44 minutes: two minutes always cross a slot boundary,
         // while adjacent minutes may share one.
         let at = |minute: u32| {
-            Version::parse(&format!("26.8.7.{}", (minute / 60) * 100 + minute % 60))
-                .expect("parses")
-                .product_version()
+            Version::parse(&format!(
+                "26.8.7.{}",
+                (minute / super::MINUTES_PER_HOUR) * HHMM_PLACE + minute % super::MINUTES_PER_HOUR
+            ))
+            .expect("parses")
+            .product_version()
         };
         for minute in 0..MINUTES_PER_DAY {
             if minute + 1 < MINUTES_PER_DAY {
                 assert!(at(minute) <= at(minute + 1), "minute {minute} is ordered");
             }
-            if minute + 2 < MINUTES_PER_DAY {
-                assert!(at(minute) < at(minute + 2), "minute {minute} is two apart");
+            if minute + DISTINCT_MINUTES < MINUTES_PER_DAY {
+                assert!(
+                    at(minute) < at(minute + DISTINCT_MINUTES),
+                    "minute {minute} is two apart"
+                );
             }
         }
         assert_eq!(at(0), at(1), "adjacent minutes may share a slot");

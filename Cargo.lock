@@ -839,6 +839,7 @@ dependencies = [
 name = "refineid-minidriver"
 version = "26.12.30"
 dependencies = [
+ "der",
  "getrandom",
  "refineid-agent-pipe",
  "refineid-apdu",

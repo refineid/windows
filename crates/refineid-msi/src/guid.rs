@@ -15,9 +15,21 @@ use core::fmt;
 
 use sha1::{Digest as _, Sha1};
 
+// RFC 9562 §4 and §5.5, standard UUID text and version-five bit layout.
+const GROUP_BYTES: &[usize] = &[4, 2, 2, 2, 6];
+const GUID_BYTES: usize = size_of::<u128>();
+const HEX_PAIR: usize = 2;
+const HEX_RADIX: u32 = 16;
+const VERSION_OCTET: usize = 6;
+const VARIANT_OCTET: usize = 8;
+const VERSION_MASK: u8 = 0xF0;
+const VERSION_FIVE: u8 = 0x50;
+const VARIANT_MASK: u8 = 0xC0;
+const RFC_VARIANT: u8 = 0x80;
+
 /// A 128-bit identifier in Windows Installer's braced, uppercase form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Guid([u8; 16]);
+pub struct Guid([u8; GUID_BYTES]);
 
 /// A GUID could not be parsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,22 +51,27 @@ impl Guid {
     /// Returns an error if the text is not 32 hexadecimal digits grouped
     /// 8-4-4-4-12 by hyphens.
     pub fn parse(text: &str) -> Result<Self, GuidParseError> {
-        let trimmed = text.trim().trim_start_matches('{').trim_end_matches('}');
-        let groups: Vec<&str> = trimmed.split('-').collect();
-        if groups.len() != 5
-            || [8, 4, 4, 4, 12]
-                .iter()
-                .zip(&groups)
-                .any(|(width, group)| group.len() != *width)
-        {
-            return Err(GuidParseError);
+        let text = text.trim();
+        let bare = match text.strip_prefix('{') {
+            Some(inner) => inner.strip_suffix('}').ok_or(GuidParseError)?,
+            None => text,
+        };
+        let mut bytes = [0_u8; GUID_BYTES];
+        let mut output = bytes.iter_mut();
+        let mut groups = bare.split('-');
+        for width in GROUP_BYTES {
+            let group = groups.next().ok_or(GuidParseError)?;
+            if group.len() != width * HEX_PAIR || !group.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(GuidParseError);
+            }
+            for pair in group.as_bytes().as_chunks::<HEX_PAIR>().0 {
+                let hex = str::from_utf8(pair).map_err(|_| GuidParseError)?;
+                *output.next().ok_or(GuidParseError)? =
+                    u8::from_str_radix(hex, HEX_RADIX).map_err(|_| GuidParseError)?;
+            }
         }
-
-        let mut bytes = [0_u8; 16];
-        let digits: String = groups.concat();
-        for (index, byte) in bytes.iter_mut().enumerate() {
-            let pair = digits.get(index * 2..index * 2 + 2).ok_or(GuidParseError)?;
-            *byte = u8::from_str_radix(pair, 16).map_err(|_| GuidParseError)?;
+        if groups.next().is_some() {
+            return Err(GuidParseError);
         }
         Ok(Self(bytes))
     }
@@ -70,38 +87,27 @@ impl Guid {
         hasher.update(name.as_bytes());
         let digest = hasher.finalize();
 
-        let mut bytes = [0_u8; 16];
-        bytes.copy_from_slice(&digest[..16]);
-        bytes[6] = (bytes[6] & 0x0f) | 0x50;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        let mut bytes = [0_u8; GUID_BYTES];
+        bytes.copy_from_slice(&digest[..GUID_BYTES]);
+        bytes[VERSION_OCTET] = (bytes[VERSION_OCTET] & !VERSION_MASK) | VERSION_FIVE;
+        bytes[VARIANT_OCTET] = (bytes[VARIANT_OCTET] & !VARIANT_MASK) | RFC_VARIANT;
         Self(bytes)
     }
 }
 
 impl fmt::Display for Guid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let b = &self.0;
-        write!(
-            f,
-            "{{{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-\
-             {:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
-            b[0],
-            b[1],
-            b[2],
-            b[3],
-            b[4],
-            b[5],
-            b[6],
-            b[7],
-            b[8],
-            b[9],
-            b[10],
-            b[11],
-            b[12],
-            b[13],
-            b[14],
-            b[15]
-        )
+        f.write_str("{")?;
+        let mut bytes = self.0.iter();
+        for (index, width) in GROUP_BYTES.iter().enumerate() {
+            if index != 0 {
+                f.write_str("-")?;
+            }
+            for byte in bytes.by_ref().take(*width) {
+                write!(f, "{byte:02X}")?;
+            }
+        }
+        f.write_str("}")
     }
 }
 
@@ -150,10 +156,23 @@ mod tests {
         let text = derived.to_string();
         // Version 5 in the first nibble of the third group, RFC variant in
         // the first nibble of the fourth.
-        assert_eq!(&text[15..16], "5", "{text}");
-        assert!(
-            ['8', '9', 'A', 'B'].contains(&text.as_bytes()[20].into()),
-            "{text}"
-        );
+        let [_, _, version, variant, _]: [&str; super::GROUP_BYTES.len()] = text
+            .split('-')
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("UUID groups");
+        assert!(version.starts_with('5'), "{text}");
+        assert!(variant.starts_with(['8', '9', 'A', 'B']), "{text}");
+    }
+
+    #[test]
+    fn rejects_unpaired_or_repeated_braces() {
+        for bad in [
+            "{00000000-0000-0000-0000-000000000000",
+            "{{00000000-0000-0000-0000-000000000000}}",
+            "00000000-0000-0000-0000-000000000000}",
+        ] {
+            assert!(Guid::parse(bad).is_err());
+        }
     }
 }

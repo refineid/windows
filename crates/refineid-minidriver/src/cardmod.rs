@@ -80,7 +80,7 @@ impl Guid {
         /// Total length of `{8-4-4-4-12}` incl. braces and dashes.
         const GUID_STR_LEN: usize = 38;
         /// Byte offsets of the four `-` separators.
-        const DASH_AT: [usize; 4] = [9, 14, 19, 24];
+        const DASH_AT: &[usize] = &[9, 14, 19, 24];
         if s.len() != GUID_STR_LEN {
             return Err(GuidFormatError);
         }
@@ -139,6 +139,10 @@ pub(crate) enum KeyAlgorithm {
     Ec(EcCurve),
 }
 
+// IEEE P1363 signatures contain the two fixed-width scalars r and s.
+const ECDSA_COMPONENTS: usize = 2;
+const OCTET_BITS: usize = u8::BITS as usize;
+
 impl KeyAlgorithm {
     /// Reported key size in bits. For EC this is the field-prime bit
     /// length from [`EcCurve::bits`] (256 / 384; 0 for an
@@ -155,8 +159,8 @@ impl KeyAlgorithm {
     /// (twice the field bytes) for ECDSA.
     pub(crate) fn signature_len(self) -> usize {
         match self {
-            Self::Rsa { bits } => usize::from(bits) / 8,
-            Self::Ec(curve) => (curve.bits() / 8) * 2,
+            Self::Rsa { bits } => usize::from(bits).div_ceil(OCTET_BITS),
+            Self::Ec(curve) => curve.bits().div_ceil(OCTET_BITS) * ECDSA_COMPONENTS,
         }
     }
 }
@@ -854,7 +858,10 @@ impl CardModel {
 /// begin with the DER sequence tag, so the raw length is checked before any
 /// DER decoding; other lengths are accepted only as DER.
 pub(crate) fn remote_ecdsa_to_p1363(signature: &[u8], field_bytes: usize) -> Option<Vec<u8>> {
-    if signature.len() == field_bytes * 2 {
+    if field_bytes == 0 {
+        return None;
+    }
+    if signature.len() == field_bytes.checked_mul(ECDSA_COMPONENTS)? {
         Some(signature.to_vec())
     } else {
         ecdsa_der_to_p1363(signature, field_bytes)
@@ -868,89 +875,31 @@ pub(crate) fn remote_ecdsa_to_p1363(signature: &[u8], field_bytes: usize) -> Opt
 /// Returns `None` if the input is malformed, integer values are zero, or an integer
 /// magnitude exceeds `field_bytes`.
 pub(crate) fn ecdsa_der_to_p1363(der: &[u8], field_bytes: usize) -> Option<Vec<u8>> {
-    if field_bytes == 0 || der.is_empty() || der[0] != 0x30 {
-        return None;
-    }
-
-    let mut idx = 1;
-    let seq_len = parse_der_len(der, &mut idx)?;
-    if idx + seq_len != der.len() {
-        return None;
-    }
-
-    if idx >= der.len() || der[idx] != 0x02 {
-        return None;
-    }
-    idx += 1;
-    let r_len = parse_der_len(der, &mut idx)?;
-    if idx + r_len > der.len() {
-        return None;
-    }
-    let r_raw = &der[idx..idx + r_len];
-    idx += r_len;
-
-    if idx >= der.len() || der[idx] != 0x02 {
-        return None;
-    }
-    idx += 1;
-    let s_len = parse_der_len(der, &mut idx)?;
-    if idx + s_len != der.len() {
-        return None;
-    }
-    let s_raw = &der[idx..idx + s_len];
-
-    let mut r_slice = r_raw;
-    while r_slice.len() > 1 && r_slice[0] == 0 {
-        r_slice = &r_slice[1..];
-    }
-    if r_slice.is_empty() || (r_slice.len() == 1 && r_slice[0] == 0) || r_slice.len() > field_bytes
-    {
-        return None;
-    }
-
-    let mut s_slice = s_raw;
-    while s_slice.len() > 1 && s_slice[0] == 0 {
-        s_slice = &s_slice[1..];
-    }
-    if s_slice.is_empty() || (s_slice.len() == 1 && s_slice[0] == 0) || s_slice.len() > field_bytes
-    {
-        return None;
-    }
-
-    let mut out = vec![0u8; field_bytes * 2];
-    let r_start = field_bytes - r_slice.len();
-    out[r_start..field_bytes].copy_from_slice(r_slice);
-    let s_start = (field_bytes * 2) - s_slice.len();
-    out[s_start..field_bytes * 2].copy_from_slice(s_slice);
-
-    Some(out)
-}
-
-fn parse_der_len(der: &[u8], idx: &mut usize) -> Option<usize> {
-    if *idx >= der.len() {
-        return None;
-    }
-    let first = der[*idx];
-    *idx += 1;
-    if first < 0x80 {
-        Some(first as usize)
-    } else if first == 0x81 {
-        if *idx >= der.len() {
+    // ITU-T X.690: the DER reader checks canonical lengths, sign and
+    // minimal INTEGER encodings, including complete consumption at both levels.
+    use der::{Reader as _, SliceReader, asn1::UintRef};
+    let mut reader = SliceReader::new(der).ok()?;
+    let scalars = reader
+        .sequence(|seq| {
+            Ok::<_, der::Error>([seq.decode::<UintRef<'_>>()?, seq.decode::<UintRef<'_>>()?])
+        })
+        .ok()?;
+    reader.finish().ok()?;
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(field_bytes.checked_mul(ECDSA_COMPONENTS)?)
+        .ok()?;
+    for scalar in scalars {
+        let bytes = scalar.as_bytes();
+        if bytes.iter().all(|byte| *byte == 0) {
             return None;
         }
-        let len = der[*idx] as usize;
-        *idx += 1;
-        Some(len)
-    } else if first == 0x82 {
-        if *idx + 1 >= der.len() {
-            return None;
-        }
-        let len = ((der[*idx] as usize) << 8) | (der[*idx + 1] as usize);
-        *idx += 2;
-        Some(len)
-    } else {
-        None
+        raw.extend(std::iter::repeat_n(
+            0,
+            field_bytes.checked_sub(bytes.len())?,
+        ));
+        raw.extend_from_slice(bytes);
     }
+    Some(raw)
 }
 
 impl CONTAINER_MAP_RECORD {
@@ -1343,12 +1292,21 @@ mod tests {
         );
     }
 
+    const P384_BITS: u16 = 384;
+    const P384_SCALAR: usize = 48;
+    const P384_RAW: usize = 96;
+    const CARD_SLOTS: usize = 2;
+
     #[test]
     fn qualified_signature_container_routes_to_pin2() {
         let cert = fixture_certificate();
-        let container =
-            qualified_signature_container(cert.clone(), KeyAlgorithm::Rsa { bits: 3072 })
-                .expect("valid descriptor");
+        let container = qualified_signature_container(
+            cert.clone(),
+            KeyAlgorithm::Rsa {
+                bits: RSA_3072_BITS,
+            },
+        )
+        .expect("valid descriptor");
 
         assert_eq!(container.index, 1);
         assert_eq!(container.pin_id, PIN_ID_QUALIFIED_SIG);
@@ -1358,7 +1316,7 @@ mod tests {
         assert!(container.allow_pss);
         assert!(!container.allow_decrypt);
         assert_eq!(container.cmap_flags & CONTAINER_MAP_DEFAULT_CONTAINER, 0);
-        assert_eq!(container.reported_sig_bits, 3072);
+        assert_eq!(container.reported_sig_bits, RSA_3072_BITS);
         assert_eq!(container.reported_keyex_bits, 0);
     }
 
@@ -1375,9 +1333,9 @@ mod tests {
         assert!(container.allow_sign);
         assert!(!container.allow_decrypt);
         assert!(!container.allow_pss);
-        assert_eq!(container.reported_sig_bits, 384);
+        assert_eq!(container.reported_sig_bits, P384_BITS);
         assert_eq!(container.reported_keyex_bits, 0);
-        assert_eq!(container.key_alg.signature_len(), 96);
+        assert_eq!(container.key_alg.signature_len(), P384_RAW);
     }
 
     #[test]
@@ -1417,15 +1375,19 @@ mod tests {
 
     #[test]
     fn stale_empty_cache_record_does_not_hide_physical_container() {
-        let container =
-            qualified_signature_container(fixture_certificate(), KeyAlgorithm::Rsa { bits: 3072 })
-                .expect("valid descriptor");
+        let container = qualified_signature_container(
+            fixture_certificate(),
+            KeyAlgorithm::Rsa {
+                bits: RSA_3072_BITS,
+            },
+        )
+        .expect("valid descriptor");
         let mut model = CardCapabilityModel {
             observation: None,
             pending: None,
             card_id: CardId::of_authentication_certificate(b"fixture"),
             containers: vec![container],
-            cached_records: vec![CONTAINER_MAP_RECORD::empty(); 2],
+            cached_records: vec![CONTAINER_MAP_RECORD::empty(); CARD_SLOTS],
         };
 
         model.apply_records_to_containers();
@@ -1433,101 +1395,88 @@ mod tests {
         assert!(model.containers[0].is_visible());
         let records = model.published_records();
         assert_ne!(records[1].bFlags & CONTAINER_MAP_VALID_CONTAINER, 0);
-        assert_eq!(records[1].wSigKeySizeBits, 3072);
+        assert_eq!(records[1].wSigKeySizeBits, RSA_3072_BITS);
     }
 
     #[test]
     fn raw_signature_starting_with_the_der_tag_stays_raw() {
-        let mut raw = vec![0x30u8];
-        raw.extend(vec![0x5au8; 95]);
-        assert_eq!(remote_ecdsa_to_p1363(&raw, 48), Some(raw));
-    }
-
-    #[test]
-    fn non_raw_length_is_read_as_der() {
-        let r_raw = vec![0x33u8; 47];
-        let s_raw = vec![0x44u8; 48];
-        let mut der = vec![0x30u8, 99, 0x02, 47];
-        der.extend_from_slice(&r_raw);
-        der.extend_from_slice(&[0x02, 48]);
-        der.extend_from_slice(&s_raw);
-        let p1363 = remote_ecdsa_to_p1363(&der, 48).expect("valid DER");
-        assert_eq!(p1363.len(), 96);
-        assert_eq!(&p1363[48..], &s_raw);
-        assert_eq!(remote_ecdsa_to_p1363(&[0x01, 0x02], 48), None);
-    }
-
-    #[test]
-    fn ecdsa_der_to_p1363_converts_der_to_raw() {
-        // r = 48 bytes with MSB set (0x80..), requiring 0x00 DER prefix -> 49 bytes in DER
-        let mut r_raw = vec![0x80u8];
-        r_raw.extend(vec![0x11u8; 47]);
-        // s = 48 bytes with MSB unset (0x70..), no prefix -> 48 bytes in DER
-        let mut s_raw = vec![0x70u8];
-        s_raw.extend(vec![0x22u8; 47]);
-
-        let mut der = vec![0x30u8, 101]; // outer len = 2 + 49 + 2 + 48 = 101
-        der.push(0x02);
-        der.push(49);
-        der.push(0x00);
-        der.extend_from_slice(&r_raw);
-        der.push(0x02);
-        der.push(48);
-        der.extend_from_slice(&s_raw);
-
-        let p1363 = ecdsa_der_to_p1363(&der, 48).expect("valid conversion");
-        assert_eq!(p1363.len(), 96);
-        assert_eq!(&p1363[..48], &r_raw);
-        assert_eq!(&p1363[48..], &s_raw);
-    }
-
-    #[test]
-    fn ecdsa_der_to_p1363_pads_short_integers() {
-        // r = 47 bytes (high byte was 0)
-        let r_raw = vec![0x33u8; 47];
-        let s_raw = vec![0x44u8; 48];
-
-        let mut der = vec![0x30u8, 99]; // 2 + 47 + 2 + 48 = 99
-        der.push(0x02);
-        der.push(47);
-        der.extend_from_slice(&r_raw);
-        der.push(0x02);
-        der.push(48);
-        der.extend_from_slice(&s_raw);
-
-        let p1363 = ecdsa_der_to_p1363(&der, 48).expect("valid conversion");
-        assert_eq!(p1363.len(), 96);
-        assert_eq!(p1363[0], 0x00);
-        assert_eq!(&p1363[1..48], &r_raw);
-        assert_eq!(&p1363[48..], &s_raw);
-    }
-
-    #[test]
-    fn ecdsa_der_to_p1363_rejects_malformed_input() {
-        // Empty
-        assert!(ecdsa_der_to_p1363(&[], 48).is_none());
-        // Wrong tag
-        assert!(
-            ecdsa_der_to_p1363(&[0x02, 0x04, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01], 48).is_none()
+        const SEQUENCE: u8 = 0x30;
+        let mut raw = [b'Z'; P384_RAW];
+        raw[0] = SEQUENCE;
+        assert_eq!(
+            remote_ecdsa_to_p1363(&raw, P384_SCALAR).as_deref(),
+            Some(raw.as_slice())
         );
-        // Truncated
-        assert!(ecdsa_der_to_p1363(&[0x30, 0x10, 0x02, 0x01, 0x01], 48).is_none());
-        // Field bytes 0
-        assert!(ecdsa_der_to_p1363(&[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01], 0).is_none());
-        // Zero value
-        assert!(
-            ecdsa_der_to_p1363(&[0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x01], 48).is_none()
+        assert!(remote_ecdsa_to_p1363(&[], 0).is_none());
+    }
+
+    // ITU-T X.690 §§8.1 and 8.3. Short-form lengths, two INTEGERs.
+    fn encoded_scalars(r: &[u8], s: &[u8]) -> Vec<u8> {
+        const SEQUENCE: u8 = 0x30;
+        const INTEGER: u8 = 0x02;
+        let mut content = Vec::new();
+        for scalar in [r, s] {
+            content.push(INTEGER);
+            content.push(u8::try_from(scalar.len()).expect("fixture integer length"));
+            content.extend_from_slice(scalar);
+        }
+        let mut der = vec![
+            SEQUENCE,
+            u8::try_from(content.len()).expect("fixture sequence length"),
+        ];
+        der.extend_from_slice(&content);
+        der
+    }
+
+    #[test]
+    fn short_unsigned_scalars_are_left_padded() {
+        const R: [u8; P384_SCALAR - 1] = [0x33; P384_SCALAR - 1];
+        const S: [u8; P384_SCALAR] = [0x44; P384_SCALAR];
+        let encoded = encoded_scalars(&R, &S);
+        let expected = [&[0][..], &R, &S].concat();
+        assert_eq!(
+            remote_ecdsa_to_p1363(&encoded, P384_SCALAR),
+            Some(expected.clone())
         );
-        // Oversized integer (> field_bytes)
-        let mut r_too_big = vec![0x01u8];
-        r_too_big.extend(vec![0x11u8; 48]);
-        let mut der = vec![0x30u8, 102];
-        der.push(0x02);
-        der.push(49);
-        der.extend_from_slice(&r_too_big);
-        der.push(0x02);
-        der.push(48);
-        der.extend(vec![0x22u8; 48]);
-        assert!(ecdsa_der_to_p1363(&der, 48).is_none());
+        assert_eq!(ecdsa_der_to_p1363(&encoded, P384_SCALAR), Some(expected));
+    }
+
+    #[test]
+    fn removes_only_a_required_sign_octet() {
+        const R: [u8; P384_SCALAR] = [0x80; P384_SCALAR];
+        const S: [u8; P384_SCALAR] = [0x70; P384_SCALAR];
+        let positive_r = [&[0][..], &R].concat();
+        let encoded = encoded_scalars(&positive_r, &S);
+        assert_eq!(
+            ecdsa_der_to_p1363(&encoded, P384_SCALAR),
+            Some([R, S].concat())
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_incomplete_integer_pairs() {
+        const UNIT_PAIR: &[u8] = &[0x30, 6, 2, 1, 1, 2, 1, 1];
+        const WRONG_TAG: &[u8] = &[2, 6, 2, 1, 1, 2, 1, 1];
+        const TRUNCATED: &[u8] = &[0x30, 6, 2, 1, 1];
+        const ZERO_R: &[u8] = &[0x30, 6, 2, 1, 0, 2, 1, 1];
+        const NEGATIVE_S: &[u8] = &[0x30, 6, 2, 1, 1, 2, 1, 0x80];
+        const EXTRA_PAD: &[u8] = &[0x30, 7, 2, 2, 0, 1, 2, 1, 1];
+        const EXTRA_SCALAR: &[u8] = &[0x30, 9, 2, 1, 1, 2, 1, 1, 2, 1, 1];
+        const TOO_WIDE_FOR_ONE_OCTET: &[u8] = &[0x30, 7, 2, 2, 1, 1, 2, 1, 1];
+        for bad in [
+            &[][..],
+            WRONG_TAG,
+            TRUNCATED,
+            ZERO_R,
+            NEGATIVE_S,
+            EXTRA_PAD,
+            EXTRA_SCALAR,
+        ] {
+            assert!(ecdsa_der_to_p1363(bad, P384_SCALAR).is_none());
+            assert!(remote_ecdsa_to_p1363(bad, P384_SCALAR).is_none());
+        }
+        assert!(ecdsa_der_to_p1363(UNIT_PAIR, 0).is_none());
+        assert!(ecdsa_der_to_p1363(&[UNIT_PAIR, &[0]].concat(), P384_SCALAR).is_none());
+        assert!(ecdsa_der_to_p1363(TOO_WIDE_FOR_ONE_OCTET, 1).is_none());
     }
 }

@@ -77,6 +77,8 @@ pub struct Stamp {
 }
 
 /// UTC day length for Unix timestamps.
+const SECONDS_PER_MINUTE: u64 = 60;
+
 const SECONDS_PER_DAY: u64 = 86_400;
 /// Minutes in an hour.
 const MINUTES_PER_HOUR: u16 = 60;
@@ -173,16 +175,14 @@ impl Stamp {
     }
 
     fn from_unix_seconds(seconds: u64) -> Result<Self, StampError> {
-        let days =
-            i64::try_from(seconds / SECONDS_PER_DAY).map_err(|_| StampError::ClockOutOfRange)?;
-        let (year, month, day) = civil_from_days(days);
+        let (year, month, day) =
+            civil_from_days(seconds / SECONDS_PER_DAY).ok_or(StampError::ClockOutOfRange)?;
         let second_of_day = seconds % SECONDS_PER_DAY;
-        let minute_of_day = second_of_day / u64::from(MINUTES_PER_HOUR);
+        let minute_of_day = second_of_day / SECONDS_PER_MINUTE;
         Ok(Self {
-            year: u8::try_from(year - i64::from(YEAR_BASE))
-                .map_err(|_| StampError::ClockOutOfRange)?,
-            month: u8::try_from(month).map_err(|_| StampError::ClockOutOfRange)?,
-            day: u8::try_from(day).map_err(|_| StampError::ClockOutOfRange)?,
+            year,
+            month,
+            day,
             hour: u8::try_from(minute_of_day / u64::from(MINUTES_PER_HOUR))
                 .map_err(|_| StampError::ClockOutOfRange)?,
             minute: u8::try_from(minute_of_day % u64::from(MINUTES_PER_HOUR))
@@ -206,23 +206,21 @@ impl fmt::Display for Stamp {
     }
 }
 
-/// Proleptic Gregorian date of a day count since 1970-01-01.
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
+/// Walk only the representable years using the same month lengths as the parser.
+fn civil_from_days(days: u64) -> Option<(u8, u8, u8)> {
+    // UTC days from the Unix epoch to January 1 of YEAR_BASE.
+    const BASE_DAY: u64 = 10_957;
+    let mut remaining = days.checked_sub(BASE_DAY)?;
+    for year in 0..=u8::MAX {
+        for month in 1..=u8::try_from(MONTHS_PER_YEAR).ok()? {
+            let days = u64::from(days_in_month(year, month)?);
+            if remaining < days {
+                return Some((year, month, u8::try_from(remaining + 1).ok()?));
+            }
+            remaining -= days;
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -231,20 +229,23 @@ mod tests {
 
     #[test]
     fn unix_seconds_give_calver_components() {
+        const LEAP_DAY_2000: u64 = 951_782_400;
+        const OCTOBER_SAMPLE_2026: u64 = 1_791_672_678;
+        const LAST_SECOND_2099: u64 = 4_102_444_799;
         assert_eq!(
-            Stamp::from_unix_seconds(951_782_400)
+            Stamp::from_unix_seconds(LEAP_DAY_2000)
                 .expect("2000-02-29")
                 .to_string(),
             "0.2.29.0"
         );
         assert_eq!(
-            Stamp::from_unix_seconds(1_791_672_678)
+            Stamp::from_unix_seconds(OCTOBER_SAMPLE_2026)
                 .expect("2026-10-10")
                 .to_string(),
             "26.10.10.2251"
         );
         assert_eq!(
-            Stamp::from_unix_seconds(4_102_444_799)
+            Stamp::from_unix_seconds(LAST_SECOND_2099)
                 .expect("2099-12-31")
                 .to_string(),
             "99.12.31.2359"
@@ -261,18 +262,19 @@ mod tests {
 
     #[test]
     fn parse_accepts_four_components_with_a_time_of_day_only() {
-        let stamp = Stamp {
+        const LAST_MINUTE_HHMM: u16 = 2359;
+        const STAMP: Stamp = Stamp {
             year: 26,
             month: 10,
             day: 10,
             hour: 9,
             minute: 5,
         };
-        assert_eq!(Stamp::parse(" 26.10.10.905\n"), Some(stamp));
-        assert_eq!(Stamp::parse("26.10.10.0905"), Some(stamp));
+        assert_eq!(Stamp::parse(" 26.10.10.905\n"), Some(STAMP));
+        assert_eq!(Stamp::parse("26.10.10.0905"), Some(STAMP));
         assert_eq!(
             Stamp::parse("26.10.10.2359").map(|s| s.time_of_day()),
-            Some(2359)
+            Some(LAST_MINUTE_HHMM)
         );
         assert_eq!(Stamp::parse("26.10.10"), None);
         assert_eq!(Stamp::parse("26.10.10.905.1"), None);
@@ -295,12 +297,15 @@ mod tests {
 
     #[test]
     fn the_time_byte_counts_six_minute_steps() {
+        const NOON_STEP: u8 = 120;
+        const LAST_STEP: u8 = 239;
+        const LAST_MINUTE_INDEX: u16 = 1439;
         let midnight = Stamp::parse("26.10.18.0").expect("parses");
         let late = Stamp::parse("26.10.18.2359").expect("parses");
         let noon = Stamp::parse("26.10.18.1200").expect("parses");
         assert_eq!(midnight.time_byte(), 0);
-        assert_eq!(noon.time_byte(), 120);
-        assert_eq!(late.time_byte(), 239);
-        assert_eq!(late.minute_of_day(), 1439);
+        assert_eq!(noon.time_byte(), NOON_STEP);
+        assert_eq!(late.time_byte(), LAST_STEP);
+        assert_eq!(late.minute_of_day(), LAST_MINUTE_INDEX);
     }
 }

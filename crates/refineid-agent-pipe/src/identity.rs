@@ -224,7 +224,7 @@ impl Drop for Handle {
 
 fn token_user(token: &Handle) -> Result<UserSid, PipeError> {
     // `u64` storage keeps the buffer aligned for `TOKEN_USER`.
-    let mut buffer = [0u64; TOKEN_USER_BYTES / 8];
+    let mut buffer = [0u64; TOKEN_USER_BYTES.div_ceil(size_of::<u64>())];
     let mut needed = 0u32;
     let size = u32::try_from(size_of_val(&buffer)).map_err(|_| PipeError::Identity(0))?;
     // SAFETY: the buffer is `size` bytes and aligned for TOKEN_USER.
@@ -245,9 +245,17 @@ fn token_user(token: &Handle) -> Result<UserSid, PipeError> {
     // The SID must lie after the TOKEN_USER and inside the buffer before
     // anything reads it.
     let first = buffer.as_ptr() as usize + size_of::<TOKEN_USER>();
-    let end = buffer.as_ptr() as usize + TOKEN_USER_BYTES;
+    if needed > size || (needed as usize) < size_of::<TOKEN_USER>() {
+        return Err(PipeError::Identity(0));
+    }
+    let end = buffer.as_ptr() as usize + needed as usize;
     let address = sid as usize;
-    if sid.is_null() || address < first || address + MIN_SID_BYTES > end {
+    if sid.is_null()
+        || address < first
+        || address
+            .checked_add(MIN_SID_BYTES)
+            .is_none_or(|header_end| header_end > end)
+    {
         return Err(PipeError::Identity(0));
     }
     // SAFETY: at least a SID header lies inside the buffer, as checked.
