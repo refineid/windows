@@ -24,9 +24,14 @@ internal sealed partial class MainWindow : Window
     private static readonly SizeInt32 MinimumSize = new(560, 400);
 
     private const uint WindowMessageGetMinMaxInfo = 0x0024;
+    private const uint WindowMessageSessionChange = 0x02B1; // WM_WTSSESSION_CHANGE
+    private const uint NotifyForThisSession = 0; // NOTIFY_FOR_THIS_SESSION
     private const uint SubclassId = 1;
 
     private readonly SubclassProc subclassProc;
+
+    internal bool MonitorsSession { get; }
+    internal event Action? SessionChanged;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Point2D
@@ -76,6 +81,12 @@ internal sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForSystem();
 
+    [DllImport("wtsapi32.dll")]
+    private static extern bool WTSRegisterSessionNotification(IntPtr window, uint flags);
+
+    [DllImport("wtsapi32.dll")]
+    private static extern bool WTSUnRegisterSessionNotification(IntPtr window);
+
     public MainWindow()
     {
         this.InitializeComponent();
@@ -95,9 +106,14 @@ internal sealed partial class MainWindow : Window
         this.Activated += this.OnFirstActivated;
         this.subclassProc = new SubclassProc(this.WindowSubclassProc);
         IntPtr hWnd = WindowNative.GetWindowHandle(this);
-        if (hWnd != IntPtr.Zero)
+        if (
+            hWnd != IntPtr.Zero
+            && SetWindowSubclass(hWnd, this.subclassProc, SubclassId, UIntPtr.Zero)
+            && WTSRegisterSessionNotification(hWnd, NotifyForThisSession)
+        )
         {
-            SetWindowSubclass(hWnd, this.subclassProc, SubclassId, UIntPtr.Zero);
+            this.MonitorsSession = true;
+            this.Closed += (_, _) => WTSUnRegisterSessionNotification(hWnd);
         }
 
         this.RootFrame.Navigated += this.OnNavigated;
@@ -221,7 +237,11 @@ internal sealed partial class MainWindow : Window
         uint dwRefData
     )
     {
-        if (uMsg == WindowMessageGetMinMaxInfo && lParam != IntPtr.Zero)
+        if (uMsg == WindowMessageSessionChange)
+        {
+            this.SessionChanged?.Invoke();
+        }
+        else if (uMsg == WindowMessageGetMinMaxInfo && lParam != IntPtr.Zero)
         {
             double scale = WindowScale(hWnd);
             MinMaxInfo info = Marshal.PtrToStructure<MinMaxInfo>(lParam);

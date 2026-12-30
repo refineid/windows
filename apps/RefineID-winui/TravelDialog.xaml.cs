@@ -11,21 +11,24 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
-// Discard the result on dismissal, loss of app activity or a source change.
+// The selected card or scanner must remain available for the life of the view.
 internal sealed partial class TravelDialog : ContentDialog
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
-    private readonly Window window;
+    private readonly MainWindow window;
     private readonly TravelSource source;
     private readonly DispatcherQueueTimer timer;
     private TravelDisclosure? details;
     private bool active;
     private bool reading;
 
+    private bool KeepOpenOnDeactivation =>
+        this.source.CanStayOpenOnDeactivation(this.window.MonitorsSession);
+
     internal TravelDialog(
-        Window window,
+        MainWindow window,
         TravelSource source,
         string? holder,
         TimeSpan poll,
@@ -61,7 +64,11 @@ internal sealed partial class TravelDialog : ContentDialog
                 return;
             }
             this.active = true;
-            this.window.Activated += this.Activated;
+            this.window.SessionChanged += this.Dismiss;
+            if (!this.KeepOpenOnDeactivation)
+            {
+                this.window.Activated += this.Activated;
+            }
             this.window.Closed += this.OnWindowClosed;
             this.timer.Start();
             if (this.source is LocalTravelSource)
@@ -80,9 +87,14 @@ internal sealed partial class TravelDialog : ContentDialog
     {
         if (args.WindowActivationState == WindowActivationState.Deactivated)
         {
-            this.Clear();
-            this.Hide();
+            this.Dismiss();
         }
+    }
+
+    private void Dismiss()
+    {
+        this.Clear();
+        this.Hide();
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args) => this.Clear();
@@ -95,6 +107,7 @@ internal sealed partial class TravelDialog : ContentDialog
         }
         this.active = false;
         this.encoding?.Cancel();
+        this.window.SessionChanged -= this.Dismiss;
         this.window.Activated -= this.Activated;
         this.window.Closed -= this.OnWindowClosed;
         this.timer.Stop();
@@ -138,8 +151,7 @@ internal sealed partial class TravelDialog : ContentDialog
         {
             // A missing report ends the selection even if the same phone returns.
         }
-        this.Clear();
-        this.Hide();
+        this.Dismiss();
         return false;
     }
 

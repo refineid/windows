@@ -49,8 +49,7 @@ internal sealed partial class TravelDialog
         }
         if (this.active && !current)
         {
-            this.Clear();
-            this.Hide();
+            this.Dismiss();
         }
         return this.active && current;
     }
@@ -104,8 +103,7 @@ internal sealed partial class TravelDialog
         {
             if (error.Code == "travel_changed")
             {
-                this.Clear();
-                this.Hide();
+                this.Dismiss();
                 return;
             }
             if (error.Code == "travel_pace")

@@ -9,6 +9,17 @@ using Xunit;
 
 public sealed class TravelTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Only_a_session_monitored_local_card_can_survive_a_window_switch(bool monitored)
+    {
+        var local = new LocalTravelSource("Reader", "SAMPLE", 0);
+        var phone = new PhoneTravelSource(1, 1);
+        Assert.Equal(monitored, local.CanStayOpenOnDeactivation(monitored));
+        Assert.False(phone.CanStayOpenOnDeactivation(monitored));
+    }
+
     [Fact]
     public void Local_travel_uses_the_selected_slot_even_when_the_reader_counter_is_zero()
     {

@@ -424,8 +424,11 @@ See the [Windows acceptance checks](doc/windows-release-checks.md#scs).
 Select the name or icon of a Finnish citizen card in a Windows reader.
 Enter the printed CAN in **Travel details** and choose **Read**. The app
 reads the fields, portrait and available handwritten signature in one
-protected session. Copy or save an image from its menu. Changing cards
-or leaving the window clears the view. The key button opens PIN management.
+protected session. Copy or save an image from its menu. The view stays
+open when you switch windows or cancel Save As. Close it with **Close**
+or Esc. Removing the card, locking Windows or disconnecting the session
+clears the view. If Windows cannot report session changes, switching
+windows also clears it. The key button opens PIN management.
 
 ## Remote authorization (RAPP)
 

@@ -528,7 +528,7 @@ internal sealed partial class MainPage : Page
             this.modalDialogOpen
             || this.documentBusy
             || this.readingGeneration is not null
-            || App.MainWindow is not Window window
+            || App.MainWindow is not MainWindow window
         )
         {
             return;
