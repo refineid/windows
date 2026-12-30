@@ -444,14 +444,13 @@ phone and card independently before releasing an operation's result.
 
 ### Read a passport or identity card
 
-Open RefineID on the paired phone. For a passport without a login card,
-select **Scan with phone**. For a personal ID card, select the holder’s
-name or icon. Approve the requested fields on the phone and follow its
-reader prompts. Keep the same card available throughout the request.
+Keep RefineID open on the paired phone. For a passport, open the passport
+on the phone and select **Scan with phone** in Windows. For an eligible
+identity card, select the holder’s name or icon. Follow any reader prompts
+on the phone. Keep the document open and Windows in the foreground.
 
-**Photo** and **Signature** each request a separate read. The phone
-may include both in the initial approval for the same document while
-the card stays present and the session stays open.
+**Photo** and **Signature** request images separately. **Signature**
+appears only if the chip lists a handwritten signature.
 Windows shows an image only if its document type, issuing country and
 document number match the details on screen. Leaving the window clears
 the result. The phone checks the disclosed data against the chip's

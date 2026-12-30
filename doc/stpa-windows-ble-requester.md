@@ -263,13 +263,16 @@ Windows Hello for Business alone leave the phone available.
 The name and icon start a read bound to the selected identity on a live
 scanner observation. Losing the selected identity cannot turn the
 request into a standalone scan. A standalone passport cannot supply a
-login target. Selecting the action requests text.
-Each image request includes the three fields that identify the document.
-Only the phone may reuse explicit image consent under RAPP §9.4 for
-the same document, uninterrupted presence and live session. Windows
-compares the document fields before attaching
-an image. A change to the session, report, local route or pairing ends
-the selection. Cancellation closes an active scan without retrying it.
+login target. The initial text response reports whether EF.SOD lists
+the handwritten signature (DG7). It contains no images. Windows hides
+the signature action when DG7 is absent. Its presence does not authorize
+an image read.
+
+The phone authorizes each request under RAPP §9.4 using local access or
+the matching open document. Windows never receives access codes. Each
+image request includes the three document fields Windows checks before
+attaching an image. A change to the session, report, local route or
+pairing ends the selection. Cancellation closes an active scan without retrying it.
 
 Core checks the transfer and selected fields. Chip progress is independent
 of a complete answer. The Windows bridge bounds each image axis before
