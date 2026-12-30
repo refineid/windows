@@ -12,86 +12,95 @@
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="Escape" Invoked="Escape_Invoked" />
         </Grid.KeyboardAccelerators>
-    <ScrollViewer
-        HorizontalScrollMode="Disabled"
-        HorizontalScrollBarVisibility="Disabled"
-        VerticalScrollBarVisibility="Auto"
-        Padding="24,16,24,20"
-    >
-        <StackPanel MaxWidth="420" Spacing="12">
-            <PasswordBox
-                x:Name="TravelCan"
-                x:Uid="TravelCan"
-                AutomationProperties.AutomationId="TravelCan"
-                MaxLength="6"
-                InputScope="NumericPin"
-                PasswordChanged="TravelCan_Changed"
-                KeyDown="TravelCan_KeyDown"
-                Visibility="Collapsed"
-            />
-            <Button x:Name="ReadButton" AutomationProperties.AutomationId="TravelRead"
-                Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
-                Click="ReadLocal" IsEnabled="False" Visibility="Collapsed" />
-            <StackPanel x:Name="Media" Spacing="4" Visibility="Collapsed">
-                <Button
-                    x:Name="PortraitButton"
-                    x:Uid="PortraitButton"
-                    HorizontalAlignment="Center"
-                    AutomationProperties.AutomationId="ReadPortrait"
-                    Click="Media_Click"
+        <ScrollViewer
+            HorizontalScrollMode="Disabled"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto"
+            Padding="24,16,24,20"
+        >
+            <StackPanel MaxWidth="420" Spacing="12">
+                <PasswordBox
+                    x:Name="TravelCan"
+                    x:Uid="TravelCan"
+                    AutomationProperties.AutomationId="TravelCan"
+                    MaxLength="6"
+                    InputScope="NumericPin"
+                    PasswordChanged="TravelCan_Changed"
+                    KeyDown="TravelCan_KeyDown"
+                    Visibility="Collapsed"
                 />
                 <Button
-                    x:Name="SignatureButton"
-                    x:Uid="SignatureButton"
-                    HorizontalAlignment="Center"
-                    AutomationProperties.AutomationId="ReadHandwriting"
-                    Click="Media_Click"
+                    x:Name="ReadButton"
+                    AutomationProperties.AutomationId="TravelRead"
+                    Style="{StaticResource AccentButtonStyle}"
+                    HorizontalAlignment="Stretch"
+                    Click="ReadLocal"
+                    IsEnabled="False"
+                    Visibility="Collapsed"
                 />
-            </StackPanel>
-            <TextBlock
-                x:Name="Holder"
-                AutomationProperties.AutomationId="TravelHolder"
-                Style="{StaticResource BodyStrongTextBlockStyle}"
-                TextAlignment="Center"
-                TextWrapping="Wrap"
-                Visibility="Collapsed"
-            />
-            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
-                Visibility="{Binding Visibility, ElementName=Holder}" />
-            <ProgressBar
-                x:Name="Meter"
-                x:Uid="TravelMeter"
-                AutomationProperties.AutomationId="TravelMeter"
-                IsIndeterminate="True"
-                Visibility="Collapsed"
-            />
-            <TextBlock
-                x:Name="Status"
-                AutomationProperties.LiveSetting="Polite"
-                TextWrapping="Wrap"
-                Visibility="Collapsed"
-            />
-            <Border
-                x:Name="Summary"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="{ThemeResource ControlCornerRadius}"
-                Visibility="Collapsed"
-            >
-                <Grid
-                    x:Name="Fields"
-                    Padding="12,0"
-                    ColumnSpacing="12"
-                    AutomationProperties.AutomationId="TravelFields"
+                <StackPanel x:Name="Media" Spacing="4" Visibility="Collapsed">
+                    <Button
+                        x:Name="PortraitButton"
+                        x:Uid="PortraitButton"
+                        HorizontalAlignment="Center"
+                        AutomationProperties.AutomationId="ReadPortrait"
+                        Click="Media_Click"
+                    />
+                    <Button
+                        x:Name="SignatureButton"
+                        x:Uid="SignatureButton"
+                        HorizontalAlignment="Center"
+                        AutomationProperties.AutomationId="ReadHandwriting"
+                        Click="Media_Click"
+                    />
+                </StackPanel>
+                <TextBlock
+                    x:Name="Holder"
+                    AutomationProperties.AutomationId="TravelHolder"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed"
+                />
+                <Border
+                    Height="1"
+                    Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    Visibility="{Binding Visibility, ElementName=Holder}"
+                />
+                <ProgressBar
+                    x:Name="Meter"
+                    x:Uid="TravelMeter"
+                    AutomationProperties.AutomationId="TravelMeter"
+                    IsIndeterminate="True"
+                    Visibility="Collapsed"
+                />
+                <TextBlock
+                    x:Name="Status"
+                    AutomationProperties.LiveSetting="Polite"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed"
+                />
+                <Border
+                    x:Name="Summary"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                    Visibility="Collapsed"
                 >
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="3*" />
-                        <ColumnDefinition Width="2*" />
-                    </Grid.ColumnDefinitions>
-                </Grid>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+                    <Grid
+                        x:Name="Fields"
+                        Padding="12,0"
+                        ColumnSpacing="12"
+                        AutomationProperties.AutomationId="TravelFields"
+                    >
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="3*" />
+                            <ColumnDefinition Width="2*" />
+                        </Grid.ColumnDefinitions>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
     </Grid>
 </Window>
