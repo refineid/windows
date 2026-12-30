@@ -433,7 +433,9 @@ cannot report session changes, closing or leaving the view clears it.
 Use either image's menu to copy or save its original pixels as PNG.
 Only the preview adapts the backdrop and ink to the current theme.
 With an empty local reader, the home page prompts for a card. It suggests
-a phone reader only when no local reader is attached.
+a phone reader only when no local reader is attached. If an inserted card
+does not answer, Core can request one shared power-up before inspection.
+Check the chip orientation if **Card not responding** persists.
 
 ## Remote authorization (RAPP)
 

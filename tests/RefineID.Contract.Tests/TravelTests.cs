@@ -9,6 +9,22 @@ using Xunit;
 
 public sealed class TravelTests
 {
+    [Fact]
+    public void Same_reader_reinspects_on_power_up_or_reinsertion_only()
+    {
+        static ReaderList Scan(uint events, bool mute) =>
+            new()
+            {
+                Readers = ["contact"],
+                Observations = new() { ["contact"] = new(events, mute) },
+            };
+        var idle = Scan(1, true);
+        Assert.True(idle.SameSlots(Scan(1, true)));
+        Assert.False(idle.SameSlots(Scan(1, false)));
+        Assert.False(idle.SameSlots(Scan(3, true)));
+        Assert.False(idle.SameSlots(new ReaderList()));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

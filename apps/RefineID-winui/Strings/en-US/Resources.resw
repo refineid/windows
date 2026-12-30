@@ -246,6 +246,9 @@
   <data name="TravelSaveFailed" xml:space="preserve">
     <value>Couldn’t save the image.</value>
   </data>
+  <data name="CardNotResponding" xml:space="preserve">
+    <value>Card not responding</value>
+  </data>
   <data name="InsertCard" xml:space="preserve">
     <value>Insert a card</value>
   </data>

@@ -73,7 +73,8 @@ internal sealed partial class MainPage : Page
     private RemoteIdentity? remoteIdentity;
     private string? contactlessReaderWithoutCan;
     private bool hasPairing;
-    private bool suggestRemoteReader;
+    private ReaderList inventory = new();
+    private bool cardUnresponsive;
     private TravelWindow? travelWindow;
     private ulong? readingGeneration;
     private string? selectedReader;
@@ -882,8 +883,8 @@ internal sealed partial class MainPage : Page
         }
 
         var readers = inventory.Readers;
-        bool unchanged = this.suggestRemoteReader == inventory.SuggestRemoteReader;
-        this.suggestRemoteReader = inventory.SuggestRemoteReader;
+        bool unchanged = inventory.SameSlots(this.inventory);
+        this.inventory = inventory;
         if (
             unchanged
             && this.inspectedReaders is not null
@@ -927,6 +928,9 @@ internal sealed partial class MainPage : Page
             }
 
             this.UpdateReaderSelector(readers, targetReader);
+            this.cardUnresponsive =
+                targetReader is not null
+                && inventory.Observations.GetValueOrDefault(targetReader)?.Mute == true;
 
             if (targetReader is not null)
             {
@@ -1014,6 +1018,8 @@ internal sealed partial class MainPage : Page
 
     private void ClearLocalCardState()
     {
+        this.cardUnresponsive = false;
+        this.inventory = new();
         this.selectedReader = null;
         this.inspectedReaders = null;
         this.autoOpenedCardKey = null;
@@ -1037,6 +1043,7 @@ internal sealed partial class MainPage : Page
         this.localCard = null;
         this.contactlessReaderWithoutCan = null;
         this.inspectedReaders = readers;
+        // A busy reader can become available without another insertion.
         this.retryAt = DateTimeOffset.UtcNow + RetryInterval;
         this.AbortActivePinPrompt();
         this.RefreshUi();
@@ -2209,10 +2216,10 @@ internal sealed partial class MainPage : Page
             );
             this.ForgetIdentityButton.Visibility = Visibility.Visible;
         }
-        else if (!this.suggestRemoteReader)
+        else if (!this.inventory.SuggestRemoteReader)
         {
             this.SetIdentityDisplay(
-                Strings.Get("InsertCard"),
+                Strings.Get(this.cardUnresponsive ? "CardNotResponding" : "InsertCard"),
                 LookupBrush("TextFillColorSecondaryBrush"),
                 interactive: false
             );
@@ -2241,7 +2248,7 @@ internal sealed partial class MainPage : Page
                 !hasLocalReader
                 && this.remoteIdentity?.Scanner is not null
                 && (
-                    this.suggestRemoteReader
+                    this.inventory.SuggestRemoteReader
                     || this.remoteIdentity.Card != DisplayedCard.Unavailable
                 )
             )
@@ -2253,7 +2260,10 @@ internal sealed partial class MainPage : Page
 
         bool showPinCodesButton = !hasStatusMessage && hasLocalReader;
         bool showRemoteButton =
-            this.suggestRemoteReader && !hasStatusMessage && !hasLocalReader && !this.hasPairing;
+            this.inventory.SuggestRemoteReader
+            && !hasStatusMessage
+            && !hasLocalReader
+            && !this.hasPairing;
         this.PinCodesButton.Visibility = showPinCodesButton
             ? Visibility.Visible
             : Visibility.Collapsed;

@@ -246,6 +246,9 @@
   <data name="TravelSaveFailed" xml:space="preserve">
     <value>Pilti ei saanud salvestada.</value>
   </data>
+  <data name="CardNotResponding" xml:space="preserve">
+    <value>Kaart ei vasta</value>
+  </data>
   <data name="InsertCard" xml:space="preserve">
     <value>Sisesta kaart</value>
   </data>

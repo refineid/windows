@@ -246,6 +246,9 @@
   <data name="TravelSaveFailed" xml:space="preserve">
     <value>Kuvan tallennus epäonnistui.</value>
   </data>
+  <data name="CardNotResponding" xml:space="preserve">
+    <value>Kortti ei vastaa</value>
+  </data>
   <data name="InsertCard" xml:space="preserve">
     <value>Aseta kortti lukijaan</value>
   </data>
