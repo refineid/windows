@@ -3,15 +3,23 @@
 #requires -Version 7.3
 # Build the native desktop and unsigned driver package together for a live test.
 [CmdletBinding()]
-param([ValidateNotNullOrEmpty()][string]$Destination)
+param(
+    [ValidateNotNullOrEmpty()][string]$Destination,
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*\z')][string]$TransferTo,
+    [ValidateSet('arm64', 'x64')][string]$Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+)
 
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Run this on Windows.' }
 . "$PSScriptRoot/dev-build-cache.ps1"
-$cpu = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+$cpu = $Architecture.ToLowerInvariant()
 $root = Split-Path $PSScriptRoot
 $temporary = !$PSBoundParameters.ContainsKey('Destination')
+if ($TransferTo -and !$temporary) { throw 'Use -TransferTo or -Destination, not both.' }
 if ($temporary) {
+    if (!$TransferTo -and $cpu -ne [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+        throw 'Give -TransferTo for a test PC or -Destination for an export.'
+    }
     $cache = Get-DevBuildCache $root
     [IO.Directory]::CreateDirectory($cache) | Out-Null
     Assert-PlainDirectory $cache
@@ -36,6 +44,11 @@ try {
         -p:WindowsAppSDKSelfContained=false -p:GenerateAppxPackageOnBuild=false `
         -p:AppxPackageSigningEnabled=false -p:SelfContained=false -o "$desktop\" | Out-Host
     if ($LASTEXITCODE) { throw 'Desktop build failed.' }
+    if ($TransferTo) {
+        New-DevTransfer $bundle $ref $version $TransferTo $cpu
+        & "$PSScriptRoot/send-dev-build.ps1" -Bundle $bundle -Target $TransferTo
+        return
+    }
     if ($temporary) { Write-DevBuildReceipt $bundle $ref $version }
     Write-Host "Built $cpu $version. From ordinary PowerShell run:"
     Write-Host "scripts/install-dev-drivers.ps1 -Package `"$bundle/RefineID.CardDriver-$version-$cpu.msi`""

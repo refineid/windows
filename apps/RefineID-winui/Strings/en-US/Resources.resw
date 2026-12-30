@@ -432,8 +432,11 @@
   <data name="VerifyUnsupported" xml:space="preserve">
     <value>Unsupported format</value>
   </data>
+  <data name="VerifyTooLarge" xml:space="preserve">
+    <value>Document too large to verify</value>
+  </data>
   <data name="VerifyReadFailed" xml:space="preserve">
-    <value>Could not open the file</value>
+    <value>Could not read the file</value>
   </data>
   <data name="VerifyUnreadable" xml:space="preserve">
     <value>Could not read the document structure</value>

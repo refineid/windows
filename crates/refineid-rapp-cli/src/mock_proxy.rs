@@ -187,6 +187,7 @@ impl MockProxyOptions {
             CardPresence::Present(
                 CertificateFingerprint::of_certificate(&self.certificate.to_der()),
                 signing,
+                refineid_rapp::RappCardTravel::Unavailable,
             )
         };
         CardStatusMessage {
@@ -1051,6 +1052,7 @@ fn perform(
         CardOperation::InspectCard => CardOperationResult::Inspection(CardInspection {
             answer_to_reset: Vec::new(),
         }),
+        CardOperation::ScsSign(_) => return Err("mock has no SCS signer".to_owned()),
         CardOperation::ReadTravelDocument(_) => return Err("mock has no travel scanner".to_owned()),
         CardOperation::ReadIdentity => CardOperationResult::Identity(
             CardIdentity::reconstruct(

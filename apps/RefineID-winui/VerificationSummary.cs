@@ -83,6 +83,7 @@ internal sealed class VerificationSummary
             {
                 UnsignedDocument => Strings.Get("VerifyNoSignature"),
                 UnsupportedDocument => Strings.Get("VerifyUnsupported"),
+                OversizedDocument => Strings.Get("VerifyTooLarge"),
                 ReadFailure => Strings.Get("VerifyReadFailed"),
                 UnreadableDocument => Strings.Get("VerifyUnreadable"),
                 _ => Strings.Get("VerificationUnavailable"),

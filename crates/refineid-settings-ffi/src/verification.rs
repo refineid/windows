@@ -6,9 +6,10 @@
 //! renderer and this bridge both use the same freshness-aware verdict.
 
 use refineid_doc_sign::NameExt;
+use refineid_doc_sign::verification::asic::AsicReadError;
 use refineid_doc_sign::verification::{
     DocumentFailure, Revision, Revocation, SignatureLevel, SignatureOutcome, SignatureReport,
-    SignatureRow, TimestampReport,
+    SignatureRow, TimestampReport, Unreadable,
 };
 use refineid_doc_sign::x509::DateTime;
 use refineid_windows_doc_sign::trusted_lists::AnchorSource;
@@ -29,6 +30,7 @@ enum FileReport {
     Unreadable,
     Unsigned,
     Unsupported,
+    TooLarge,
     ReadFailed,
 }
 
@@ -54,7 +56,11 @@ pub fn project(result: Result<&VerifiedDocument, &DocumentVerifyError>) -> impl 
         Ok(document) => FileReport::of(document),
         Err(DocumentVerifyError::Read { .. }) => FileReport::ReadFailed,
         Err(DocumentVerifyError::Failure { failure, .. }) => match failure {
+            DocumentFailure::Unreadable(
+                Unreadable::Source | Unreadable::Container(AsicReadError::Read),
+            ) => FileReport::ReadFailed,
             DocumentFailure::Unreadable(_) => FileReport::Unreadable,
+            DocumentFailure::TooLarge(_) => FileReport::TooLarge,
             DocumentFailure::NoSignatures => FileReport::Unsigned,
             DocumentFailure::UnsupportedProfile(_) | DocumentFailure::NotASignedDocument => {
                 FileReport::Unsupported
@@ -347,14 +353,28 @@ mod tests {
 
     #[test]
     fn file_errors_are_not_verdicts_or_paths() -> Result<(), serde_json::Error> {
-        let error = DocumentVerifyError::Failure {
-            path: "example.pdf".into(),
-            failure: DocumentFailure::NoSignatures,
-        };
-        assert_eq!(
-            serde_json::to_value(project(Err(&error)))?,
-            serde_json::json!({"kind":"Unsigned"})
-        );
+        let unreadable = DocumentFailure::Unreadable;
+        for (failure, kind) in [
+            (DocumentFailure::NoSignatures, "Unsigned"),
+            (unreadable(Unreadable::Source), "ReadFailed"),
+            (
+                unreadable(Unreadable::Container(AsicReadError::Read)),
+                "ReadFailed",
+            ),
+            (
+                unreadable(Unreadable::Container(AsicReadError::NoDataObjects)),
+                "Unreadable",
+            ),
+        ] {
+            let error = DocumentVerifyError::Failure {
+                path: "example.asice".into(),
+                failure,
+            };
+            assert_eq!(
+                serde_json::to_value(project(Err(&error)))?,
+                serde_json::json!({"kind":kind})
+            );
+        }
         Ok(())
     }
 }

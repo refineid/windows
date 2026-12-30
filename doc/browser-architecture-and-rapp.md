@@ -74,6 +74,46 @@ the RefineID PKCS#11 module.
 
 ---
 
+### C. Signature Creation Service
+
+An SCS site calls [ScsHost](../apps/RefineID-winui/ScsHost.cs) in the
+desktop app over loopback HTTPS. This entry point is separate from the
+browser's TLS client certificate and Web eID paths. The current
+[LocalService](../crates/refineid-card-manager-core/src/scs.rs) dispatches
+Core SCS requests to a PC/SC reader. The [local SCS release checks](windows-release-checks.md#scs)
+cover that path. A paired phone currently supplies no SCS operation.
+
+#### Paired reader design
+
+Follow [Core's SCS contract](https://github.com/refineid/core/blob/main/Documentation/architecture/scs-over-rapp.md).
+Retain one opt-in loopback listener, its CNG server key, trust lifetime,
+cancellation and HTTP limits. Keep the SCS transaction on Windows.
+A phone needs neither the localhost key nor an incoming HTTP port.
+
+- Resolve the requested role through DocumentRegistry and select one
+  certificate for the reported origin. Prefer a local source for the
+  same identity before selection. Resolve a qualified leaf on demand
+  for a qualified request. A TLS container or travel offer alone is
+  insufficient.
+- Bind Core's SCS backend to either the existing local insertion and
+  reader generation or one authenticated pair, session and continuous
+  phone offer. Keep the selected leaf and role with the binding. Keep
+  the local PIN callback and retry feedback exclusive to the local
+  branch. On the paired branch the phone handles every credential.
+- For a two-step transaction, keep that binding with the verified
+  agreement. Check it at execute and again before returning the
+  verified reply. Invalidate it on service stop, cancellation, timeout,
+  source change, workstation lock, revocation or disconnect. Phone
+  lock waits for unlock within the original deadline. Match the live
+  session and operation ID before verification. A late reply cannot
+  complete a different exchange. Never retry through a minidriver,
+  PKCS#11 or a local PIN prompt.
+- RAPP v26.12.29 has no SCS action. Expose a paired source only with
+  the shared typed contract. Run the [Core acceptance cases](https://github.com/refineid/core/blob/main/Documentation/architecture/scs-over-rapp.md#acceptance-checks)
+  through the native boundary and loopback host. Include a phone-only
+  request with zero WinUI PIN callbacks, a card moved to the local
+  reader after begin and shutdown while a reply is pending.
+
 ## 2. Where Windows meets Core
 
 [Core's document model](https://github.com/refineid/core/blob/main/Documentation/architecture/document-sources.md)

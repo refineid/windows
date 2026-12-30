@@ -53,7 +53,7 @@ impl IdentifiedCertificate {
             .into_iter()
             .filter_map(|der| Self::parse(der.as_ref()));
         match status.map(|report| report.card) {
-            Some(CardPresence::Present(expected, _)) => {
+            Some(CardPresence::Present(expected, ..)) => {
                 leaves.find(|leaf| leaf.fingerprint == expected)
             }
             Some(CardPresence::Absent) | None => leaves.find(|leaf| {
@@ -106,7 +106,7 @@ impl ReportedCard {
         if session.end().is_some() {
             return None;
         }
-        let CardPresence::Present(card, _) = session.card_status()?.card else {
+        let CardPresence::Present(card, ..) = session.card_status()?.card else {
             return None;
         };
         Some(Self {

@@ -2040,7 +2040,7 @@ impl<Store: PairingStore> Requester<Store> {
     /// the next event.
     fn record_sighting<Transport: FrameTransport>(&mut self, session: &mut Session<Transport>) {
         let Some(CardStatusMessage {
-            card: CardPresence::Present(fingerprint, _),
+            card: CardPresence::Present(fingerprint, ..),
             ..
         }) = session.card_status()
         else {
@@ -2204,7 +2204,7 @@ fn dispatch<Transport: FrameTransport>(
         match session.operations.receive(current_time_ms(), message) {
             Ok(RequesterDispatch::CardStatus(status)) => {
                 let fingerprint = |report: CardStatusMessage| match report.card {
-                    CardPresence::Present(card, _) => Some(card),
+                    CardPresence::Present(card, ..) => Some(card),
                     CardPresence::Absent => None,
                 };
                 if session.card_status().and_then(fingerprint) != fingerprint(status) {
