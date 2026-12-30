@@ -163,15 +163,22 @@ pub fn verify_file_under(
 }
 
 fn read_document(path: &Path) -> Result<DocumentFile, DocumentVerifyError> {
-    let bytes = std::fs::read(path).map_err(|source| {
-        let error = DocumentVerifyError::Read {
-            path: path.to_path_buf(),
-            source,
-        };
-        refineid_dev_errors::report!(DocumentSigning, "document not read", error);
-        error
-    })?;
-    DocumentFile::from_file(bytes).map_err(|failure| rejected(path, failure))
+    // The lock follows the handle. Core releases it after reading a PDF or CMS
+    // snapshot and keeps it through the last seek for an ASiC archive.
+    let file = std::fs::File::open(path)
+        .and_then(|file| {
+            file.try_lock_shared()?;
+            Ok(file)
+        })
+        .map_err(|source| {
+            let error = DocumentVerifyError::Read {
+                path: path.to_path_buf(),
+                source,
+            };
+            refineid_dev_errors::report!(DocumentSigning, "document not read", error);
+            error
+        })?;
+    DocumentFile::from_file(file).map_err(|failure| rejected(path, failure))
 }
 
 fn judge(
@@ -705,6 +712,64 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn archive_handle_blocks_writes_and_survives_path_replacement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use refineid_doc_sign::verification::{Unreadable, asic::AsicReadError};
+        use std::{fs, io::Write as _};
+
+        let directory = std::env::temp_dir().join(format!("refineid-open-{}", std::process::id()));
+        fs::create_dir(&directory)?;
+        let path = directory.join("input.asice");
+        let moved = directory.join("original.asice");
+        let archive = refineid_doc_sign::asic::xades_container(&[], b"").ok_or("test archive")?;
+        fs::File::create_new(&path)?.write_all(&archive)?;
+        let document = read_document(&path)?;
+        let mut writer = fs::File::options().write(true).open(&path)?;
+        assert!(writer.write_all(b"changed").is_err());
+        fs::rename(&path, &moved)?;
+        fs::File::create_new(&path)?.write_all(b"replacement")?;
+        let result = judge(
+            &path,
+            &document,
+            &TrustAnchors::default(),
+            refineid_doc_sign::now_date_time(),
+        );
+        drop(document);
+        writer.write_all(b"released")?;
+        drop(writer);
+        fs::remove_file(moved)?;
+        fs::remove_file(path)?;
+        fs::remove_dir(directory)?;
+        assert!(matches!(
+            result,
+            Err(DocumentVerifyError::Failure {
+                failure: DocumentFailure::Unreadable(Unreadable::Container(
+                    AsicReadError::NoDataObjects
+                )),
+                ..
+            })
+        ));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pdf_snapshot_does_not_keep_an_editor_locked() -> Result<(), Box<dyn std::error::Error>> {
+        use std::{fs, io::Write as _};
+        let path =
+            std::env::temp_dir().join(format!("refineid-snapshot-{}.pdf", std::process::id()));
+        let mut editor = fs::File::create_new(&path)?;
+        editor.write_all(b"%PDF-1.7")?;
+        let document = read_document(&path)?;
+        editor.write_all(b"another revision")?;
+        drop(editor);
+        fs::remove_file(path)?;
+        drop(document);
+        Ok(())
     }
 
     #[test]

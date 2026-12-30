@@ -274,7 +274,7 @@ impl DisplayedCard {
         signing: Option<CertificateFingerprint>,
     ) -> Self {
         let Some(CardStatusMessage {
-            card: CardPresence::Present(current, _),
+            card: CardPresence::Present(current, ..),
             ..
         }) = status
         else {
@@ -970,7 +970,7 @@ impl Offer {
     ) -> Self {
         match status {
             Some(CardStatusMessage {
-                card: CardPresence::Present(id, _),
+                card: CardPresence::Present(id, ..),
                 ..
             }) if id == certificate.fingerprint => Self {
                 offered: None,
@@ -1037,7 +1037,7 @@ fn hold_offering_session(
         let card = session.card_status();
         match card {
             Some(CardStatusMessage {
-                card: CardPresence::Present(fingerprint, _),
+                card: CardPresence::Present(fingerprint, ..),
                 ..
             }) if offer.checked != Some(fingerprint) => {
                 // This read can process another card report before it returns.
@@ -1203,7 +1203,7 @@ fn authentication_certificate(
         .filter_map(|der| IdentifiedCertificate::parse(der.as_ref()));
     match card {
         Some(CardStatusMessage {
-            card: CardPresence::Present(fingerprint, _),
+            card: CardPresence::Present(fingerprint, ..),
             ..
         }) => parsed.find(|certificate| certificate.fingerprint == fingerprint),
         Some(CardStatusMessage {
@@ -1942,6 +1942,7 @@ mod tests {
                 card: CardPresence::Present(
                     card,
                     refineid_rapp::RappSigningAvailability::Unavailable,
+                    refineid_rapp::RappCardTravel::Unavailable,
                 ),
                 reader: CardReader::Absent,
             })
@@ -1964,7 +1965,11 @@ mod tests {
         let other = CertificateFingerprint::of_certificate(DUAL_USAGE_CERTIFICATE_DER);
         let present = CardStatusMessage {
             travel: false,
-            card: CardPresence::Present(id, refineid_rapp::RappSigningAvailability::Available),
+            card: CardPresence::Present(
+                id,
+                refineid_rapp::RappSigningAvailability::Available,
+                refineid_rapp::RappCardTravel::Unavailable,
+            ),
             reader: CardReader::Attached,
         };
         let absent = CardStatusMessage {
@@ -1991,6 +1996,7 @@ mod tests {
             card: CardPresence::Present(
                 CertificateFingerprint::of_certificate(AUTHENTICATION_CERTIFICATE_DER),
                 refineid_rapp::RappSigningAvailability::Pin2ChangeRequired,
+                refineid_rapp::RappCardTravel::Unavailable,
             ),
             reader: CardReader::Absent,
         };

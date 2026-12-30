@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Dispatching;
@@ -86,6 +87,7 @@ internal sealed partial class CaptureApp : RefineID.App
         Verification,
     }
 
+    private const string Oversized = "RefineID-large.asice";
     private static View screen;
     private static string[] samples = [];
 
@@ -99,6 +101,7 @@ internal sealed partial class CaptureApp : RefineID.App
             "Empty" => (View.Empty, Array.Empty<string>()),
             "Pairing" => (View.Pairing, Array.Empty<string>()),
             "Original" => (View.Verification, new[] { "RefineID-original.pdf" }),
+            "Limits" => (View.Verification, new[] { Oversized, "RefineID-modified.pdf" }),
             "Modified" => (View.Verification, new[] { "RefineID-modified.pdf" }),
             "Batch" => (
                 View.Verification,
@@ -183,8 +186,22 @@ internal sealed partial class CaptureApp : RefineID.App
         }
     }
 
-    // Use the application's actual native verification and page. The only possible
-    // inputs are the two checked-in sample files, never a user's document queue.
+    // Keep the synthetic archive small on disk. Core counts expanded metadata.
+    private static void CreateOversizedArchive(string path)
+    {
+        const int MetadataLimit = 10 * 1024 * 1024;
+        using var output = File.Open(path, FileMode.CreateNew, FileAccess.Write);
+        using var archive = new ZipArchive(output, ZipArchiveMode.Create);
+        using (var mime = archive.CreateEntry("mimetype", CompressionLevel.NoCompression).Open())
+        {
+            mime.Write("application/vnd.etsi.asic-e+zip"u8);
+        }
+        archive.CreateEntry("sample.txt");
+        using var metadata = archive.CreateEntry("META-INF/signatures.xml").Open();
+        metadata.Write(new byte[MetadataLimit + 1]);
+    }
+
+    // Only the checked-in sample PDFs and the synthetic archive enter the native verifier.
     private static async Task CaptureVerificationAsync(Window window, Frame frame, string language)
     {
         var verify = Gui.GetType("RefineID.LocalCardService", true)!
@@ -192,10 +209,24 @@ internal sealed partial class CaptureApp : RefineID.App
         Array files = Array.CreateInstance(verify.ReturnType, samples.Length);
         foreach (var (index, sample) in samples.Index())
         {
-            files.SetValue(
-                verify.Invoke(null, [Path.Combine(AppContext.BaseDirectory, sample)]),
-                index
-            );
+            var scratch = sample == Oversized ? Directory.CreateTempSubdirectory() : null;
+            var path = Path.Combine(scratch?.FullName ?? AppContext.BaseDirectory, sample);
+            try
+            {
+                if (scratch is not null)
+                {
+                    CreateOversizedArchive(path);
+                }
+                files.SetValue(verify.Invoke(null, [path]), index);
+            }
+            finally
+            {
+                if (scratch is not null)
+                {
+                    File.Delete(path);
+                    scratch.Delete();
+                }
+            }
         }
         if (
             !frame.Navigate(
@@ -245,6 +276,37 @@ internal sealed partial class CaptureApp : RefineID.App
             var expected = sample == "RefineID-original.pdf" ? "Indeterminate" : "NotValid";
             var result = item.GetType().GetProperty("Result", Members)?.GetValue(item);
             var row = RowControl<Expander>(documents.ContainerFromIndex(index));
+            if (sample == Oversized)
+            {
+                string message = language switch
+                {
+                    "en-US" => "Document too large to verify",
+                    "fi-FI" => "Asiakirja on liian suuri tarkastettavaksi",
+                    "sv-SE" => "Dokumentet är för stort för att verifieras",
+                    "et-EE" => "Dokument on kontrollimiseks liiga suur",
+                    _ => throw new ArgumentException("Unsupported language."),
+                };
+                if (
+                    result is not null
+                    || row.Visibility != Visibility.Collapsed
+                    || row.Parent is not StackPanel panel
+                    || !panel
+                        .Children.OfType<TextBlock>()
+                        .Any(label =>
+                            label.Visibility == Visibility.Visible
+                            && label.ActualWidth > 0
+                            && label.ActualHeight > 0
+                            && !label.IsTextTrimmed
+                            && label.Text == message
+                        )
+                )
+                {
+                    throw new InvalidOperationException(
+                        "Expected a localized size limit without a verdict."
+                    );
+                }
+                continue;
+            }
             var peer = FrameworkElementAutomationPeer.CreatePeerForElement(row);
             var reason = item.GetType().GetProperty("Explanation")?.GetValue(item) as string;
             if (
