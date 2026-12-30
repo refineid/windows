@@ -3,8 +3,10 @@
 
 namespace RefineID;
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 // A new ticket is issued for each uninterrupted scanner observation.
 internal sealed class TravelScanner : IJsonOnDeserialized
@@ -53,7 +55,7 @@ internal enum TravelSex
 
 // Fields arrive from Core only after the entire result has been checked.
 // A later image is accepted for exactly one previously displayed document.
-internal sealed class TravelDisclosure : IJsonOnDeserialized
+internal sealed partial class TravelDisclosure : IJsonOnDeserialized
 {
     [JsonPropertyName("document_type")]
     public required string Format { get; init; }
@@ -85,6 +87,45 @@ internal sealed class TravelDisclosure : IJsonOnDeserialized
     internal TravelKind Kind { get; private set; }
     internal TravelSex? Sex { get; private set; }
     internal bool HasDetails => this.Surname is not null;
+
+    // Match Android's travel heading without altering the chip fields or certificate names.
+    [GeneratedRegex(@"\p{L}[\p{L}\p{M}]*")]
+    private static partial Regex NameWord();
+
+    internal string Heading =>
+        NameWord()
+            .Replace(
+                $"{this.GivenNames} {this.Surname}".Trim(),
+                static match =>
+                    match.Value.Any(char.IsLower)
+                        ? match.Value
+                        : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(
+                            CultureInfo.InvariantCulture.TextInfo.ToLower(match.Value)
+                        )
+            );
+
+    internal IEnumerable<(string Label, string Value)> Summary(CultureInfo culture)
+    {
+        if (this.Nationality is not string nationality || this.Expiry is not DateOnly expiry)
+        {
+            yield break;
+        }
+        bool finnish = culture.TwoLetterISOLanguageName == "fi";
+        if (nationality != this.Issuer)
+        {
+            yield return ("TravelNationality", nationality);
+            yield return ("TravelIssuer", this.Issuer);
+        }
+        else if (!finnish || nationality != "FIN")
+        {
+            yield return ("TravelNationalityIssuer", nationality);
+        }
+        yield return (
+            this.Kind == TravelKind.Passport ? "TravelPassport" : "TravelCardNumber",
+            this.Number
+        );
+        yield return ("TravelExpiry", expiry.ToString(finnish ? "d.M.yyyy" : "d", culture));
+    }
 
     void IJsonOnDeserialized.OnDeserialized()
     {

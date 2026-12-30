@@ -277,8 +277,13 @@ pairing ends the selection. Cancellation closes an active scan without retrying 
 Core checks the transfer and selected fields. Chip progress is independent
 of a complete answer. The Windows bridge bounds each image axis before
 pixel allocation, decodes into memory and wipes the temporary pixel copy.
-WinUI drops the result on dismissal or deactivation. No document is put in
-a certificate store, file or clipboard. The phone's security-object hash
+WinUI drops the result on dismissal or deactivation. Only a separate user
+action on a loaded image can export it. After encoding, WinUI checks the
+scanner again before copying or opening Save As. Copy excludes Windows
+clipboard history and roaming. Other local apps can read the clipboard.
+The selected PNG can outlive the view while the system picker is open.
+Cancelling writes nothing. No travel data enters the certificate store.
+The phone's security-object hash
 check supplies no independent Windows assertion of authenticity.
 
 ### Returning contact card (W-R-22d, W-R-26)

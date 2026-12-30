@@ -108,7 +108,7 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Undertecknar dokumentet…</value>
   </data>
-  <data name="SignedPdfExists" xml:space="preserve">
+  <data name="FileAlreadyExists" xml:space="preserve">
     <value>Det finns redan en fil med det namnet. Välj ett annat namn.</value>
   </data>
   <data name="SignedPdfSaveFailed" xml:space="preserve">
@@ -196,7 +196,40 @@
     <value>Läs av resehandling</value>
   </data>
   <data name="TravelDialog.Title" xml:space="preserve">
-    <value>Resehandling</value>
+    <value>Resedokument</value>
+  </data>
+  <data name="PortraitButton.Content" xml:space="preserve">
+    <value>Läs in foto</value>
+  </data>
+  <data name="SignatureButton.Content" xml:space="preserve">
+    <value>Läs in underskrift</value>
+  </data>
+  <data name="TravelCardNumber" xml:space="preserve">
+    <value>Kortnummer</value>
+  </data>
+  <data name="TravelExpiry" xml:space="preserve">
+    <value>Sista giltighetsdag</value>
+  </data>
+  <data name="TravelPhoto" xml:space="preserve">
+    <value>Foto</value>
+  </data>
+  <data name="TravelSignature" xml:space="preserve">
+    <value>Underskrift</value>
+  </data>
+  <data name="TravelCopy" xml:space="preserve">
+    <value>Kopiera</value>
+  </data>
+  <data name="TravelSaveAs" xml:space="preserve">
+    <value>Spara som…</value>
+  </data>
+  <data name="TravelCopyTemporary" xml:space="preserve">
+    <value>Bilden kanske inte finns kvar i Urklipp när du stänger appen.</value>
+  </data>
+  <data name="TravelCopyFailed" xml:space="preserve">
+    <value>Det gick inte att kopiera bilden.</value>
+  </data>
+  <data name="TravelSaveFailed" xml:space="preserve">
+    <value>Det gick inte att spara bilden.</value>
   </data>
   <data name="TravelDialog.CloseButtonText" xml:space="preserve">
     <value>Stäng</value>
@@ -204,35 +237,8 @@
   <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
     <value>Läser resehandling</value>
   </data>
-  <data name="PortraitButton.Content" xml:space="preserve">
-    <value>Foto</value>
-  </data>
-  <data name="SignatureButton.Content" xml:space="preserve">
-    <value>Namnteckning</value>
-  </data>
   <data name="TravelPassport" xml:space="preserve">
     <value>Pass</value>
-  </data>
-  <data name="TravelIdentityCard" xml:space="preserve">
-    <value>Identitetskort</value>
-  </data>
-  <data name="TravelGivenNames" xml:space="preserve">
-    <value>Förnamn</value>
-  </data>
-  <data name="TravelSurname" xml:space="preserve">
-    <value>Efternamn</value>
-  </data>
-  <data name="TravelSex" xml:space="preserve">
-    <value>Kön</value>
-  </data>
-  <data name="TravelFemale" xml:space="preserve">
-    <value>Kvinna</value>
-  </data>
-  <data name="TravelMale" xml:space="preserve">
-    <value>Man</value>
-  </data>
-  <data name="TravelUnspecified" xml:space="preserve">
-    <value>Ej angivet</value>
   </data>
   <data name="TravelNationality" xml:space="preserve">
     <value>Medborgarskap</value>
@@ -242,12 +248,6 @@
   </data>
   <data name="TravelNationalityIssuer" xml:space="preserve">
     <value>Medborgarskap och utfärdande land</value>
-  </data>
-  <data name="TravelNumber" xml:space="preserve">
-    <value>Handlingsnummer</value>
-  </data>
-  <data name="TravelExpiry" xml:space="preserve">
-    <value>Giltigt till</value>
   </data>
   <data name="TravelDifferent" xml:space="preserve">
     <value>Handlingen har bytts ut.</value>

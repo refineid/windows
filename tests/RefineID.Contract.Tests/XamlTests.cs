@@ -84,6 +84,10 @@ public sealed class XamlTests
             var texts = Repository.Resources(language);
             Assert.NotEmpty(texts["ReadTravelDocument"]);
             Assert.NotEmpty(texts["ScanWithPhone"]);
+            Assert.NotEmpty(texts["TravelPhoto"]);
+            Assert.NotEmpty(texts["TravelSignature"]);
+            Assert.NotEmpty(texts["TravelCopy"]);
+            Assert.NotEmpty(texts["TravelSaveAs"]);
         }
     }
 

@@ -526,7 +526,14 @@ internal sealed partial class MainPage : Page
         try
         {
             string? holder = reader.Card == DisplayedCard.Unavailable ? null : reader.DisplayName;
-            var dialog = new TravelDialog(window, reader.Handle, ticket, holder, PollInterval)
+            var dialog = new TravelDialog(
+                window,
+                reader.Handle,
+                ticket,
+                holder,
+                PollInterval,
+                this.ShowStatusError
+            )
             {
                 XamlRoot = this.XamlRoot,
             };
@@ -1820,7 +1827,7 @@ internal sealed partial class MainPage : Page
         ContentDialog dialog = new()
         {
             XamlRoot = this.XamlRoot,
-            Content = Strings.Get(exists ? "SignedPdfExists" : "SignedPdfSaveFailed"),
+            Content = Strings.Get(exists ? "FileAlreadyExists" : "SignedPdfSaveFailed"),
             CloseButtonText = Strings.Get("OkAction"),
         };
         _ = await dialog.ShowAsync();

@@ -3,6 +3,7 @@
 
 namespace RefineID.Contract.Tests;
 
+using System.Globalization;
 using System.Text.Json;
 using Xunit;
 
@@ -22,6 +23,46 @@ public sealed class TravelTests
                 RappJsonContext.Default.NativeEnvelopeTravelDisclosure
             )!
             .Data!;
+
+    [Fact]
+    public void Travel_heading_formats_chip_names_only_for_display()
+    {
+        var document = Read(Document + Holder + ""","given_names":"ÄNNE-LIISA McKay" """);
+        Assert.Equal("Änne-Liisa McKay Sample", document.Heading);
+        Assert.Equal("ÄNNE-LIISA McKay", document.GivenNames);
+        Assert.Equal("Sample", Read(Document + Holder).Heading);
+    }
+
+    [Fact]
+    public void Finnish_passport_summary_omits_redundant_country_and_personal_details()
+    {
+        var passport = Read((Document + Holder).Replace("UTO", "FIN", StringComparison.Ordinal));
+        var summary = passport.Summary(CultureInfo.GetCultureInfo("fi-FI"));
+        Assert.Equal([("TravelPassport", "SAMPLE"), ("TravelExpiry", "2.1.2032")], summary);
+        Assert.Equal(
+            ("TravelNationalityIssuer", "FIN"),
+            passport.Summary(CultureInfo.GetCultureInfo("sv-SE")).First()
+        );
+    }
+
+    [Fact]
+    public void Identity_card_keeps_distinct_countries_and_uses_the_card_number()
+    {
+        var card = Read(
+            Document.Replace("TD3", "TD1", StringComparison.Ordinal)
+                + Holder.Replace("UTO", "EST", StringComparison.Ordinal)
+        );
+        var culture = CultureInfo.GetCultureInfo("et-EE");
+        Assert.Equal(
+            [
+                ("TravelNationality", "EST"),
+                ("TravelIssuer", "UTO"),
+                ("TravelCardNumber", "SAMPLE"),
+                ("TravelExpiry", new DateOnly(2032, 1, 2).ToString("d", culture)),
+            ],
+            card.Summary(culture)
+        );
+    }
 
     [Fact]
     public void Standalone_scanning_never_creates_a_signing_target()

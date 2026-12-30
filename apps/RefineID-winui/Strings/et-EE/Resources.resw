@@ -108,7 +108,7 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Dokumendi allkirjastamine…</value>
   </data>
-  <data name="SignedPdfExists" xml:space="preserve">
+  <data name="FileAlreadyExists" xml:space="preserve">
     <value>Selle nimega fail on juba olemas. Vali teine nimi.</value>
   </data>
   <data name="SignedPdfSaveFailed" xml:space="preserve">
@@ -198,41 +198,47 @@
   <data name="TravelDialog.Title" xml:space="preserve">
     <value>Reisidokument</value>
   </data>
+  <data name="PortraitButton.Content" xml:space="preserve">
+    <value>Laadi foto</value>
+  </data>
+  <data name="SignatureButton.Content" xml:space="preserve">
+    <value>Laadi allkiri</value>
+  </data>
+  <data name="TravelCardNumber" xml:space="preserve">
+    <value>Kaardi number</value>
+  </data>
+  <data name="TravelExpiry" xml:space="preserve">
+    <value>Kehtivuse lõpp</value>
+  </data>
+  <data name="TravelPhoto" xml:space="preserve">
+    <value>Foto</value>
+  </data>
+  <data name="TravelSignature" xml:space="preserve">
+    <value>Allkiri</value>
+  </data>
+  <data name="TravelCopy" xml:space="preserve">
+    <value>Kopeeri</value>
+  </data>
+  <data name="TravelSaveAs" xml:space="preserve">
+    <value>Salvesta nimega…</value>
+  </data>
+  <data name="TravelCopyTemporary" xml:space="preserve">
+    <value>Pilt ei pruugi pärast rakenduse sulgemist lõikelauale jääda.</value>
+  </data>
+  <data name="TravelCopyFailed" xml:space="preserve">
+    <value>Pilti ei saanud kopeerida.</value>
+  </data>
+  <data name="TravelSaveFailed" xml:space="preserve">
+    <value>Pilti ei saanud salvestada.</value>
+  </data>
   <data name="TravelDialog.CloseButtonText" xml:space="preserve">
     <value>Sulge</value>
   </data>
   <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
     <value>Reisidokumendi lugemine</value>
   </data>
-  <data name="PortraitButton.Content" xml:space="preserve">
-    <value>Foto</value>
-  </data>
-  <data name="SignatureButton.Content" xml:space="preserve">
-    <value>Allkiri</value>
-  </data>
   <data name="TravelPassport" xml:space="preserve">
     <value>Pass</value>
-  </data>
-  <data name="TravelIdentityCard" xml:space="preserve">
-    <value>ID-kaart</value>
-  </data>
-  <data name="TravelGivenNames" xml:space="preserve">
-    <value>Eesnimed</value>
-  </data>
-  <data name="TravelSurname" xml:space="preserve">
-    <value>Perekonnanimi</value>
-  </data>
-  <data name="TravelSex" xml:space="preserve">
-    <value>Sugu</value>
-  </data>
-  <data name="TravelFemale" xml:space="preserve">
-    <value>Naine</value>
-  </data>
-  <data name="TravelMale" xml:space="preserve">
-    <value>Mees</value>
-  </data>
-  <data name="TravelUnspecified" xml:space="preserve">
-    <value>Määramata</value>
   </data>
   <data name="TravelNationality" xml:space="preserve">
     <value>Kodakondsus</value>
@@ -242,12 +248,6 @@
   </data>
   <data name="TravelNationalityIssuer" xml:space="preserve">
     <value>Kodakondsus ja väljaandjariik</value>
-  </data>
-  <data name="TravelNumber" xml:space="preserve">
-    <value>Dokumendi number</value>
-  </data>
-  <data name="TravelExpiry" xml:space="preserve">
-    <value>Kehtib kuni</value>
   </data>
   <data name="TravelDifferent" xml:space="preserve">
     <value>Dokument on vahetunud.</value>

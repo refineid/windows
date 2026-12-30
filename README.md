@@ -449,8 +449,11 @@ on the phone and select **Scan with phone** in Windows. For an eligible
 identity card, select the holder’s name or icon. Follow any reader prompts
 on the phone. Keep the document open and Windows in the foreground.
 
-**Photo** and **Signature** request images separately. **Signature**
-appears only if the chip lists a handwritten signature.
+**Load photo** and **Load signature** request images separately. The
+signature option appears only if the chip lists a handwritten signature.
+Select a loaded image for **Copy** or **Save as…** (full-resolution PNG).
+Choose a new filename. Opening the file picker clears the document view,
+even if you cancel.
 Windows shows an image only if its document type, issuing country and
 document number match the details on screen. Leaving the window clears
 the result. The phone checks the disclosed data against the chip's

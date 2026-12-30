@@ -5,13 +5,11 @@ namespace RefineID;
 
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 
 // The sheet owns one scanner observation. Discard its result on dismissal,
 // loss of app activity or a change to the phone's authenticated report.
@@ -28,10 +26,18 @@ internal sealed partial class TravelDialog : ContentDialog
     private bool active;
     private bool reading;
 
-    internal TravelDialog(Window window, ulong handle, ulong ticket, string? holder, TimeSpan poll)
+    internal TravelDialog(
+        Window window,
+        ulong handle,
+        ulong ticket,
+        string? holder,
+        TimeSpan poll,
+        Action<string> exportError
+    )
     {
         this.InitializeComponent();
         this.window = window;
+        this.exportError = exportError;
         this.handle = handle;
         this.ticket = ticket;
         this.timer = this.DispatcherQueue.CreateTimer();
@@ -76,6 +82,7 @@ internal sealed partial class TravelDialog : ContentDialog
             return;
         }
         this.active = false;
+        this.encoding?.Cancel();
         this.window.Activated -= this.Activated;
         this.window.Closed -= this.OnWindowClosed;
         this.timer.Stop();
@@ -86,8 +93,8 @@ internal sealed partial class TravelDialog : ContentDialog
         this.details = null;
         this.Holder.Text = string.Empty;
         this.Fields.Children.Clear();
-        this.Portrait.Source = null;
-        this.Signature.Source = null;
+        this.PortraitButton.Content = null;
+        this.SignatureButton.Content = null;
     }
 
     private bool CheckScanner()
@@ -128,7 +135,7 @@ internal sealed partial class TravelDialog : ContentDialog
 
     private async Task ReadAsync(TravelPart part)
     {
-        if (this.reading || !this.CheckScanner())
+        if (this.reading || this.encoding is not null || !this.CheckScanner())
         {
             return;
         }
@@ -197,8 +204,8 @@ internal sealed partial class TravelDialog : ContentDialog
     private void SetReading(bool busy)
     {
         this.reading = busy;
-        this.PortraitButton.IsEnabled = !busy;
-        this.SignatureButton.IsEnabled = !busy;
+        this.PortraitButton.IsEnabled = !busy && this.encoding is null;
+        this.SignatureButton.IsEnabled = !busy && this.encoding is null;
         this.Meter.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         this.Meter.IsIndeterminate = true;
         this.CloseButtonText = Strings.Get(busy ? "CancelAction" : "TravelDialog/CloseButtonText");
@@ -210,72 +217,37 @@ internal sealed partial class TravelDialog : ContentDialog
         this.Status.Visibility = Visibility.Visible;
     }
 
-    private void ShowImage(TravelPart part, TravelPixels result)
-    {
-        var bitmap = new WriteableBitmap(result.Width, result.Height);
-        using (var stream = bitmap.PixelBuffer.AsStream())
-        {
-            stream.Write(result.Pixels);
-        }
-        bitmap.Invalidate();
-        bool portrait = part == TravelPart.Portrait;
-        Image image = portrait ? this.Portrait : this.Signature;
-        Button button = portrait ? this.PortraitButton : this.SignatureButton;
-        AutomationProperties.SetName(image, button.Content.ToString());
-        image.Source = bitmap;
-        image.Visibility = Visibility.Visible;
-        button.Visibility = Visibility.Collapsed;
-    }
-
     private void ShowDetails(TravelDisclosure value)
     {
         this.details = value;
-        this.Holder.Visibility = Visibility.Collapsed;
-        this.Title = Strings.Get(
-            value.Kind == TravelKind.Passport ? "TravelPassport" : "TravelIdentityCard"
-        );
-        if (value.SignatureAvailable != true)
-        {
-            this.SignatureButton.Visibility = Visibility.Collapsed;
-            Grid.SetColumnSpan(this.PortraitButton, this.Media.ColumnDefinitions.Count);
-            Grid.SetColumnSpan(this.Portrait, this.Media.ColumnDefinitions.Count);
-        }
+        this.Holder.Text = value.Heading;
+        this.Holder.Visibility = Visibility.Visible;
+        this.SignatureButton.Visibility =
+            value.SignatureAvailable == true ? Visibility.Visible : Visibility.Collapsed;
         this.Media.Visibility = Visibility.Visible;
-        this.AddField("TravelSurname", value.Surname);
-        this.AddField("TravelGivenNames", value.GivenNames);
-        this.AddField(
-            "TravelSex",
-            Strings.Get(
-                value.Sex switch
-                {
-                    TravelSex.Female => "TravelFemale",
-                    TravelSex.Male => "TravelMale",
-                    _ => "TravelUnspecified",
-                }
-            )
-        );
-        if (value.Nationality == value.Issuer)
+        foreach (var (label, text) in value.Summary(CultureInfo.CurrentCulture))
         {
-            this.AddField("TravelNationalityIssuer", value.Issuer);
+            this.AddField(label, text);
         }
-        else
-        {
-            this.AddField("TravelNationality", value.Nationality);
-            this.AddField("TravelIssuer", value.Issuer);
-        }
-        this.AddField("TravelNumber", value.Number);
-        this.AddField("TravelExpiry", value.Expiry?.ToString("D", CultureInfo.CurrentCulture));
-        this.Fields.Visibility = Visibility.Visible;
+        this.Summary.Visibility = Visibility.Visible;
     }
 
-    private void AddField(string key, string? text)
+    private void AddField(string key, string text)
     {
-        if (text is null)
-        {
-            return;
-        }
         int row = this.Fields.RowDefinitions.Count;
         this.Fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        if (row > 0)
+        {
+            var line = new Border
+            {
+                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+                Height = 1,
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            Grid.SetRow(line, row);
+            Grid.SetColumnSpan(line, this.Fields.ColumnDefinitions.Count);
+            this.Fields.Children.Add(line);
+        }
         var caption = new TextBlock
         {
             Text = Strings.Get(key),
@@ -283,6 +255,9 @@ internal sealed partial class TravelDialog : ContentDialog
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         };
         var value = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        value.TextAlignment = TextAlignment.Right;
+        caption.VerticalAlignment = value.VerticalAlignment = VerticalAlignment.Center;
+        caption.Margin = value.Margin = new Thickness(0, 6, 0, 6);
         AutomationProperties.SetLabeledBy(value, caption);
         Grid.SetRow(caption, row);
         Grid.SetRow(value, row);

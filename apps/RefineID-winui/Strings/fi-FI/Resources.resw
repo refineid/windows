@@ -108,7 +108,7 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Allekirjoitetaan asiakirjaa…</value>
   </data>
-  <data name="SignedPdfExists" xml:space="preserve">
+  <data name="FileAlreadyExists" xml:space="preserve">
     <value>Samanniminen tiedosto on jo olemassa. Valitse toinen nimi.</value>
   </data>
   <data name="SignedPdfSaveFailed" xml:space="preserve">
@@ -198,41 +198,47 @@
   <data name="TravelDialog.Title" xml:space="preserve">
     <value>Matkustusasiakirja</value>
   </data>
+  <data name="PortraitButton.Content" xml:space="preserve">
+    <value>Lataa kuva</value>
+  </data>
+  <data name="SignatureButton.Content" xml:space="preserve">
+    <value>Lataa allekirjoitus</value>
+  </data>
+  <data name="TravelCardNumber" xml:space="preserve">
+    <value>Korttinumero</value>
+  </data>
+  <data name="TravelExpiry" xml:space="preserve">
+    <value>Viimeinen voimassaolopäivä</value>
+  </data>
+  <data name="TravelPhoto" xml:space="preserve">
+    <value>Kasvokuva</value>
+  </data>
+  <data name="TravelSignature" xml:space="preserve">
+    <value>Nimikirjoitus</value>
+  </data>
+  <data name="TravelCopy" xml:space="preserve">
+    <value>Kopioi</value>
+  </data>
+  <data name="TravelSaveAs" xml:space="preserve">
+    <value>Tallenna nimellä…</value>
+  </data>
+  <data name="TravelCopyTemporary" xml:space="preserve">
+    <value>Kuva ei ehkä säily leikepöydällä sovelluksen sulkemisen jälkeen.</value>
+  </data>
+  <data name="TravelCopyFailed" xml:space="preserve">
+    <value>Kuvan kopiointi epäonnistui.</value>
+  </data>
+  <data name="TravelSaveFailed" xml:space="preserve">
+    <value>Kuvan tallennus epäonnistui.</value>
+  </data>
   <data name="TravelDialog.CloseButtonText" xml:space="preserve">
     <value>Sulje</value>
   </data>
   <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
     <value>Matkustusasiakirjan luku</value>
   </data>
-  <data name="PortraitButton.Content" xml:space="preserve">
-    <value>Valokuva</value>
-  </data>
-  <data name="SignatureButton.Content" xml:space="preserve">
-    <value>Allekirjoitus</value>
-  </data>
   <data name="TravelPassport" xml:space="preserve">
     <value>Passi</value>
-  </data>
-  <data name="TravelIdentityCard" xml:space="preserve">
-    <value>Henkilökortti</value>
-  </data>
-  <data name="TravelGivenNames" xml:space="preserve">
-    <value>Etunimet</value>
-  </data>
-  <data name="TravelSurname" xml:space="preserve">
-    <value>Sukunimi</value>
-  </data>
-  <data name="TravelSex" xml:space="preserve">
-    <value>Sukupuoli</value>
-  </data>
-  <data name="TravelFemale" xml:space="preserve">
-    <value>Nainen</value>
-  </data>
-  <data name="TravelMale" xml:space="preserve">
-    <value>Mies</value>
-  </data>
-  <data name="TravelUnspecified" xml:space="preserve">
-    <value>Ei määritelty</value>
   </data>
   <data name="TravelNationality" xml:space="preserve">
     <value>Kansalaisuus</value>
@@ -242,12 +248,6 @@
   </data>
   <data name="TravelNationalityIssuer" xml:space="preserve">
     <value>Kansalaisuus ja myöntäjämaa</value>
-  </data>
-  <data name="TravelNumber" xml:space="preserve">
-    <value>Asiakirjan numero</value>
-  </data>
-  <data name="TravelExpiry" xml:space="preserve">
-    <value>Voimassa asti</value>
   </data>
   <data name="TravelDifferent" xml:space="preserve">
     <value>Asiakirja on vaihtunut.</value>
