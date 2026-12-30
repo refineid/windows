@@ -406,6 +406,22 @@ After removal, check the empty reader again after 500 ms and once more
 after 10 seconds for a late Windows write. A new insertion interrupts
 either wait.
 
+### Reopening a Bluetooth channel
+
+Windows can report a successful indication subscription after the phone
+has discarded its link. The phone then refuses the first routing write
+with ATT Write Not Permitted. Only the owner of the central's channel
+may clear the old subscription. It waits for that attempt to finish,
+checks cancellation, installs the receive handler and requires a successful
+indication subscription before sending a preamble (RAPP §5.2). A failed
+reset alone cannot establish or reject the new link.
+
+For regression testing, close a BLE session and reopen it on the same
+adapter without toggling Bluetooth or restarting the phone. Check that
+the phone observes a fresh subscription before the first routing write.
+Repeat after pairing. A disallowed subscription must stop the attempt
+before any preamble is sent.
+
 ## 6. Verification on the first run
 
 The hardware of the first run: this computer's Intel Bluetooth adapter,
