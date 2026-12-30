@@ -56,13 +56,38 @@ mod windows_reading {
     const NO_LEGACY_KEY_SPEC: u32 = 0;
     const NO_FLAGS: u32 = 0;
 
+    // Microsoft Smart Card KSP retains the silent context on the key.
+    // Even NCryptSignHash without NCRYPT_SILENT_FLAG then fails with
+    // NTE_SILENT_CONTEXT. Never reuse a discovery key for authentication.
+    #[derive(Clone, Copy)]
+    enum KeyUse {
+        Discovery,
+        Authentication,
+    }
+
+    impl KeyUse {
+        const fn open_flags(self) -> u32 {
+            match self {
+                Self::Discovery => NCRYPT_SILENT_FLAG,
+                Self::Authentication => NO_FLAGS,
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn only_a_signing_request_may_open_an_interactive_key() {
+        assert_eq!(KeyUse::Discovery.open_flags(), NCRYPT_SILENT_FLAG);
+        assert_eq!(KeyUse::Authentication.open_flags(), NO_FLAGS);
+    }
+
     pub fn authentication(reader: &ReaderName) -> Option<CardCertificate> {
         use refineid_dev_errors::insertion::{Stage, mark};
         let name = qualified_container(reader.as_str()?, FINEID_AUTHENTICATION_CONTAINER);
         mark(Stage::Provider);
         let provider = Handle::provider()?;
         let encoded = provider
-            .open(&name)?
+            .open(&name, KeyUse::Discovery)?
             .property(NCRYPT_CERTIFICATE_PROPERTY)?;
         if !is_fineid_entry(KSP, FINEID_AUTHENTICATION_CONTAINER, &encoded) {
             return None;
@@ -93,7 +118,7 @@ mod windows_reading {
             (status == S_OK).then_some(Self(handle))
         }
 
-        fn open(&self, name: &str) -> Option<Self> {
+        fn open(&self, name: &str, purpose: KeyUse) -> Option<Self> {
             let name = wide(name);
             let mut key = 0;
             // SAFETY: the provider is open, `name` is NUL-terminated for the
@@ -104,7 +129,7 @@ mod windows_reading {
                     &raw mut key,
                     name.as_ptr(),
                     NO_LEGACY_KEY_SPEC,
-                    NCRYPT_SILENT_FLAG,
+                    purpose.open_flags(),
                 )
             };
             if status != S_OK {
@@ -196,7 +221,7 @@ mod windows_reading {
         assert!(!matches_reader(&bytes, name));
     }
 
-    /// A card key opened silently on the requested reader. Drop the key before its provider.
+    /// A key for a user-requested signature. Drop the key before its provider.
     pub struct AuthenticationKey {
         key: Handle,
         _provider: Handle,
@@ -282,7 +307,10 @@ mod windows_reading {
                 return None;
             }
             let provider = Handle::provider()?;
-            let key = provider.open(&qualified_container(reader, container))?;
+            let key = provider.open(
+                &qualified_container(reader, container),
+                KeyUse::Authentication,
+            )?;
             let actual = key.property(NCRYPT_READER_PROPERTY)?;
             if !matches_reader(&actual, reader)
                 || leaf(&key.property(NCRYPT_CERTIFICATE_PROPERTY)?)? != *expected
