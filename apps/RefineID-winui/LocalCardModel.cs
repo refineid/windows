@@ -40,6 +40,8 @@ internal sealed record ReaderObservation(
 /// <summary>Reader list result from settings FFI.</summary>
 internal sealed class ReaderList
 {
+    internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
+
     [JsonPropertyName("observations")]
     public Dictionary<string, ReaderObservation> Observations { get; init; } =
         new(StringComparer.Ordinal);

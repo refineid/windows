@@ -55,7 +55,8 @@ Console.WriteLine(
         ? "Leave the test card inserted. Press Ctrl+C to stop."
         : "Remove the test card before opening the three pages. Press Ctrl+C to stop."
 );
-using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+const int LabLifetimeMinutes = 30;
+using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(LabLifetimeMinutes));
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;

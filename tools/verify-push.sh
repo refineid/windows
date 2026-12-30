@@ -100,7 +100,7 @@ run_cargo_doc() {
 }
 
 if [ "$RUN_RUST" = "0" ]; then
-    run_lane "source checks (meta-only)" sh "$root/tools/run-source-checks.sh" --meta-only
+    run_lane "source checks (meta-only)" sh "$root/tools/run-source-checks.sh" --meta-only --diff-base "$base_rev" --diff-head "$head_rev"
 else
     if [ -n "$base_rev" ]; then
         run_lane "source checks" sh "$root/tools/run-source-checks.sh" --diff-base "$base_rev" --diff-head "$head_rev"
@@ -133,7 +133,7 @@ else
 fi
 
 if [ "$RUN_CSHARP" = "1" ] && command -v dotnet > /dev/null 2>&1; then
-    run_lane "dotnet csharpier check" dotnet csharpier check apps/RefineID-winui tests/RefineID.Contract.Tests tests/BrowserTls
+    run_lane "dotnet csharpier check" dotnet csharpier check apps/RefineID-winui tests/RefineID.Contract.Tests tests/BrowserTls tests/NumericPolicy
     # A running card experiment keeps its Release DLL open on Windows.
     run_lane "browser TLS lab build" dotnet build tests/BrowserTls --configuration Release --verbosity quiet --output tests/BrowserTls/bin/verify
 fi

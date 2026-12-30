@@ -337,7 +337,9 @@ internal sealed partial class MainWindow : Window
             dpi = GetDpiForSystem();
         }
 
-        return dpi == 0 ? 1.0 : dpi / 96.0;
+        // Win32 USER_DEFAULT_SCREEN_DPI (winuser.h).
+        const double LogicalDpi = 96.0;
+        return dpi == 0 ? 1.0 : dpi / LogicalDpi;
     }
 
     private IntPtr WindowSubclassProc(

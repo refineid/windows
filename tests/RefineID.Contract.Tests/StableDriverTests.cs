@@ -38,6 +38,36 @@ public sealed class StableDriverTests
     }
 
     [Theory]
+    [InlineData(@"\\example.invalid\share\installer.msi")]
+    [InlineData(@"\\?\UNC\example.invalid\share\installer.msi")]
+    [InlineData("//example.invalid/share/installer.msi")]
+    public async Task Network_paths_are_rejected_before_publication(string path)
+    {
+        var driver = Select(Architecture.X64)!;
+        await Assert.ThrowsAsync<InvalidDataException>(() => driver.SaveAsync(path, Intel));
+    }
+
+    [Theory]
+    [InlineData("24.2.29.0", true)]
+    [InlineData("24.2.29.59", true)]
+    [InlineData("24.2.29.100", true)]
+    [InlineData("99.12.31.2359", true)]
+    [InlineData("10.1.1.0", true)]
+    [InlineData("9.1.1.0", false)]
+    [InlineData("100.1.1.0", false)]
+    [InlineData("23.2.29.0", false)]
+    [InlineData("24.2.29", false)]
+    [InlineData("24.2.29.0000", false)]
+    [InlineData("24.2.29.60", false)]
+    [InlineData("24.2.29.1260", false)]
+    [InlineData("24.2.29.2400", false)]
+    [InlineData("24.2.29.12345", false)]
+    public void Approval_requires_a_canonical_utc_release_stamp(string text, bool accepted)
+    {
+        Assert.Equal(accepted, Select(Architecture.X64, text) is not null);
+    }
+
+    [Theory]
     [InlineData(Architecture.Arm64, "arm64")]
     [InlineData(Architecture.X64, "x64")]
     public async Task Store_uses_a_versioned_native_asset_and_one_approved_redirect(
@@ -119,7 +149,8 @@ public sealed class StableDriverTests
         )
         {
             ++this.requests;
-            Assert.True(this.requests <= (redirect is null ? 1 : 2));
+            const int RequestWithOneRedirect = 2;
+            Assert.True(this.requests <= (redirect is null ? 1 : RequestWithOneRedirect));
             Assert.Equal(this.requests == 1 ? address : redirect, request.RequestUri);
             if (this.requests == 1 && redirect is not null)
             {

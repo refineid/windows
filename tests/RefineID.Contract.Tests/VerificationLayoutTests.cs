@@ -39,11 +39,16 @@ public sealed class VerificationLayoutTests
             VerificationLayout.Fit(top, height, workTop, workHeight, overflow, scale)
         );
 
-    [Fact]
-    public void No_move_when_details_fit_or_the_window_cannot_grow()
-    {
-        Assert.Null(VerificationLayout.Fit(50, 600, 0, 1000, 0, 1.5));
-        Assert.Null(VerificationLayout.Fit(0, 1000, 0, 1000, 150, 1));
-        Assert.Null(VerificationLayout.Fit(-100, 1200, 0, 1000, 150, 2));
-    }
+    [Theory]
+    [InlineData(50, 600, 0, 1000, 0, 1.5)]
+    [InlineData(0, 1000, 0, 1000, 150, 1)]
+    [InlineData(-100, 1200, 0, 1000, 150, 2)]
+    public void No_move_when_details_fit_or_the_window_cannot_grow(
+        int top,
+        int height,
+        int workTop,
+        int workHeight,
+        double overflow,
+        double scale
+    ) => Assert.Null(VerificationLayout.Fit(top, height, workTop, workHeight, overflow, scale));
 }

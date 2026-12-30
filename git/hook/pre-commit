@@ -33,7 +33,7 @@ fi
 # Non-Rust script/hook/workflow edits never advance Cargo.lock, bump the
 # workspace version, or invoke cargo fmt / xtask.
 if ! git diff --cached --name-only | grep -q -E '\.rs$|^Cargo\.(toml|lock)$|/Cargo\.toml$|^crates/|^core$|^tools/xtask/'; then
-    sh "$root/tools/run-source-checks.sh" --meta-only
+    sh "$root/tools/run-source-checks.sh" --meta-only --staged
     echo "pre-commit gates passed (meta-only)"
     exit 0
 fi

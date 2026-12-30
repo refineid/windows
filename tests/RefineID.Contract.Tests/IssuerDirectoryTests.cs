@@ -25,7 +25,8 @@ public sealed class IssuerDirectoryTests
             using var client = new HttpClient(fixture);
             await IssuerDirectory.UpdateAsync(client, path, CancellationToken.None);
             await IssuerDirectory.UpdateAsync(client, path, CancellationToken.None);
-            Assert.Equal(2, fixture.Requests);
+            const int CatalogAndCertificateRequests = 2;
+            Assert.Equal(CatalogAndCertificateRequests, fixture.Requests);
             var expected = Convert.ToBase64String(ca.RawData);
             Assert.Equal(expected, Assert.Single(File.ReadAllLines(path)));
 

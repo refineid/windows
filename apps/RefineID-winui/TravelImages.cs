@@ -19,6 +19,12 @@ using AppPickers = Microsoft.Windows.Storage.Pickers;
 
 internal sealed partial class TravelWindow
 {
+    private readonly record struct PreviewSize(double Width, double Height);
+
+    private static readonly PreviewSize PortraitSize = new(158, 200);
+    private static readonly PreviewSize SignatureSize = new(224, 68);
+    private const double PreviewCornerRadius = 8;
+
     private readonly Action<string> exportError;
     private CancellationTokenSource? encoding;
 
@@ -45,7 +51,7 @@ internal sealed partial class TravelWindow
             if (button.Tag is WriteableBitmap original)
             {
                 using var stream = original.PixelBuffer.AsStream();
-                var blankRow = new byte[checked(original.PixelWidth * 4)];
+                var blankRow = new byte[checked(original.PixelWidth * sizeof(uint))];
                 for (int y = 0; y < original.PixelHeight; y++)
                 {
                     stream.Write(blankRow);
@@ -60,8 +66,12 @@ internal sealed partial class TravelWindow
     private void RenderPreview(Button button, WriteableBitmap original, TravelPart part)
     {
         var color = ((SolidColorBrush)this.Holder.Foreground).Color;
-        uint ink =
-            ((uint)byte.MaxValue << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
+        uint ink = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian([
+            byte.MaxValue,
+            color.R,
+            color.G,
+            color.B,
+        ]);
         var pixels = original.PixelBuffer.ToArray();
         try
         {
@@ -84,12 +94,12 @@ internal sealed partial class TravelWindow
                 stream.Write(pixels);
             }
             preview.Invalidate();
-            bool portrait = part == TravelPart.Portrait;
+            PreviewSize size = part == TravelPart.Portrait ? PortraitSize : SignatureSize;
             button.Content = new Image
             {
                 Source = preview,
-                MaxWidth = portrait ? 158 : 224,
-                MaxHeight = portrait ? 200 : 68,
+                MaxWidth = size.Width,
+                MaxHeight = size.Height,
                 Stretch = Stretch.Uniform,
             };
         }
@@ -133,7 +143,7 @@ internal sealed partial class TravelWindow
         this.RenderPreview(button, bitmap, part);
         button.Style = (Style)Application.Current.Resources["SubtleButtonStyle"];
         button.BorderThickness = new Thickness(0);
-        button.CornerRadius = new CornerRadius(8);
+        button.CornerRadius = new CornerRadius(PreviewCornerRadius);
         AutomationProperties.SetName(
             button,
             Strings.Get(portrait ? "TravelPhoto" : "TravelSignature")

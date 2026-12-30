@@ -33,6 +33,8 @@ internal sealed class LocalTravelSource(string reader, string serial, uint event
 // A new ticket is issued for each uninterrupted scanner observation.
 internal sealed class TravelScanner : IJsonOnDeserialized
 {
+    private const byte CompletePercent = 100;
+
     [JsonPropertyName("ticket")]
     public required ulong Ticket { get; init; }
 
@@ -41,7 +43,7 @@ internal sealed class TravelScanner : IJsonOnDeserialized
 
     void IJsonOnDeserialized.OnDeserialized()
     {
-        if (this.Ticket == 0 || this.Progress > 100)
+        if (this.Ticket == 0 || this.Progress > CompletePercent)
         {
             throw new JsonException();
         }

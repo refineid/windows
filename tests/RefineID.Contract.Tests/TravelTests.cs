@@ -9,6 +9,8 @@ using Xunit;
 
 public sealed class TravelTests
 {
+    private static readonly DateOnly ExpectedExpiry = new(2032, 1, 2);
+
     [Fact]
     public void Same_reader_reinspects_on_power_up_or_reinsertion_only()
     {
@@ -18,10 +20,13 @@ public sealed class TravelTests
                 Readers = ["contact"],
                 Observations = new() { ["contact"] = new(events, mute) },
             };
-        var idle = Scan(1, true);
-        Assert.True(idle.SameSlots(Scan(1, true)));
-        Assert.False(idle.SameSlots(Scan(1, false)));
-        Assert.False(idle.SameSlots(Scan(3, true)));
+        const uint InitialInsertion = 1;
+        const uint Removal = InitialInsertion + 1;
+        const uint Reinsertion = Removal + 1;
+        var idle = Scan(InitialInsertion, true);
+        Assert.True(idle.SameSlots(Scan(InitialInsertion, true)));
+        Assert.False(idle.SameSlots(Scan(InitialInsertion, false)));
+        Assert.False(idle.SameSlots(Scan(Reinsertion, true)));
         Assert.False(idle.SameSlots(new ReaderList()));
     }
 
@@ -160,7 +165,7 @@ public sealed class TravelTests
                 ("TravelNationality", "EST"),
                 ("TravelIssuer", "UTO"),
                 ("TravelCardNumber", "SAMPLE"),
-                ("TravelExpiry", new DateOnly(2032, 1, 2).ToString("d", culture)),
+                ("TravelExpiry", ExpectedExpiry.ToString("d", culture)),
             ],
             card.Summary(culture)
         );
@@ -223,7 +228,7 @@ public sealed class TravelTests
         var details = Read(key + Holder);
         Assert.Equal(kind, details.Kind.ToString());
         Assert.Equal(TravelSex.Unspecified, details.Sex);
-        Assert.Equal(new DateOnly(2032, 1, 2), details.Expiry);
+        Assert.Equal(ExpectedExpiry, details.Expiry);
         Assert.Null(details.GivenNames);
         var other = Read(key.Replace("SAMPLE", "OTHER", StringComparison.Ordinal));
         var issuer = Read(key.Replace("UTO", "FIN", StringComparison.Ordinal));

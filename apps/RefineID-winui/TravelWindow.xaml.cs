@@ -17,6 +17,9 @@ using Windows.Graphics;
 // The selected card or scanner must remain available for the life of the view.
 internal sealed partial class TravelWindow : Window
 {
+    private static readonly SizeInt32 ExpandedSize = new(420, 554);
+    private const double DetailVerticalMargin = 6;
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
@@ -86,18 +89,26 @@ internal sealed partial class TravelWindow : Window
         var parent = this.window.AppWindow;
         var area = DisplayArea.GetFromWindowId(parent.Id, DisplayAreaFallback.Nearest).WorkArea;
         double scale = this.window.Content.XamlRoot.RasterizationScale;
-        int width = Math.Min(area.Width, (int)Math.Ceiling(420 * scale));
+        static int Centered(int origin, int extent, int length)
+        {
+            const int OpposingMargins = 2;
+            return origin + (extent - length) / OpposingMargins;
+        }
+
+        int width = Math.Min(area.Width, (int)Math.Ceiling(ExpandedSize.Width * scale));
         int height = Math.Min(
             area.Height,
-            expanded ? (int)Math.Ceiling(554 * scale) : this.PromptHeight(width, scale)
+            expanded
+                ? (int)Math.Ceiling(ExpandedSize.Height * scale)
+                : this.PromptHeight(width, scale)
         );
         int x = Math.Clamp(
-            parent.Position.X + (parent.Size.Width - width) / 2,
+            Centered(parent.Position.X, parent.Size.Width, width),
             area.X,
             area.X + area.Width - width
         );
         int y = Math.Clamp(
-            parent.Position.Y + (parent.Size.Height - height) / 2,
+            Centered(parent.Position.Y, parent.Size.Height, height),
             area.Y,
             area.Y + area.Height - height
         );
@@ -385,7 +396,12 @@ internal sealed partial class TravelWindow : Window
         var value = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
         value.TextAlignment = TextAlignment.Right;
         caption.VerticalAlignment = value.VerticalAlignment = VerticalAlignment.Center;
-        caption.Margin = value.Margin = new Thickness(0, 6, 0, 6);
+        caption.Margin = value.Margin = new Thickness(
+            0,
+            DetailVerticalMargin,
+            0,
+            DetailVerticalMargin
+        );
         AutomationProperties.SetLabeledBy(value, caption);
         Grid.SetRow(caption, row);
         Grid.SetRow(value, row);

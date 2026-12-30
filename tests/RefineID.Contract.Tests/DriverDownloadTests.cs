@@ -11,6 +11,11 @@ using Xunit;
 
 public sealed class DriverDownloadTests
 {
+    // Independent size limits for the manifest and its installer.
+    private const int ManifestLimitBytes = 256;
+    private const int InstallerLimitBytes = 16 * 1024 * 1024;
+    private const int ManifestAndInstallerRequests = 2;
+
     private const string Root = "https://refineid.github.io/windows/";
     private static readonly byte[] Arm = "arm64 fixture"u8.ToArray();
     private static readonly byte[] Intel = "x64 fixture"u8.ToArray();
@@ -119,7 +124,10 @@ public sealed class DriverDownloadTests
             Manifest.Replace("  ", " "),
             Manifest.Replace("  ", "\t "),
             Manifest.Replace(IntelLine, "z" + IntelLine[1..]),
-            Manifest.Replace(ArmLine[..64], ArmLine[..64].ToUpperInvariant()),
+            Manifest.Replace(
+                ArmLine[..ArmLine.IndexOf(' ')],
+                ArmLine[..ArmLine.IndexOf(' ')].ToUpperInvariant()
+            ),
         ];
         foreach (string sums in invalid)
         {
@@ -147,10 +155,10 @@ public sealed class DriverDownloadTests
     public async Task Bounds_both_downloads()
     {
         var download = DriverDownload.Select(Architecture.X64)!;
-        using var sums = new HttpClient(new Fixture(new string('a', 257)));
+        using var sums = new HttpClient(new Fixture(new string('a', ManifestLimitBytes + 1)));
         await Assert.ThrowsAsync<HttpRequestException>(() => download.FetchAsync(sums));
         using var installer = new HttpClient(
-            new Fixture(Manifest, download.Address, new byte[16 * 1024 * 1024 + 1])
+            new Fixture(Manifest, download.Address, new byte[InstallerLimitBytes + 1])
         );
         await Assert.ThrowsAsync<HttpRequestException>(() => download.FetchAsync(installer));
     }
@@ -168,7 +176,7 @@ public sealed class DriverDownloadTests
         try
         {
             string path = Path.Combine(directory.FullName, download.SuggestedFileName + ".msi");
-            await File.WriteAllBytesAsync(path, new byte[100]);
+            await File.WriteAllBytesAsync(path, new byte[Arm.Length + 1]);
             await download.SaveAsync(path, Arm);
             Assert.Equal(Arm, await File.ReadAllBytesAsync(path));
             string zone = await File.ReadAllTextAsync(path + ":Zone.Identifier");
@@ -229,7 +237,7 @@ public sealed class DriverDownloadTests
         {
             Assert.Equal(HttpMethod.Get, request.Method);
             bool manifest = ++this.requests == 1;
-            Assert.True(this.requests <= 2);
+            Assert.True(this.requests <= ManifestAndInstallerRequests);
             Assert.Equal(manifest ? new Uri(Root + "SHA256SUMS") : address, request.RequestUri);
             return Task.FromResult(
                 new HttpResponseMessage(manifest ? sumsStatus : installerStatus)

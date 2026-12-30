@@ -14,6 +14,9 @@ namespace StoreScreenshots;
 
 internal static class WindowCapture
 {
+    private static readonly TimeSpan RenderDelay = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan CaptureTimeout = TimeSpan.FromSeconds(10);
+
     // Windows.Graphics.Capture.Interop.h. Only ever target our own window.
     [
         ComImport,
@@ -93,7 +96,7 @@ internal static class WindowCapture
     {
         var app = window.AppWindow;
         app.Resize(Desktop);
-        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await Task.Delay(RenderDelay);
         var frame = Target(window).Size;
         app.Resize(
             new Windows.Graphics.SizeInt32(
@@ -123,7 +126,7 @@ internal static class WindowCapture
         using var session = pool.CreateCaptureSession(target);
         session.IsCursorCaptureEnabled = false;
         session.StartCapture();
-        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await ready.Task.WaitAsync(CaptureTimeout);
         using var frame =
             pool.TryGetNextFrame() ?? throw new InvalidOperationException("No captured frame.");
         using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(

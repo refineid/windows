@@ -15,6 +15,8 @@ fi
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
+python3 -B "$root/tools/check-csharp.py" "$@"
+
 if [ "$meta_only" -eq 0 ]; then
     cargo fmt --check
     cargo run -q -p xtask -- check-magic-numbers "$@"

@@ -13,6 +13,8 @@ using System.Text;
 using System.Text.Json;
 using RefineID;
 
+const int ChallengeNonceBytes = 64;
+
 if (args.Length != 1)
 {
     throw new ArgumentException("Expected a native build directory.");
@@ -109,7 +111,8 @@ try
             throw new InvalidDataException("SCS preflight");
         }
         var challenge =
-            "https://different.test;" + Convert.ToHexString(RandomNumberGenerator.GetBytes(64));
+            "https://different.test;"
+            + Convert.ToHexString(RandomNumberGenerator.GetBytes(ChallengeNonceBytes));
         var json = JsonSerializer.Serialize(
             new
             {
@@ -124,7 +127,10 @@ try
         );
         using var response = await client.PostAsync("sign", data);
         using var reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        if (reply.RootElement.GetProperty("reasonCode").GetInt32() != 403 || prompts != 0)
+        if (
+            reply.RootElement.GetProperty("reasonCode").GetInt32() != (int)HttpStatusCode.Forbidden
+            || prompts != 0
+        )
         {
             throw new InvalidDataException("Origin rejection");
         }

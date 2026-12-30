@@ -49,7 +49,11 @@ internal static class Controls
             new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.2") }, false)
         );
         var now = DateTimeOffset.UtcNow;
-        using var ephemeral = request.CreateSelfSigned(now.AddMinutes(-1), now.AddMinutes(10));
+        const int CertificateLifetimeMinutes = 10;
+        using var ephemeral = request.CreateSelfSigned(
+            now.AddMinutes(-1),
+            now.AddMinutes(CertificateLifetimeMinutes)
+        );
         // Schannel needs a named user key. The loader releases it on disposal.
         using var client = LoadUserKey(ephemeral);
         var selected = TestCard.Select([client]);

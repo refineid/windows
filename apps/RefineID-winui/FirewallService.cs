@@ -5,7 +5,6 @@ namespace RefineID;
 
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.IO;
 
 /// <summary>
@@ -32,25 +31,23 @@ internal static class FirewallService
         return Path.IsPathFullyQualified(candidate) ? candidate : null;
     }
 
-    /// <summary>
-    /// Checks whether the inbound firewall rule for RefineID RAPP is configured and enabled.
-    /// </summary>
-    public static bool IsRuleConfigured()
-    {
-        string? netshPath = GetNetshPath();
-        if (netshPath is null)
-        {
-            return false;
-        }
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(3);
 
+    private static string? RunNetsh(string arguments, CancellationToken deadline)
+    {
+        string? path = GetNetshPath();
+        if (path is null)
+        {
+            return null;
+        }
         try
         {
             using var process = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
-                    FileName = netshPath,
-                    Arguments = $"advfirewall firewall show rule name=\"{RuleName}\"",
+                    FileName = path,
+                    Arguments = arguments,
                     WorkingDirectory = Environment.SystemDirectory,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -58,87 +55,65 @@ internal static class FirewallService
                     CreateNoWindow = true,
                 },
             };
-
-            process.Start();
-            string output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(3000);
-
-            if (process.ExitCode != 0)
+            if (deadline.IsCancellationRequested)
             {
-                return false;
+                return null;
+            }
+            process.Start();
+            // Drain both streams concurrently. Neither EOF nor exit is
+            // guaranteed if the other redirected pipe fills.
+            var output = process.StandardOutput.ReadToEndAsync(deadline);
+            var errors = process.StandardError.ReadToEndAsync(deadline);
+            try
+            {
+                Task.WhenAll(output, errors, process.WaitForExitAsync(deadline))
+                    .WaitAsync(deadline)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill();
+                }
+                return null;
             }
 
-            return output.Contains(RuleName, StringComparison.OrdinalIgnoreCase)
-                && (
-                    output.Contains("Yes", StringComparison.OrdinalIgnoreCase)
-                    || output.Contains("Kyllä", StringComparison.OrdinalIgnoreCase)
-                    || output.Contains("Ja", StringComparison.OrdinalIgnoreCase)
-                    || output.Contains("Oui", StringComparison.OrdinalIgnoreCase)
-                );
+            return process.ExitCode == 0 ? output.GetAwaiter().GetResult() : null;
         }
-        catch (Win32Exception)
+        catch (Exception error)
+            when (error is Win32Exception or InvalidOperationException or IOException)
         {
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-        catch (IOException)
-        {
-            return false;
+            return null;
         }
     }
 
-    /// <summary>
-    /// Disables the rule when it is enabled, without elevation. Returns true when
-    /// no enabled rule remains. A rule only an administrator can change is left
-    /// as it is.
-    /// </summary>
+    /// <summary>Disables the enabled legacy rule without elevation.</summary>
     public static bool DisableLegacyRule()
     {
-        if (!IsRuleConfigured())
-        {
-            return true;
-        }
-
-        string? netshPath = GetNetshPath();
-        if (netshPath is null)
-        {
-            return false;
-        }
-
-        try
-        {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = netshPath,
-                    Arguments = $"advfirewall firewall set rule name=\"{RuleName}\" new enable=no",
-                    WorkingDirectory = Environment.SystemDirectory,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                },
-            };
-
-            process.Start();
-            process.WaitForExit(3000);
-            return process.HasExited && process.ExitCode == 0;
-        }
-        catch (Win32Exception)
+        using var deadline = new CancellationTokenSource(CommandTimeout);
+        string? output = RunNetsh(
+            $"advfirewall firewall show rule name=\"{RuleName}\"",
+            deadline.Token
+        );
+        if (output is null)
         {
             return false;
         }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
+        bool enabled =
+            output.Contains(RuleName, StringComparison.OrdinalIgnoreCase)
+            && (
+                output.Contains("Yes", StringComparison.OrdinalIgnoreCase)
+                || output.Contains("Kyllä", StringComparison.OrdinalIgnoreCase)
+                || output.Contains("Ja", StringComparison.OrdinalIgnoreCase)
+                || output.Contains("Oui", StringComparison.OrdinalIgnoreCase)
+            );
+        return !enabled
+            || RunNetsh(
+                $"advfirewall firewall set rule name=\"{RuleName}\" new enable=no",
+                deadline.Token
+            )
+                is not null;
     }
 }
