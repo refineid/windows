@@ -38,9 +38,10 @@ pub use crate::card_propagation::ReturningCard;
 #[cfg(windows)]
 pub(crate) use windows_reading::authentication;
 #[cfg(windows)]
-pub use windows_reading::{AuthenticationKey, uses_windows_key};
+pub use windows_reading::{AuthenticationKey, KeyOpenError, uses_windows_key};
 #[cfg(windows)]
 mod windows_reading {
+    use refineid_pcsc::{CardInsertion, PcscBackend};
     use windows_sys::Win32::Foundation::S_OK;
     use windows_sys::Win32::Security::Cryptography::{
         MS_SMART_CARD_KEY_STORAGE_PROVIDER, NCRYPT_CERTIFICATE_PROPERTY, NCRYPT_HANDLE,
@@ -87,7 +88,8 @@ mod windows_reading {
         mark(Stage::Provider);
         let provider = Handle::provider()?;
         let encoded = provider
-            .open(&name, KeyUse::Discovery)?
+            .open(&name, KeyUse::Discovery)
+            .ok()?
             .property(NCRYPT_CERTIFICATE_PROPERTY)?;
         if !is_fineid_entry(KSP, FINEID_AUTHENTICATION_CONTAINER, &encoded) {
             return None;
@@ -118,7 +120,7 @@ mod windows_reading {
             (status == S_OK).then_some(Self(handle))
         }
 
-        fn open(&self, name: &str, purpose: KeyUse) -> Option<Self> {
+        fn open(&self, name: &str, purpose: KeyUse) -> Result<Self, KeyOpenError> {
             let name = wide(name);
             let mut key = 0;
             // SAFETY: the provider is open, `name` is NUL-terminated for the
@@ -133,9 +135,9 @@ mod windows_reading {
                 )
             };
             if status != S_OK {
-                return None;
+                return Err(KeyOpenError::Native(status));
             }
-            Some(Self(key))
+            Ok(Self(key))
         }
 
         fn property(&self, property: windows_sys::core::PCWSTR) -> Option<Vec<u8>> {
@@ -286,38 +288,75 @@ mod windows_reading {
             .map_or_else(ContainerLink::Windows, |()| ContainerLink::Unlinked)
     }
 
+    /// Failure before the signature operation.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum KeyOpenError {
+        /// The selected card, key or reader changed.
+        Changed,
+        /// Provider or key metadata unavailable.
+        Unavailable,
+        /// Preserve cancellation and other KSP outcomes.
+        Native(windows_sys::core::HRESULT),
+    }
+
     impl AuthenticationKey {
         /// Select the fixed FINEID authentication container on this reader.
-        #[must_use]
-        pub fn fineid(reader: &str, expected: &CardCertificate) -> Option<Self> {
-            Self::open(reader, FINEID_AUTHENTICATION_CONTAINER, expected)
+        ///
+        /// # Errors
+        /// Requires a live insertion and the selected certificate on both opens.
+        pub fn fineid(
+            source: &CardInsertion,
+            expected: &CardCertificate,
+        ) -> Result<Self, KeyOpenError> {
+            Self::open(source, FINEID_AUTHENTICATION_CONTAINER, expected)
         }
 
         /// Resolve the selected directory identity through its Windows link.
-        #[must_use]
-        pub fn directory(reader: &str, expected: &CardCertificate) -> Option<Self> {
+        ///
+        /// # Errors
+        /// Reject a missing link, provider error or mismatched selection.
+        pub fn directory(
+            source: &CardInsertion,
+            expected: &CardCertificate,
+        ) -> Result<Self, KeyOpenError> {
             let ContainerLink::Windows(name) = linked_container(expected) else {
-                return None;
+                return Err(KeyOpenError::Unavailable);
             };
-            Self::open(reader, on_reader(reader, &name)?, expected)
+            let container =
+                on_reader(source.reader().as_str(), &name).ok_or(KeyOpenError::Changed)?;
+            Self::open(source, container, expected)
         }
 
-        fn open(reader: &str, container: &str, expected: &CardCertificate) -> Option<Self> {
+        fn open(
+            source: &CardInsertion,
+            container: &str,
+            expected: &CardCertificate,
+        ) -> Result<Self, KeyOpenError> {
+            let reader = source.reader().as_str();
             if !component(reader) {
-                return None;
+                return Err(KeyOpenError::Changed);
             }
-            let provider = Handle::provider()?;
-            let key = provider.open(
-                &qualified_container(reader, container),
-                KeyUse::Authentication,
-            )?;
-            let actual = key.property(NCRYPT_READER_PROPERTY)?;
-            if !matches_reader(&actual, reader)
-                || leaf(&key.property(NCRYPT_CERTIFICATE_PROPERTY)?)? != *expected
-            {
-                return None;
-            }
-            Some(Self {
+            let provider = Handle::provider().ok_or(KeyOpenError::Unavailable)?;
+            let name = qualified_container(reader, container);
+            let verified = |purpose| {
+                let key = provider.open(&name, purpose)?;
+                let actual = key
+                    .property(NCRYPT_READER_PROPERTY)
+                    .ok_or(KeyOpenError::Unavailable)?;
+                let certificate = key
+                    .property(NCRYPT_CERTIFICATE_PROPERTY)
+                    .ok_or(KeyOpenError::Unavailable)?;
+                if !matches_reader(&actual, reader)
+                    || leaf(&certificate).as_ref() != Some(expected)
+                    || !source.events_unchanged(&PcscBackend).unwrap_or(false)
+                {
+                    return Err(KeyOpenError::Changed);
+                }
+                Ok(key)
+            };
+            drop(verified(KeyUse::Discovery)?);
+            let key = verified(KeyUse::Authentication)?;
+            Ok(Self {
                 key,
                 _provider: provider,
             })

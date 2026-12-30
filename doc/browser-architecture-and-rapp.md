@@ -163,7 +163,8 @@ Personal store publication. Core binds a local request to the selected
 insertion, authentication certificate and allowed signing mechanism.
 The Windows adapter [opens the key](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptopenkey)
 by reader and container. Background discovery opens a silent key and drops it.
-An actual signature request opens a fresh key with UI permitted. A silent
+A signature request first matches the reader, certificate and insertion
+silently. It repeats these checks on a fresh key with UI permitted. A silent
 key can cause signing to fail with `NTE_SILENT_CONTEXT` before the PIN prompt.
 FINEID uses the authentication container.
 A directory card can use the container linked to the same certificate in

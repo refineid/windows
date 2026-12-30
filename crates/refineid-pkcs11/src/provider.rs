@@ -10,12 +10,11 @@ use refineid_atr::{
 };
 use refineid_cms::x509::OwnedCert;
 use refineid_pace::Can;
-use refineid_pcsc::PcscBackend;
 use refineid_pkcs11::platform::{
     PlatformCard, PlatformDigest, PlatformKey, PlatformProvider, ProviderError,
 };
 use refineid_windows_credential_store::{
-    card_reading::{AuthenticationKey, uses_windows_key},
+    card_reading::{AuthenticationKey, KeyOpenError, uses_windows_key},
     read_can,
 };
 use windows_sys::Win32::{
@@ -60,30 +59,40 @@ impl PlatformProvider for SmartCard {
         output: &mut [u8],
     ) -> Result<(), ProviderError> {
         let insertion = selected.insertion();
-        let reader = insertion.reader().as_str();
         let key = match selected.card() {
             PlatformCard::Fineid | PlatformCard::CitizenNfc => {
-                AuthenticationKey::fineid(reader, selected.certificate())
+                AuthenticationKey::fineid(insertion, selected.certificate())
             }
-            PlatformCard::Directory => AuthenticationKey::directory(reader, selected.certificate()),
-        };
-        if !insertion.events_unchanged(&PcscBackend).unwrap_or(false) {
-            return Err(ProviderError::Removed);
+            PlatformCard::Directory => {
+                AuthenticationKey::directory(insertion, selected.certificate())
+            }
         }
-        sign_once(&key.ok_or(ProviderError::Failed)?, input, output)
+        .map_err(|error| match error {
+            KeyOpenError::Changed => ProviderError::Removed,
+            KeyOpenError::Native(status) => native_error(status),
+            KeyOpenError::Unavailable => ProviderError::Failed,
+        })?;
+        sign_once(&key, input, output)
     }
 }
 
 const fn completed(status: i32, expected: u32, written: u32) -> Result<(), ProviderError> {
+    if status == S_OK && expected == written {
+        Ok(())
+    } else {
+        Err(native_error(status))
+    }
+}
+
+const fn native_error(status: i32) -> ProviderError {
     match status {
-        S_OK if expected == written => Ok(()),
         SCARD_E_CANCELLED | SCARD_W_CANCELLED_BY_USER | NTE_USER_CANCELLED => {
-            Err(ProviderError::Cancelled)
+            ProviderError::Cancelled
         }
-        SCARD_W_WRONG_CHV => Err(ProviderError::Incorrect),
-        SCARD_W_CHV_BLOCKED => Err(ProviderError::Locked),
-        SCARD_W_REMOVED_CARD | SCARD_E_NO_SMARTCARD => Err(ProviderError::Removed),
-        _ => Err(ProviderError::Failed),
+        SCARD_W_WRONG_CHV => ProviderError::Incorrect,
+        SCARD_W_CHV_BLOCKED => ProviderError::Locked,
+        SCARD_W_REMOVED_CARD | SCARD_E_NO_SMARTCARD => ProviderError::Removed,
+        _ => ProviderError::Failed,
     }
 }
 
