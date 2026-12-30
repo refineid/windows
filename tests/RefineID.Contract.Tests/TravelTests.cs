@@ -9,6 +9,8 @@ using Xunit;
 
 public sealed class TravelTests
 {
+    private static readonly DateOnly ExpectedExpiry = new(2032, 1, 2);
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -112,7 +114,7 @@ public sealed class TravelTests
                 ("TravelNationality", "EST"),
                 ("TravelIssuer", "UTO"),
                 ("TravelCardNumber", "SAMPLE"),
-                ("TravelExpiry", new DateOnly(2032, 1, 2).ToString("d", culture)),
+                ("TravelExpiry", ExpectedExpiry.ToString("d", culture)),
             ],
             card.Summary(culture)
         );
@@ -175,7 +177,7 @@ public sealed class TravelTests
         var details = Read(key + Holder);
         Assert.Equal(kind, details.Kind.ToString());
         Assert.Equal(TravelSex.Unspecified, details.Sex);
-        Assert.Equal(new DateOnly(2032, 1, 2), details.Expiry);
+        Assert.Equal(ExpectedExpiry, details.Expiry);
         Assert.Null(details.GivenNames);
         var other = Read(key.Replace("SAMPLE", "OTHER", StringComparison.Ordinal));
         var issuer = Read(key.Replace("UTO", "FIN", StringComparison.Ordinal));

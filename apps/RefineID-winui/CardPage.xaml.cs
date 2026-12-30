@@ -28,7 +28,7 @@ using Microsoft.UI.Xaml.Navigation;
 )]
 internal sealed partial class CardPage : Page
 {
-    private static readonly TimeSpan ReaderPollInterval = TimeSpan.FromSeconds(2);
+    private const double BusyOpacity = 0.6;
     private const int CommandDigitCapacity = 12;
     private const int DefaultPin1MinDigits = 4;
     private const int DefaultEstonianPin2MinDigits = 5;
@@ -56,7 +56,7 @@ internal sealed partial class CardPage : Page
     public CardPage()
     {
         this.InitializeComponent();
-        this.readerPollTimer = new DispatcherTimer { Interval = ReaderPollInterval };
+        this.readerPollTimer = new DispatcherTimer { Interval = ReaderList.PollInterval };
         this.readerPollTimer.Tick += (s, e) => this.PollReaders();
         this.Loaded += this.OnLoaded;
         this.Unloaded += this.OnUnloaded;
@@ -1188,7 +1188,7 @@ internal sealed partial class CardPage : Page
         this.snapshot = null;
         this.ClearAllSecretFields();
         this.ManagementPanel.IsHitTestVisible = false;
-        this.ManagementPanel.Opacity = 0.6;
+        this.ManagementPanel.Opacity = BusyOpacity;
         this.ShowCardSections(null);
     }
 

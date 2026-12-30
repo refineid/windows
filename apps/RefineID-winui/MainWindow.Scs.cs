@@ -367,7 +367,8 @@ internal sealed partial class MainWindow
             PasswordRevealMode = PasswordRevealMode.Hidden,
             MaxLength = request.PinCapacity,
         };
-        var body = new StackPanel { Spacing = 12 };
+        const double ConsentSpacing = 12;
+        var body = new StackPanel { Spacing = ConsentSpacing };
         body.Children.Add(
             new TextBlock
             {

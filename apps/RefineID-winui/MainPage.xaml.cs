@@ -49,6 +49,10 @@ internal sealed partial class MainPage : Page
     private const int DefaultEstonianPin2MinLength = 5;
     private const int DefaultFineidPin2MinLength = 6;
     private const int DefaultPin2MaxLength = 12;
+    private const double DropHighlightThickness = 2;
+    private const double PinFieldWidth = 240;
+    private const double PinDialogSpacing = 8;
+
     private const int OutcomeAutoClearSeconds = 3;
 
     /// <summary>Pairing-state poll cadence.</summary>
@@ -106,7 +110,7 @@ internal sealed partial class MainPage : Page
         }
 
         this.dispatcher = DispatcherQueue.GetForCurrentThread();
-        this.cardPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        this.cardPollTimer = new DispatcherTimer { Interval = ReaderList.PollInterval };
         this.cardPollTimer.Tick += (s, e) => this.CheckLocalCard();
         this.Loaded += this.OnLoaded;
         this.Unloaded += this.OnUnloaded;
@@ -1170,7 +1174,7 @@ internal sealed partial class MainPage : Page
         {
             args.AcceptedOperation = DataPackageOperation.Copy;
             this.DocumentDropBox.BorderBrush = LookupBrush("AccentFillColorDefaultBrush");
-            this.DocumentDropBox.BorderThickness = new Thickness(2);
+            this.DocumentDropBox.BorderThickness = new Thickness(DropHighlightThickness);
         }
     }
 
@@ -1902,13 +1906,13 @@ internal sealed partial class MainPage : Page
         {
             MaxLength = maxLength,
             PasswordRevealMode = PasswordRevealMode.Hidden,
-            Width = 240,
+            Width = PinFieldWidth,
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         string pinLabel = Strings.Get("Pin2Label");
         AutomationProperties.SetName(pinBox, pinLabel);
 
-        StackPanel content = new() { Spacing = 8 };
+        StackPanel content = new() { Spacing = PinDialogSpacing };
         content.Children.Add(summaryText);
         content.Children.Add(pinBox);
 

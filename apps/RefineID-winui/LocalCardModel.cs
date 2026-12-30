@@ -35,6 +35,8 @@ internal sealed class DocumentSignReport
 /// <summary>Reader list result from settings FFI.</summary>
 internal sealed class ReaderList
 {
+    internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
+
     [JsonPropertyName("readers")]
     public IReadOnlyList<string> Readers { get; init; } = [];
 }

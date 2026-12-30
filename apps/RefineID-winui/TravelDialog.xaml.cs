@@ -14,6 +14,8 @@ using Microsoft.UI.Xaml.Media;
 // The selected card or scanner must remain available for the life of the view.
 internal sealed partial class TravelDialog : ContentDialog
 {
+    private const double DetailVerticalMargin = 6;
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
@@ -292,7 +294,12 @@ internal sealed partial class TravelDialog : ContentDialog
         var value = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
         value.TextAlignment = TextAlignment.Right;
         caption.VerticalAlignment = value.VerticalAlignment = VerticalAlignment.Center;
-        caption.Margin = value.Margin = new Thickness(0, 6, 0, 6);
+        caption.Margin = value.Margin = new Thickness(
+            0,
+            DetailVerticalMargin,
+            0,
+            DetailVerticalMargin
+        );
         AutomationProperties.SetLabeledBy(value, caption);
         Grid.SetRow(caption, row);
         Grid.SetRow(value, row);

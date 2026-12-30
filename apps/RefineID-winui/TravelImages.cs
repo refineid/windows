@@ -19,6 +19,19 @@ using AppPickers = Microsoft.Windows.Storage.Pickers;
 
 internal sealed partial class TravelDialog
 {
+    private readonly record struct PreviewSize(
+        double Width,
+        double HeightDivisor,
+        double MinimumHeight,
+        double MaximumHeight
+    )
+    {
+        internal double HeightFor(double available) =>
+            Math.Clamp(available / HeightDivisor, MinimumHeight, MaximumHeight);
+    }
+
+    private static readonly PreviewSize PortraitSize = new(156, 4, 96, 192);
+    private static readonly PreviewSize SignatureSize = new(192, 12, 32, 68);
     private readonly Action<string> exportError;
     private CancellationTokenSource? encoding;
 
@@ -53,14 +66,13 @@ internal sealed partial class TravelDialog
 
         button.Click -= this.Media_Click;
         // Reserve two thirds of the window for the holder, fields and native dialog controls.
+        PreviewSize size = portrait ? PortraitSize : SignatureSize;
         double height = this.window.Content.ActualSize.Y;
         button.Content = new Image
         {
             Source = bitmap,
-            MaxWidth = portrait ? 156 : 192,
-            MaxHeight = portrait
-                ? Math.Clamp(height / 4, 96, 192)
-                : Math.Clamp(height / 12, 32, 68),
+            MaxWidth = size.Width,
+            MaxHeight = size.HeightFor(height),
             Stretch = Stretch.Uniform,
         };
         AutomationProperties.SetName(

@@ -15,6 +15,21 @@ fi
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
+if command -v dotnet > /dev/null 2>&1; then
+    python3 -B "$root/tools/check-csharp.py" "$@"
+else
+    case " $* " in
+        *" --staged "*) git diff --cached --quiet -- '*.cs' || {
+            echo "Install the .NET SDK to check staged C# sources." >&2
+            exit 1
+        } ;;
+        *" --diff-base "*) git diff --quiet "$2" "$4" -- '*.cs' || {
+            echo "Install the .NET SDK to check outgoing C# sources." >&2
+            exit 1
+        } ;;
+    esac
+fi
+
 if [ "$meta_only" -eq 0 ]; then
     cargo fmt --check
     cargo run -q -p xtask -- check-magic-numbers "$@"

@@ -24,7 +24,8 @@ internal sealed class Lab(TestCard card, X509Certificate2 server, Warmup warmup,
         builder.WebHost.UseKestrel(options =>
         {
             options.AddServerHeader = false;
-            options.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(5);
+            const int KeepAliveMinutes = 5;
+            options.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(KeepAliveMinutes);
             options.Listen(
                 IPAddress.Loopback,
                 0,

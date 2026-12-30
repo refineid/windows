@@ -13,6 +13,8 @@ using System.Text.Json;
 internal static class IssuerDirectory
 {
     private static readonly Uri Catalog = new("https://dvv.fineid.fi/api/v1/cas");
+    private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(45);
+
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromDays(7);
     private const int MaximumAuthorities = 32;
     private const int MaximumCatalogBytes = 256 * 1024;
@@ -39,7 +41,7 @@ internal static class IssuerDirectory
             {
                 MaxResponseContentBufferSize = MaximumCatalogBytes,
             };
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var deadline = new CancellationTokenSource(FetchTimeout);
             await UpdateAsync(client, path, deadline.Token).ConfigureAwait(false);
         }
         catch (Exception error)

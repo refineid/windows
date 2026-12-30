@@ -17,6 +17,14 @@ internal sealed class DriverDownload
     private const string BaseUrl = "https://refineid.github.io/windows/";
     private const string Arm64File = "windows-drivers-nightly-arm64.msi";
     private const string X64File = "windows-drivers-nightly-x64.msi";
+    private const int ApprovalFieldCount = 3; // version, arm64, x64
+    private const int HexDigitsPerByte = 2; // RFC 4648 section 8
+    private const int HexLength = SHA256.HashSizeInBytes * HexDigitsPerByte;
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(1);
+
+    // Windows URLZONE_INTERNET, urlmon.h.
+    private const int InternetZone = 3;
+
     private const int MaximumChecksumBytes = 256;
     private const int MaximumInstallerBytes = 16 * 1024 * 1024;
     private static readonly Uri Checksums = new(BaseUrl + "SHA256SUMS");
@@ -33,7 +41,51 @@ internal sealed class DriverDownload
     private readonly string? approvedDigest;
     internal bool IsSignedRelease => this.approvedDigest is not null;
 
-    private DriverDownload(Version version, string platform, string digest)
+    // doc/installer-upgrade.md: canonical UTC YY.M.D.HHMM with decimal
+    // components and no zero padding. Only accept two-digit release years.
+    private sealed class ReleaseStamp
+    {
+        private readonly string canonical;
+
+        private ReleaseStamp(string canonical) => this.canonical = canonical;
+
+        public override string ToString() => this.canonical;
+
+        internal static ReleaseStamp? Parse(string text)
+        {
+            if (
+                !Version.TryParse(text, out Version? version)
+                || version.ToString() != text
+                || version.Revision < 0
+            )
+            {
+                return null;
+            }
+
+            // The final two decimal positions are minutes, not elapsed
+            // minutes since midnight. Reject 24:00 instead of rolling dates.
+            const int MinuteRadix = 100;
+            var (hour, minute) = Math.DivRem(version.Revision, MinuteRadix);
+            if (hour > TimeOnly.MaxValue.Hour || minute > TimeOnly.MaxValue.Minute)
+            {
+                return null;
+            }
+            string date = FormattableString.Invariant(
+                $"20{version.Major}.{version.Minor}.{version.Build}"
+            );
+            return DateOnly.TryParseExact(
+                date,
+                "yyyy.M.d",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out _
+            )
+                ? new ReleaseStamp(text)
+                : null;
+        }
+    }
+
+    private DriverDownload(ReleaseStamp version, string platform, string digest)
     {
         this.approvedDigest = digest;
         this.fileName = $"windows-drivers-stable-{platform}.msi";
@@ -77,16 +129,9 @@ internal sealed class DriverDownload
             JsonElement record = document.RootElement;
             if (
                 record.ValueKind != JsonValueKind.Object
-                || record.EnumerateObject().Count() != 3
+                || record.EnumerateObject().Count() != ApprovalFieldCount
                 || Field(record, "version") is not string text
-                || !Version.TryParse(text, out Version? version)
-                || version.ToString() != text
-                || version.Major is < 10 or > 99
-                || version.Minor is < 1 or > 12
-                || version.Build < 1
-                || version.Build > DateTime.DaysInMonth(2000 + version.Major, version.Minor)
-                || version.Revision is < 0 or > 2359
-                || version.Revision % 100 > 59
+                || ReleaseStamp.Parse(text) is not ReleaseStamp version
                 || Field(record, "arm64") is not string arm
                 || !IsDigest(arm)
                 || Field(record, "x64") is not string intel
@@ -114,7 +159,7 @@ internal sealed class DriverDownload
                 ? field.GetString()
                 : null;
         static bool IsDigest(string hex) =>
-            hex.Length == SHA256.HashSizeInBytes * 2 && hex.All(char.IsAsciiHexDigit);
+            hex.Length == HexLength && hex.All(char.IsAsciiHexDigit);
     }
 
     internal static DriverDownload? Select(Architecture os) =>
@@ -128,7 +173,7 @@ internal sealed class DriverDownload
     internal async Task<byte[]> FetchAsync(HttpClient? client = null)
     {
         client ??= Client;
-        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(60));
+        using CancellationTokenSource deadline = new(DownloadTimeout);
         if (this.IsSignedRelease)
         {
             byte[] package = await this.FetchReleaseAsync(client, deadline.Token)
@@ -222,7 +267,7 @@ internal sealed class DriverDownload
             {
                 await File.WriteAllTextAsync(
                         temporary + ":Zone.Identifier",
-                        $"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={this.Address.AbsoluteUri}\r\n"
+                        $"[ZoneTransfer]\r\nZoneId={InternetZone}\r\nHostUrl={this.Address.AbsoluteUri}\r\n"
                     )
                     .ConfigureAwait(false);
                 await file.WriteAsync(installer).ConfigureAwait(false);
@@ -303,7 +348,6 @@ internal sealed class DriverDownload
 
     private static string ParseChecksum(string line, string fileName)
     {
-        const int HexLength = SHA256.HashSizeInBytes * 2;
         string suffix = "  " + fileName;
         if (
             line.Length != HexLength + suffix.Length

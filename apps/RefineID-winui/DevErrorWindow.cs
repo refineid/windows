@@ -74,6 +74,14 @@ internal sealed partial class DevErrorWindow : Window
     private const string ClearedFileName = "dev-errors-cleared";
 
     /// <summary>The window's size when it first opens, in pixels.</summary>
+    private const double PanelSpacing = 8;
+    private const double HorizontalInset = 12;
+
+    // Insertion string order in DevErrorLog.ReportEvent.
+    private const int MessageField = 0;
+    private const int ProgramField = 1;
+    private const int OccurrencesField = 2;
+
     private static readonly SizeInt32 InitialSize = new(820, 320);
 
     /// <summary>
@@ -89,7 +97,12 @@ internal sealed partial class DevErrorWindow : Window
     private static EventLogWatcher? watcher;
 
     private readonly DispatcherQueue dispatcher;
-    private readonly StackPanel rows = new() { Spacing = 6, Padding = new Thickness(12) };
+    private const double RowSpacing = 6;
+    private readonly StackPanel rows = new()
+    {
+        Spacing = RowSpacing,
+        Padding = new Thickness(HorizontalInset),
+    };
     private readonly List<DevErrorEntry> entries = [];
     private bool shuttingDown;
 
@@ -111,9 +124,9 @@ internal sealed partial class DevErrorWindow : Window
         StackPanel actions = new()
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Spacing = PanelSpacing,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Padding = new Thickness(12, 8, 12, 0),
+            Padding = new Thickness(HorizontalInset, PanelSpacing, HorizontalInset, 0),
         };
         actions.Children.Add(copyAll);
         actions.Children.Add(clear);
@@ -303,15 +316,21 @@ internal sealed partial class DevErrorWindow : Window
     private static DevErrorEntry? EntryOf(EventRecord record)
     {
         IList<EventProperty> properties = record.Properties;
-        if (properties.Count == 0 || properties[0].Value is not string message)
+        if (
+            properties.Count <= MessageField
+            || properties[MessageField].Value is not string message
+        )
         {
             return null;
         }
 
-        string program = properties.Count > 1 && properties[1].Value is string name ? name : "";
+        string program =
+            properties.Count > ProgramField && properties[ProgramField].Value is string name
+                ? name
+                : "";
         int occurrences =
-            properties.Count > 2
-            && properties[2].Value is string count
+            properties.Count > OccurrencesField
+            && properties[OccurrencesField].Value is string count
             && int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
             && parsed > 0
                 ? parsed

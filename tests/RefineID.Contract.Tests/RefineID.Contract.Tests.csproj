@@ -28,6 +28,8 @@
       Include="../../apps/RefineID-winui/VerificationLayout.cs"
       Link="VerificationLayout.cs"
     />
+    <Compile Include="../../apps/RefineID-winui/FirewallService.cs" Link="FirewallService.cs" />
+
     <Compile Include="../../apps/RefineID-winui/DriverDownload.cs" Link="DriverDownload.cs" />
     <Compile Include="../../apps/RefineID-winui/IssuerDirectory.cs" Link="IssuerDirectory.cs" />
   </ItemGroup>

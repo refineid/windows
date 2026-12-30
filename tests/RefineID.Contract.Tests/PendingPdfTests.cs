@@ -88,7 +88,10 @@ public sealed class PendingPdfTests : IDisposable
         Assert.Equal("original", File.ReadAllText(this.original));
         Assert.Equal("earlier", File.ReadAllText(taken));
         Assert.False(File.Exists(wrong));
-        Assert.Equal(2, this.source.EnumerateFiles().Count());
+        Assert.Equal(
+            new[] { this.original, taken }.Order(),
+            this.source.EnumerateFiles().Select(file => file.FullName).Order()
+        );
     }
 
     [Fact]
