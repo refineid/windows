@@ -7,6 +7,5 @@
 #![forbid(unsafe_code)]
 
 pub mod card_pin;
-pub mod scs;
 pub mod service;
 pub mod travel;

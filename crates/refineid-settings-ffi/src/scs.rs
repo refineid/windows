@@ -7,8 +7,8 @@
 use std::{ffi::CString, panic::catch_unwind, time::SystemTime};
 
 use refineid_auth::{UnvalidatedSecret, credentials::PIN_MAX_LENGTH};
-use refineid_card_manager_core::scs::{LocalService, PinFailure, ReaderGeneration};
 use refineid_scs::{SignOperation, SignPurpose, SignRequest, http, localhost, values};
+use refineid_scs_local::{LocalService, PinFailure, ReaderGeneration};
 use zeroize::Zeroizing;
 
 type Output = extern "C" fn(*const u8, usize);

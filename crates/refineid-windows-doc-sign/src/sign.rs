@@ -4,7 +4,7 @@
 //! computer under the PIN 2 the user typed, or, when no reader holds a
 //! card, on the paired phone, which asks for PIN 2 itself.
 //!
-//! Both paths are core's: `service::reader::sign` drives the card
+//! Both paths are core's: `service::reader::sign_local` drives the card
 //! session, `remote::sign_on_phone` the phone through [`crate::phone`],
 //! and both finish the document the same way: a signature timestamp
 //! from the default authority, the chain and revocation material, an
@@ -35,7 +35,6 @@ use refineid_doc_sign::service::{
 use refineid_doc_sign::signed_name::PendingSignedName;
 use refineid_doc_sign::x509::DateTime;
 use refineid_pace::Can;
-use refineid_pcsc::PcscBackend;
 
 use crate::phone::{PhoneSignFailure, SigningSource};
 
@@ -348,8 +347,7 @@ fn sign_unreported(
                 }
             }
             let mut source = OneShotPin(pin.take());
-            refineid_doc_sign::service::reader::sign(
-                &PcscBackend,
+            refineid_doc_sign::service::reader::sign_local(
                 SignOptions {
                     input: request.input,
                     output,

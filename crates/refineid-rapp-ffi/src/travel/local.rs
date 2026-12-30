@@ -34,7 +34,7 @@ unsafe fn target(reader: *const u8, size: usize, events: u32) -> Result<LocalTra
     // SAFETY: caller provides a readable slice for this call only.
     let bytes = unsafe { copy_bytes(reader, size, MAX_READER_BYTES, "reader") }?;
     let name = String::from_utf8(bytes).map_err(|_| failed())?;
-    Ok(LocalTravel::new(name, events))
+    LocalTravel::select(name, events).map_err(failure)
 }
 
 /// # Safety

@@ -180,6 +180,8 @@ internal sealed partial class ScsNative : SafeHandleZeroOrMinusOneIsInvalid
                 remaining = retries;
             }
         );
+        // A web request alone must not open a PIN warning. Only report
+        // feedback for a credential the holder was actually asked to use.
         if (slot is PinSlot used && feedback != ScsFeedback.None)
         {
             this.report?.Invoke(used, feedback, remaining);

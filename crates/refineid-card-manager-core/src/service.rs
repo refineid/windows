@@ -11,7 +11,11 @@ use crate::card_pin::{
 use refineid_atr::Atr;
 pub use refineid_card_ops::inspect::ReaderInventory;
 pub use refineid_card_ops::inspect::{CardSnapshot, ContactlessSnapshot};
-use refineid_card_ops::{ChipSerial, document::DocumentRegistry, inspect as cards, pin};
+use refineid_card_ops::{
+    ChipSerial,
+    document::{DocumentRegistry, LocalDocumentReader},
+    inspect as cards, pin,
+};
 use refineid_pace::Can;
 pub use refineid_pcsc::{ReaderFilter, ReaderInfo};
 
@@ -20,8 +24,7 @@ pub use refineid_pcsc::{ReaderFilter, ReaderInfo};
 /// # Errors
 /// Returns inventory failures from PC/SC.
 pub fn local_slots() -> Result<Vec<ReaderInfo>, PcscError> {
-    use refineid_pcsc::ReaderBackend as _;
-    PcscBackend.enumerate()
+    LocalDocumentReader::with_workstation(LocalDocumentReader::inventory)
 }
 use refineid_pcsc::{PcscBackend, PcscError, ReaderId, ReaderPickError};
 
@@ -30,7 +33,7 @@ use refineid_pcsc::{PcscBackend, PcscError, ReaderId, ReaderPickError};
 /// # Errors
 /// Returns inventory failures from PC/SC.
 pub fn present_readers() -> Result<Vec<String>, PcscError> {
-    cards::present_readers(&PcscBackend)
+    Ok(ReaderInventory::from_slots(local_slots()?).into_occupied())
 }
 
 /// Inspect a contact card for display.
@@ -38,7 +41,11 @@ pub fn present_readers() -> Result<Vec<String>, PcscError> {
 /// # Errors
 /// Returns Core selection and inspection failures.
 pub fn inspect(reader_filter: Option<&ReaderFilter>) -> Result<CardSnapshot, CardPinError> {
-    let inspect = || DocumentRegistry::default().inspect_contact(&PcscBackend, reader_filter);
+    let inspect = || {
+        LocalDocumentReader::with_workstation(|reader| {
+            reader.operate(|registry, backend| registry.inspect_contact(backend, reader_filter))
+        })
+    };
     let result = inspect();
     if let Err(CardPinError::ReaderPick(ReaderPickError::CardMute { .. })) = &result
         && let Some(filter) = reader_filter
@@ -115,14 +122,22 @@ pub fn begin_maintenance(
     entry: pin::MaintenanceEntry,
     reader: String,
 ) -> Result<pin::DisplayedMaintenance, CardPinError> {
-    pin::DisplayedMaintenance::capture(&PcscBackend, entry, &ReaderId::new(reader))
+    LocalDocumentReader::with_workstation(|local| {
+        local.operate(|registry, backend| {
+            registry.capture_maintenance(backend, entry, &ReaderId::new(reader))
+        })
+    })
 }
 
 fn selected(
     expected: &ChipSerial,
     prompt: pin::DisplayedMaintenance,
 ) -> Result<pin::BoundCardSession, CardPinError> {
-    DocumentRegistry::default().open_displayed_maintenance(&PcscBackend, prompt, expected)
+    LocalDocumentReader::with_workstation(|reader| {
+        reader.operate(|registry, backend| {
+            registry.open_displayed_maintenance(backend, prompt, expected)
+        })
+    })
 }
 
 /// Set up the pending PINs on the displayed card.
