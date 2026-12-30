@@ -77,6 +77,9 @@ internal sealed partial class MainPage : Page
     private RemoteIdentity? remoteIdentity;
     private string? contactlessReaderWithoutCan;
     private bool hasPairing;
+    private ReaderList inventory = new();
+    private bool cardUnresponsive;
+    private TravelWindow? travelWindow;
     private ulong? readingGeneration;
     private string? selectedReader;
     private bool started;
@@ -187,6 +190,7 @@ internal sealed partial class MainPage : Page
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
         this.isLoaded = false;
+        this.travelWindow?.Close();
         this.pairingGeneration++;
         this.ReleaseRemoteIdentity();
         this.inspectionGeneration++;
@@ -528,6 +532,11 @@ internal sealed partial class MainPage : Page
 
     private async Task ShowTravelAsync(TravelSource source, string? holder)
     {
+        if (this.travelWindow is not null)
+        {
+            this.travelWindow.Activate();
+            return;
+        }
         if (
             this.modalDialogOpen
             || this.documentBusy
@@ -540,17 +549,14 @@ internal sealed partial class MainPage : Page
         this.modalDialogOpen = true;
         try
         {
-            var dialog = new TravelDialog(
+            this.travelWindow = new TravelWindow(
                 window,
                 source,
                 holder,
                 PollInterval,
                 this.ShowStatusError
-            )
-            {
-                XamlRoot = this.XamlRoot,
-            };
-            await dialog.ShowAsync();
+            );
+            await this.travelWindow.ShowAsync().ConfigureAwait(true);
         }
         catch (Exception error)
             when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
@@ -559,13 +565,14 @@ internal sealed partial class MainPage : Page
         }
         finally
         {
+            this.travelWindow = null;
             this.modalDialogOpen = false;
-            if (source is LocalTravelSource)
+            if (this.isLoaded && source is LocalTravelSource)
             {
                 this.inspectedReaders = null;
                 await this.CheckLocalCardAsync().ConfigureAwait(true);
             }
-            else
+            else if (this.isLoaded)
             {
                 this.RefreshRemoteCard();
             }
@@ -822,7 +829,7 @@ internal sealed partial class MainPage : Page
 
     private async Task CheckLocalCardAsync()
     {
-        if (this.checkingLocalCard || this.documentBusy)
+        if (this.checkingLocalCard || this.documentBusy || this.travelWindow is not null)
         {
             return;
         }
@@ -846,10 +853,10 @@ internal sealed partial class MainPage : Page
     private async Task InspectLocalCardOnChangeAsync()
     {
         ulong generation = this.inspectionGeneration;
-        IReadOnlyList<string> readers;
+        ReaderList inventory;
         try
         {
-            readers = await Task.Run(LocalCardService.PresentReaders).ConfigureAwait(true);
+            inventory = await Task.Run(LocalCardService.Inventory).ConfigureAwait(true);
         }
         catch (NativeRappException)
         {
@@ -879,8 +886,12 @@ internal sealed partial class MainPage : Page
             return;
         }
 
+        var readers = inventory.Readers;
+        bool unchanged = inventory.SameSlots(this.inventory);
+        this.inventory = inventory;
         if (
-            this.inspectedReaders is not null
+            unchanged
+            && this.inspectedReaders is not null
             && readers.SequenceEqual(this.inspectedReaders, StringComparer.Ordinal)
             && (this.retryAt is null || DateTimeOffset.UtcNow < this.retryAt)
         )
@@ -921,6 +932,9 @@ internal sealed partial class MainPage : Page
             }
 
             this.UpdateReaderSelector(readers, targetReader);
+            this.cardUnresponsive =
+                targetReader is not null
+                && inventory.Observations.GetValueOrDefault(targetReader)?.Mute == true;
 
             if (targetReader is not null)
             {
@@ -1008,6 +1022,8 @@ internal sealed partial class MainPage : Page
 
     private void ClearLocalCardState()
     {
+        this.cardUnresponsive = false;
+        this.inventory = new();
         this.selectedReader = null;
         this.inspectedReaders = null;
         this.autoOpenedCardKey = null;
@@ -1031,6 +1047,7 @@ internal sealed partial class MainPage : Page
         this.localCard = null;
         this.contactlessReaderWithoutCan = null;
         this.inspectedReaders = readers;
+        // A busy reader can become available without another insertion.
         this.retryAt = DateTimeOffset.UtcNow + RetryInterval;
         this.AbortActivePinPrompt();
         this.RefreshUi();
@@ -2203,6 +2220,17 @@ internal sealed partial class MainPage : Page
             );
             this.ForgetIdentityButton.Visibility = Visibility.Visible;
         }
+        else if (!this.inventory.SuggestRemoteReader)
+        {
+            this.SetIdentityDisplay(
+                Strings.Get(this.cardUnresponsive ? "CardNotResponding" : "InsertCard"),
+                LookupBrush("TextFillColorSecondaryBrush"),
+                interactive: false
+            );
+            this.ForgetIdentityButton.Visibility = this.hasPairing
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
         else
         {
             string label = Strings.Get(
@@ -2220,7 +2248,14 @@ internal sealed partial class MainPage : Page
 
         string? hint =
             this.localCard?.Travel is not null
-            || (!hasLocalReader && this.remoteIdentity?.Scanner is not null)
+            || (
+                !hasLocalReader
+                && this.remoteIdentity?.Scanner is not null
+                && (
+                    this.inventory.SuggestRemoteReader
+                    || this.remoteIdentity.Card != DisplayedCard.Unavailable
+                )
+            )
                 ? Strings.Get("ReadTravelDocument")
                 : null;
         ToolTipService.SetToolTip(this.IdentityActionButton, hint);
@@ -2228,7 +2263,11 @@ internal sealed partial class MainPage : Page
         this.ReaderSelectorBox.IsEnabled = !this.documentBusy;
 
         bool showPinCodesButton = !hasStatusMessage && hasLocalReader;
-        bool showRemoteButton = !hasStatusMessage && !hasLocalReader && !this.hasPairing;
+        bool showRemoteButton =
+            this.inventory.SuggestRemoteReader
+            && !hasStatusMessage
+            && !hasLocalReader
+            && !this.hasPairing;
         this.PinCodesButton.Visibility = showPinCodesButton
             ? Visibility.Visible
             : Visibility.Collapsed;

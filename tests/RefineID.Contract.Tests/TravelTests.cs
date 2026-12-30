@@ -11,6 +11,39 @@ public sealed class TravelTests
 {
     private static readonly DateOnly ExpectedExpiry = new(2032, 1, 2);
 
+    [Fact]
+    public void Same_reader_reinspects_on_power_up_or_reinsertion_only()
+    {
+        static ReaderList Scan(uint events, bool mute) =>
+            new()
+            {
+                Readers = ["contact"],
+                Observations = new() { ["contact"] = new(events, mute) },
+            };
+        const uint InitialInsertion = 1;
+        const uint Removal = InitialInsertion + 1;
+        const uint Reinsertion = Removal + 1;
+        var idle = Scan(InitialInsertion, true);
+        Assert.True(idle.SameSlots(Scan(InitialInsertion, true)));
+        Assert.False(idle.SameSlots(Scan(InitialInsertion, false)));
+        Assert.False(idle.SameSlots(Scan(Reinsertion, true)));
+        Assert.False(idle.SameSlots(new ReaderList()));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Empty_slot_and_no_reader_remain_distinct_over_the_native_boundary(bool suggest)
+    {
+        string payload = suggest
+            ? """{"readers":[],"suggest_remote_reader":true}"""
+            : """{"readers":[],"suggest_remote_reader":false}""";
+        var result = JsonSerializer.Deserialize<ReaderList>(payload);
+        Assert.NotNull(result);
+        Assert.Empty(result.Readers);
+        Assert.Equal(suggest, result.SuggestRemoteReader);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -79,6 +112,24 @@ public sealed class TravelTests
                 RappJsonContext.Default.NativeEnvelopeTravelDisclosure
             )!
             .Data!;
+
+    [Fact]
+    public void Image_export_uses_verified_surname_first_and_omits_document_identifiers()
+    {
+        var document = Read(Document + Holder + ""","given_names":"ÄNNE-LIISA McKay" """);
+        Assert.Equal(
+            "SAMPLE ÄNNE-LIISA McKay - Portrait.png",
+            document.ExportName(TravelPart.Portrait)
+        );
+        Assert.Equal(
+            "SAMPLE ÄNNE-LIISA McKay - Signature.png",
+            document.ExportName(TravelPart.Signature)
+        );
+        Assert.Equal(
+            "SAMPLE - Portrait.png",
+            Read(Document + Holder).ExportName(TravelPart.Portrait)
+        );
+    }
 
     [Fact]
     public void Travel_heading_formats_chip_names_only_for_display()

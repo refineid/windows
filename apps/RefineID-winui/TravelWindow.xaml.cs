@@ -6,14 +6,18 @@ namespace RefineID;
 using System.Globalization;
 using System.IO;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
 
 // The selected card or scanner must remain available for the life of the view.
-internal sealed partial class TravelDialog : ContentDialog
+internal sealed partial class TravelWindow : Window
 {
+    private static readonly SizeInt32 ExpandedSize = new(420, 554);
     private const double DetailVerticalMargin = 6;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -29,7 +33,7 @@ internal sealed partial class TravelDialog : ContentDialog
     private bool KeepOpenOnDeactivation =>
         this.source.CanStayOpenOnDeactivation(this.window.MonitorsSession);
 
-    internal TravelDialog(
+    internal TravelWindow(
         MainWindow window,
         TravelSource source,
         string? holder,
@@ -44,50 +48,126 @@ internal sealed partial class TravelDialog : ContentDialog
         this.timer = this.DispatcherQueue.CreateTimer();
         this.timer.Interval = poll;
         this.timer.Tick += this.PollSource;
-        if (source is LocalTravelSource)
-        {
-            this.Title = Strings.Get("LocalTravelTitle");
-            this.TravelCan.Visibility = Visibility.Visible;
-            this.PrimaryButtonText = Strings.Get("TravelRead");
-            this.IsPrimaryButtonEnabled = false;
-            this.DefaultButton = ContentDialogButton.Primary;
-            this.PrimaryButtonClick += this.ReadLocal;
-        }
+        this.Title = Strings.Get(source is LocalTravelSource ? "LocalTravelTitle" : "TravelTitle");
+        this.AppWindow.SetIcon("Assets/AppIcon.ico");
+        this.ReadButton.Content = Strings.Get("TravelRead");
         if (holder is not null)
         {
             this.Holder.Text = holder;
             this.Holder.Visibility = Visibility.Visible;
         }
-        this.Opened += async (_, _) =>
+        this.Closed += (_, _) =>
         {
-            if (GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(this.window))
-            {
-                this.Hide();
-                return;
-            }
-            this.active = true;
-            this.window.SessionChanged += this.Dismiss;
-            if (!this.KeepOpenOnDeactivation)
-            {
-                this.window.Activated += this.Activated;
-            }
-            this.window.Closed += this.OnWindowClosed;
-            this.timer.Start();
-            if (this.source is LocalTravelSource)
-            {
-                _ = this.TravelCan.Focus(FocusState.Programmatic);
-            }
-            else
-            {
-                await this.ReadAsync(TravelPart.Details).ConfigureAwait(true);
-            }
+            this.Clear();
+            this.closed.TrySetResult();
         };
-        this.Closing += (_, _) => this.Clear();
     }
 
-    private void Activated(object sender, WindowActivatedEventArgs args)
+    private readonly TaskCompletionSource closed = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+
+    internal Task ShowAsync()
     {
-        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        this.active = true;
+        this.window.SessionChanged += this.Dismiss;
+        if (this.source is LocalTravelSource)
+        {
+            this.window.LocalReaderRemoved += this.Dismiss;
+        }
+        this.window.Closed += this.OnWindowClosed;
+        this.Activated += this.OnActivation;
+        this.Surface.Loaded += this.Open;
+        this.Place(expanded: this.source is PhoneTravelSource);
+        this.CanPrompt.Visibility = Visibility.Collapsed;
+        this.Activate();
+        return this.closed.Task;
+    }
+
+    private void Place(bool expanded)
+    {
+        var parent = this.window.AppWindow;
+        var area = DisplayArea.GetFromWindowId(parent.Id, DisplayAreaFallback.Nearest).WorkArea;
+        double scale = this.window.Content.XamlRoot.RasterizationScale;
+        static int Centered(int origin, int extent, int length)
+        {
+            const int OpposingMargins = 2;
+            return origin + (extent - length) / OpposingMargins;
+        }
+
+        int width = Math.Min(area.Width, (int)Math.Ceiling(ExpandedSize.Width * scale));
+        int height = Math.Min(
+            area.Height,
+            expanded
+                ? (int)Math.Ceiling(ExpandedSize.Height * scale)
+                : this.PromptHeight(width, scale)
+        );
+        int x = Math.Clamp(
+            Centered(parent.Position.X, parent.Size.Width, width),
+            area.X,
+            area.X + area.Width - width
+        );
+        int y = Math.Clamp(
+            Centered(parent.Position.Y, parent.Size.Height, height),
+            area.Y,
+            area.Y + area.Height - height
+        );
+        this.AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+    }
+
+    private int PromptHeight(int width, double scale)
+    {
+        var outer = this.AppWindow.Size;
+        var client = this.AppWindow.ClientSize;
+        double available = Math.Max(0, width - (outer.Width - client.Width)) / scale;
+        this.Surface.Measure(new Windows.Foundation.Size(available, double.PositiveInfinity));
+        return (int)Math.Ceiling(this.Surface.DesiredSize.Height * scale)
+            + outer.Height
+            - client.Height;
+    }
+
+    private async void Open(object sender, RoutedEventArgs args)
+    {
+        this.Surface.Loaded -= this.Open;
+        if (!this.active)
+        {
+            return;
+        }
+        if (
+            !this.KeepOpenOnDeactivation
+            && GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(this)
+        )
+        {
+            this.Dismiss();
+            return;
+        }
+        this.ThemeChanged(this.Surface, EventArgs.Empty);
+        this.timer.Start();
+        if (this.source is LocalTravelSource local)
+        {
+            await this.ReadLocalAsync(local, []).ConfigureAwait(true);
+        }
+        else
+        {
+            await this.ReadAsync(TravelPart.Details).ConfigureAwait(true);
+        }
+    }
+
+    private void Escape_Invoked(
+        KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args
+    )
+    {
+        args.Handled = true;
+        this.Dismiss();
+    }
+
+    private void OnActivation(object sender, WindowActivatedEventArgs args)
+    {
+        if (
+            !this.KeepOpenOnDeactivation
+            && args.WindowActivationState == WindowActivationState.Deactivated
+        )
         {
             this.Dismiss();
         }
@@ -95,11 +175,14 @@ internal sealed partial class TravelDialog : ContentDialog
 
     private void Dismiss()
     {
-        this.Clear();
-        this.Hide();
+        if (this.active)
+        {
+            this.Clear();
+            this.Close();
+        }
     }
 
-    private void OnWindowClosed(object sender, WindowEventArgs args) => this.Clear();
+    private void OnWindowClosed(object sender, WindowEventArgs args) => this.Dismiss();
 
     private void Clear()
     {
@@ -110,10 +193,18 @@ internal sealed partial class TravelDialog : ContentDialog
         this.active = false;
         this.encoding?.Cancel();
         this.window.SessionChanged -= this.Dismiss;
-        this.window.Activated -= this.Activated;
+        this.window.LocalReaderRemoved -= this.Dismiss;
+        this.Activated -= this.OnActivation;
+        this.Surface.Loaded -= this.Open;
+        this.timer.Tick -= this.PollSource;
         this.window.Closed -= this.OnWindowClosed;
         this.timer.Stop();
         this.localRead?.Cancel();
+        if (this.source is LocalTravelSource && !this.window.MonitorsSession)
+        {
+            NativeRappService.ClearLocalTravel();
+        }
+        this.ClearImages();
         this.TravelCan.Password = string.Empty;
         if (this.reading && this.source is PhoneTravelSource phone)
         {
@@ -219,7 +310,7 @@ internal sealed partial class TravelDialog : ContentDialog
                 }
                 else if (part == TravelPart.Details)
                 {
-                    this.Hide();
+                    this.Dismiss();
                 }
             }
         }
@@ -240,22 +331,33 @@ internal sealed partial class TravelDialog : ContentDialog
 
     private void SetReading(bool busy)
     {
+        if (!this.active)
+        {
+            return;
+        }
         this.reading = busy;
         this.PortraitButton.IsEnabled = !busy && this.encoding is null;
         this.SignatureButton.IsEnabled = !busy && this.encoding is null;
         this.Meter.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         this.Meter.IsIndeterminate = true;
-        this.CloseButtonText = Strings.Get(busy ? "CancelAction" : "TravelDialog/CloseButtonText");
     }
 
     private void ShowMessage(string key)
     {
+        if (!this.active)
+        {
+            return;
+        }
         this.Status.Text = Strings.Get(key);
         this.Status.Visibility = Visibility.Visible;
     }
 
     private void ShowDetails(TravelDisclosure value)
     {
+        if (this.source is LocalTravelSource)
+        {
+            this.Place(expanded: true);
+        }
         this.details = value;
         this.Holder.Text = value.Heading;
         this.Holder.Visibility = Visibility.Visible;

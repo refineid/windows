@@ -17,23 +17,97 @@ using Windows.Storage;
 using Windows.Storage.Streams;
 using AppPickers = Microsoft.Windows.Storage.Pickers;
 
-internal sealed partial class TravelDialog
+internal sealed partial class TravelWindow
 {
-    private readonly record struct PreviewSize(
-        double Width,
-        double HeightDivisor,
-        double MinimumHeight,
-        double MaximumHeight
-    )
-    {
-        internal double HeightFor(double available) =>
-            Math.Clamp(available / HeightDivisor, MinimumHeight, MaximumHeight);
-    }
+    private readonly record struct PreviewSize(double Width, double Height);
 
-    private static readonly PreviewSize PortraitSize = new(156, 4, 96, 192);
-    private static readonly PreviewSize SignatureSize = new(192, 12, 32, 68);
+    private static readonly PreviewSize PortraitSize = new(158, 200);
+    private static readonly PreviewSize SignatureSize = new(224, 68);
+    private const double PreviewCornerRadius = 8;
+
     private readonly Action<string> exportError;
     private CancellationTokenSource? encoding;
+
+    private void ThemeChanged(FrameworkElement sender, object args)
+    {
+        if (!this.active)
+        {
+            return;
+        }
+        this.AppWindow.TitleBar.PreferredTheme =
+            this.Surface.ActualTheme == ElementTheme.Dark
+                ? Microsoft.UI.Windowing.TitleBarTheme.Dark
+                : Microsoft.UI.Windowing.TitleBarTheme.Light;
+        if (this.SignatureButton.Tag is WriteableBitmap original)
+        {
+            this.RenderPreview(this.SignatureButton, original, TravelPart.Signature);
+        }
+    }
+
+    private void ClearImages()
+    {
+        foreach (var button in new[] { this.PortraitButton, this.SignatureButton })
+        {
+            if (button.Tag is WriteableBitmap original)
+            {
+                using var stream = original.PixelBuffer.AsStream();
+                var blankRow = new byte[checked(original.PixelWidth * sizeof(uint))];
+                for (int y = 0; y < original.PixelHeight; y++)
+                {
+                    stream.Write(blankRow);
+                }
+            }
+            button.Tag = null;
+            button.Flyout = null;
+            button.ContextFlyout = null;
+        }
+    }
+
+    private void RenderPreview(Button button, WriteableBitmap original, TravelPart part)
+    {
+        var color = ((SolidColorBrush)this.Holder.Foreground).Color;
+        uint ink = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian([
+            byte.MaxValue,
+            color.R,
+            color.G,
+            color.B,
+        ]);
+        var pixels = original.PixelBuffer.ToArray();
+        try
+        {
+            if (
+                NativeRappService.Preview(
+                    pixels,
+                    (nuint)pixels.Length,
+                    (nuint)original.PixelWidth,
+                    (nuint)original.PixelHeight,
+                    (byte)part,
+                    ink
+                ) == 0
+            )
+            {
+                throw new IOException("Invalid preview");
+            }
+            var preview = new WriteableBitmap(original.PixelWidth, original.PixelHeight);
+            using (var stream = preview.PixelBuffer.AsStream())
+            {
+                stream.Write(pixels);
+            }
+            preview.Invalidate();
+            PreviewSize size = part == TravelPart.Portrait ? PortraitSize : SignatureSize;
+            button.Content = new Image
+            {
+                Source = preview,
+                MaxWidth = size.Width,
+                MaxHeight = size.Height,
+                Stretch = Stretch.Uniform,
+            };
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(pixels);
+        }
+    }
 
     private void ShowImage(TravelPart part, TravelPixels result)
     {
@@ -65,16 +139,11 @@ internal sealed partial class TravelDialog
         menu.Items.Add(save);
 
         button.Click -= this.Media_Click;
-        // Reserve two thirds of the window for the holder, fields and native dialog controls.
-        PreviewSize size = portrait ? PortraitSize : SignatureSize;
-        double height = this.window.Content.ActualSize.Y;
-        button.Content = new Image
-        {
-            Source = bitmap,
-            MaxWidth = size.Width,
-            MaxHeight = size.HeightFor(height),
-            Stretch = Stretch.Uniform,
-        };
+        button.Tag = bitmap;
+        this.RenderPreview(button, bitmap, part);
+        button.Style = (Style)Application.Current.Resources["SubtleButtonStyle"];
+        button.BorderThickness = new Thickness(0);
+        button.CornerRadius = new CornerRadius(PreviewCornerRadius);
         AutomationProperties.SetName(
             button,
             Strings.Get(portrait ? "TravelPhoto" : "TravelSignature")
@@ -89,7 +158,8 @@ internal sealed partial class TravelDialog
             this.encoding is not null
             || this.reading
             || !this.CheckScanner()
-            || button.Content is not Image { Source: WriteableBitmap bitmap }
+            || button.Tag is not WriteableBitmap bitmap
+            || this.details is null
         )
         {
             return;
@@ -109,15 +179,19 @@ internal sealed partial class TravelDialog
             }
             if (saveAs)
             {
+                var part = ReferenceEquals(button, this.PortraitButton)
+                    ? TravelPart.Portrait
+                    : TravelPart.Signature;
+                string name =
+                    this.source is LocalTravelSource ? this.details!.ExportName(part)
+                    : part == TravelPart.Portrait ? "Portrait.png"
+                    : "Signature.png";
                 if (!this.KeepOpenOnDeactivation)
                 {
                     // A foreground-only view hands off just the chosen PNG.
                     this.encoding = null;
                     this.Dismiss();
                 }
-                var name = ReferenceEquals(button, this.PortraitButton)
-                    ? "Photo.png"
-                    : "Signature.png";
                 await this.SaveAsync(png, name, lifetime.Token).ConfigureAwait(true);
             }
             else
@@ -201,7 +275,9 @@ internal sealed partial class TravelDialog
 
     private async Task SaveAsync(IRandomAccessStream png, string name, CancellationToken token)
     {
-        AppPickers.FileSavePicker picker = new(this.window.AppWindow.Id)
+        AppPickers.FileSavePicker picker = new(
+            this.active ? this.AppWindow.Id : this.window.AppWindow.Id
+        )
         {
             SuggestedFileName = name,
             DefaultFileExtension = ".png",

@@ -12,7 +12,7 @@ using Microsoft.UI.Xaml.Navigation;
 using Windows.Graphics;
 using WinRT.Interop;
 
-/// <summary>The single window: a Mica-backed title bar over the main page.</summary>
+/// <summary>The main window owns the desktop session and local travel cache.</summary>
 internal sealed partial class MainWindow : Window
 {
     /// <summary>Initial desktop window size in effective pixels.</summary>
@@ -29,6 +29,100 @@ internal sealed partial class MainWindow : Window
     private const uint SubclassId = 1;
 
     private readonly SubclassProc subclassProc;
+    private readonly DispatcherTimer travelMonitor = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool checkingTravel;
+    private object travelGeneration = new();
+    internal event Action? LocalReaderRemoved;
+
+    // winsmcrd.h GUID_DEVINTERFACE_SMARTCARD_READER
+    private static readonly Guid ReaderInterface = new("50DD5230-BA8A-11D1-BF5D-0000F805F530");
+    private const uint DeviceInterface = 5; // DBT_DEVTYP_DEVICEINTERFACE
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DeviceFilter
+    {
+        public int Size;
+        public uint Type;
+        public uint Reserved;
+        public Guid Class;
+        public char FirstCharacter;
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr RegisterDeviceNotificationW(
+        IntPtr receiver,
+        in DeviceFilter filter,
+        uint flags
+    );
+
+    [DllImport("user32.dll")]
+    private static extern bool UnregisterDeviceNotification(IntPtr registration);
+
+    private static bool IsReaderRemoval(IntPtr payload)
+    {
+        if (payload == IntPtr.Zero || Marshal.ReadInt32(payload) < Marshal.SizeOf<DeviceFilter>())
+        {
+            return false;
+        }
+        var filter = Marshal.PtrToStructure<DeviceFilter>(payload);
+        return filter.Type == DeviceInterface && filter.Class == ReaderInterface;
+    }
+
+    private bool closed;
+
+    internal void MonitorLocalTravel()
+    {
+        if (!this.closed && this.MonitorsSession)
+        {
+            this.travelGeneration = new();
+            this.travelMonitor.Start();
+        }
+    }
+
+    private async void CheckLocalTravel(object? sender, object args)
+    {
+        if (this.checkingTravel)
+        {
+            return;
+        }
+        var observed = this.travelGeneration;
+        this.checkingTravel = true;
+        try
+        {
+            if (
+                await Task.Run(NativeRappService.MonitorLocalTravel).ConfigureAwait(true) == 0
+                && ReferenceEquals(observed, this.travelGeneration)
+            )
+            {
+                this.travelMonitor.Stop();
+            }
+        }
+        finally
+        {
+            this.checkingTravel = false;
+        }
+    }
+
+    private void EndTravel(bool readerRemoved = false)
+    {
+        this.travelMonitor.Stop();
+        if (readerRemoved)
+        {
+            this.LocalReaderRemoved?.Invoke();
+        }
+        else
+        {
+            this.SessionChanged?.Invoke();
+        }
+        try
+        {
+            NativeRappService.ClearLocalTravel();
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // No local travel service is installed.
+        }
+    }
 
     internal bool MonitorsSession { get; }
     internal event Action? SessionChanged;
@@ -112,8 +206,26 @@ internal sealed partial class MainWindow : Window
             && WTSRegisterSessionNotification(hWnd, NotifyForThisSession)
         )
         {
-            this.MonitorsSession = true;
-            this.Closed += (_, _) => WTSUnRegisterSessionNotification(hWnd);
+            var filter = new DeviceFilter
+            {
+                Size = Marshal.SizeOf<DeviceFilter>(),
+                Type = DeviceInterface,
+                Class = ReaderInterface,
+            };
+            const uint WindowHandle = 0;
+            var registration = RegisterDeviceNotificationW(hWnd, in filter, WindowHandle);
+            this.MonitorsSession = registration != IntPtr.Zero;
+            this.travelMonitor.Tick += this.CheckLocalTravel;
+            this.Closed += (_, _) =>
+            {
+                this.closed = true;
+                this.EndTravel();
+                if (registration != IntPtr.Zero)
+                {
+                    UnregisterDeviceNotification(registration);
+                }
+                WTSUnRegisterSessionNotification(hWnd);
+            };
         }
 
         this.RootFrame.Navigated += this.OnNavigated;
@@ -239,9 +351,16 @@ internal sealed partial class MainWindow : Window
         uint dwRefData
     )
     {
-        if (uMsg == WindowMessageSessionChange)
+        // A reattached reader can reuse both its name and PC/SC event count.
+        const uint DeviceChange = 0x0219; // WM_DEVICECHANGE
+        const int DeviceRemoved = 0x8004; // DBT_DEVICEREMOVECOMPLETE
+        if (uMsg == DeviceChange && wParam == DeviceRemoved && IsReaderRemoval(lParam))
         {
-            this.SessionChanged?.Invoke();
+            this.EndTravel(readerRemoved: true);
+        }
+        else if (uMsg == WindowMessageSessionChange)
+        {
+            this.EndTravel();
         }
         else if (uMsg == WindowMessageGetMinMaxInfo && lParam != IntPtr.Zero)
         {
