@@ -244,3 +244,54 @@ See [build cleanup](process/agent-worktrees.md#temporary-windows-builds).
   Compare a fresh session or the [loopback test](../tests/BrowserTls/README.md)
   before changing trust or clearing a profile. No permanent test root
   is needed for the DVV checks we ran.
+
+
+### Web eID
+
+The unpackaged `scripts/build-dev.ps1` build includes a versioned
+`refineid-web-eid.exe`. Install the matching desktop and drivers first.
+The current-user opt-in is separate from the driver MSI and Store app.
+
+1. With the verified desktop running, run
+   `./scripts/register-dev-web-eid.ps1 -Source "$bundle/Desktop"`.
+   This checks the running pair and refuses to shadow another native host.
+2. Install the official [Firefox](https://addons.mozilla.org/en-US/firefox/addon/web-eid-webextension/)
+   and [Edge](https://microsoftedge.microsoft.com/addons/detail/web-eid/gnmckgbandlkacikdndelhfghdejfido)
+   extensions from the browser stores. Use a regular browser window.
+   Close earlier browser sessions if an extension cached a failed status.
+3. For an activated Estonian contact card, first check its Windows key link.
+   Choose ID-card login on [eesti.ee](https://www.eesti.ee/). Check the
+   relying party shown at the identity provider. Verify cancellation before
+   approving an intended login. Record extension discovery, site approval,
+   Windows Security and the service result separately. Never record the
+   challenge, token, personal details or codes.
+4. To undo the opt-in, run `./scripts/register-dev-web-eid.ps1 -Remove`.
+   Use this before reverting to a desktop without the host or installing
+   another provider. Remove the extensions through the browsers if desired.
+
+[Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging)
+and [Edge](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging)
+launch `eu.webeid` on demand. The manifests reference the stable desktop
+location. The browser enforces the manifest's extension allowlist. The
+host checks the expected arguments and requires the same installed
+browser on both pipes in the user's session. This rejects direct calls
+from other applications. It cannot attest to an extension independently
+of the browser or protect a compromised profile or Windows account.
+The holder approves the HTTPS origin locally or on the paired phone.
+Core selects a single registry credential, binds the site and nonce,
+and verifies the proof. A failed operation cannot switch sources or trigger a
+second PIN attempt. A phone login requires an existing live authentication
+offer. A local login uses the same Microsoft smart-card provider as the
+PKCS#11 module. No generic signing request is accepted.
+
+### Dual-interface reader check
+
+With a contact card seated and the pad empty, compare the PC/SC slot
+inventory with the desktop menu. Core keeps every physical observation
+for routing and removal. A second unrecognized proximity sighting alone
+must not move the identity row. Two supported cards must remain selectable.
+
+On the ACR1581 the ICC vendor command queries shared or exclusive mode.
+Windows routes it through `SCardControl`. Microsoft’s USB CCID driver
+can disallow vendor commands even when ordinary card operations work.
+The app leaves the driver policy and reader configuration alone.

@@ -413,6 +413,19 @@ powershell -NoProfile -ExecutionPolicy Bypass `
 A Card Module that a running program has loaded is deleted when Windows
 restarts; the script says when that is needed.
 
+## Web eID authentication
+
+The [development installation](doc/windows-development.md#web-eid)
+can serve Estonia's official Web eID extension in Firefox and Edge.
+It handles ID-card login only. Installations that use ID-software for
+Web eID should keep their existing provider. Registering another host
+under the same name can interrupt browser document signing.
+
+Choose ID-card login on the service. Check the address in the RefineID
+prompt, then use PIN 1 in Windows Security. With an eligible paired phone,
+review and approve on the phone. Keep SCS off unless a separate service
+needs it. Web eID needs no local HTTPS certificate.
+
 ## Signature Creation Service (SCS)
 
 Open **Settings** (gear) → **Signature service (SCS)**. The service is
@@ -421,8 +434,8 @@ use asks Windows to trust a dedicated localhost certificate authority
 for the current user. Turning the switch off removes that trust and
 the server key. Turn it off before uninstalling.
 
-Use one activated Finnish citizen or organizational card in a local
-contact reader. Approve only operations you started. Check the site
+Use one activated Finnish citizen, Finnish organizational or EstEID 2025 card
+in a local contact reader. Approve only operations you started. Check the site
 reported in the request against your browser. A local application
 can also supply that address.
 PIN1 authenticates, PIN2 signs. A website never needs your card PIN.

@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-//! Shared Cargo build script for the three executable MSI payloads.
+//! Shared Cargo build script for the native Windows executables and DLLs.
 
 use std::env;
 use std::error::Error;
@@ -63,6 +63,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             "VFT_DLL",
             "cdylib",
         ),
+        "refineid-windows-web-eid" => {
+            println!("cargo:rustc-env=REFINEID_HOST_VERSION={stamp}");
+            (
+                "refineid-web-eid.exe",
+                "RefineID Web eID",
+                "VFT_APP",
+                "bin=refineid-web-eid",
+            )
+        }
         "refineid-agent" => (
             "refineid-agent.exe",
             "RefineID Agent",

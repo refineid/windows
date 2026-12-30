@@ -291,7 +291,7 @@ mod windows_reading {
             .map_or_else(ContainerLink::Windows, |()| ContainerLink::Unlinked)
     }
 
-    /// Failure before the signature operation.
+    /// Failure opening or using a selected native authentication key.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum KeyOpenError {
         /// The selected card, key or reader changed.
@@ -371,7 +371,7 @@ mod windows_reading {
         /// Borrow the native key for one synchronous CNG operation.
         /// The caller must neither close the handle nor retain it after drop.
         #[must_use]
-        pub const fn handle(&self) -> NCRYPT_HANDLE {
+        pub(crate) const fn handle(&self) -> NCRYPT_HANDLE {
             self.key.0
         }
     }

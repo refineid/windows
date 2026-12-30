@@ -363,7 +363,7 @@ pub unsafe extern "C" fn refineid_settings_string_free(json: *mut c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_settings_present_readers() -> *mut c_char {
     reply_json(|| {
-        refineid_windows_credential_store::routing::inventory_result(service::local_slots())
+        refineid_windows_credential_store::routing::inventory_result(service::picker_slots())
             .map(|slots| {
                 let observations = slots
                     .iter()

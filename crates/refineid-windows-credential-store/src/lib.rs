@@ -42,6 +42,8 @@ pub mod card_reading;
 pub mod card_roots;
 #[cfg(windows)]
 pub mod card_service;
+#[cfg(windows)]
+pub mod card_signing;
 mod certstore;
 mod pairing;
 #[cfg(windows)]

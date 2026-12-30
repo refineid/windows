@@ -19,6 +19,14 @@ use refineid_card_ops::{
 use refineid_pace::Can;
 pub use refineid_pcsc::{ReaderFilter, ReaderInfo};
 
+/// Observe every physical slot and return just the desktop picker entries.
+///
+/// # Errors
+/// Returns inventory failures from PC/SC.
+pub fn picker_slots() -> Result<Vec<ReaderInfo>, PcscError> {
+    LocalDocumentReader::with_workstation(LocalDocumentReader::picker_slots)
+}
+
 /// Take one inventory before filtering out empty slots.
 ///
 /// # Errors
@@ -33,7 +41,7 @@ use refineid_pcsc::{PcscBackend, PcscError, ReaderId, ReaderPickError};
 /// # Errors
 /// Returns inventory failures from PC/SC.
 pub fn present_readers() -> Result<Vec<String>, PcscError> {
-    Ok(ReaderInventory::from_slots(local_slots()?).into_occupied())
+    Ok(ReaderInventory::from_slots(picker_slots()?).into_occupied())
 }
 
 /// Inspect a contact card for display.

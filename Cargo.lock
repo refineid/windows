@@ -937,6 +937,7 @@ dependencies = [
  "curve25519-dalek",
  "getrandom",
  "hmac",
+ "refineid-web-eid",
  "sha2",
  "snow",
  "subtle",
@@ -1106,6 +1107,31 @@ name = "refineid-stamp"
 version = "26.12.30"
 
 [[package]]
+name = "refineid-web-eid"
+version = "26.12.30"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "refineid-web-eid-host"
+version = "26.12.30"
+dependencies = [
+ "base64ct",
+ "refineid-atr",
+ "refineid-card-ops",
+ "refineid-cms",
+ "refineid-digest",
+ "refineid-pace",
+ "refineid-pcsc",
+ "refineid-rapp",
+ "refineid-web-eid",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "refineid-windows-credential-store"
 version = "26.12.30"
 dependencies = [
@@ -1167,6 +1193,26 @@ dependencies = [
  "refineid-rapp-core",
  "refineid-remote",
  "refineid-stamp",
+ "refineid-windows-credential-store",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "refineid-windows-web-eid"
+version = "26.12.30"
+dependencies = [
+ "refineid-agent-pipe",
+ "refineid-atr",
+ "refineid-card-ops",
+ "refineid-cms",
+ "refineid-pace",
+ "refineid-pcsc",
+ "refineid-rapp-ble",
+ "refineid-rapp-core",
+ "refineid-remote",
+ "refineid-stamp",
+ "refineid-web-eid",
+ "refineid-web-eid-host",
  "refineid-windows-credential-store",
  "windows-sys 0.101.0",
 ]
