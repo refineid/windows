@@ -34,7 +34,7 @@ internal sealed partial class PairingDialog : ContentDialog
     {
         if (!this.attempt.IsEditing)
         {
-            // The dialog clears the disabled field when a request starts.
+            // Only the dialog may clear the hidden field.
             args.Cancel = args.NewText.Length != 0;
             return;
         }
@@ -84,16 +84,16 @@ internal sealed partial class PairingDialog : ContentDialog
     private async Task BeginAsync(PairingEntry.Complete code)
     {
         this.attempt.Start();
-        this.CodeBox.IsEnabled = false;
+        this.CodeBox.Visibility = Visibility.Collapsed;
         this.ShowStatus(Strings.Get("PairingSearching"));
         BeginPairingResult begun;
         try
         {
             begun = await Task.Run(() => NativeRappService.BeginPairing(code)).ConfigureAwait(true);
         }
-        catch (NativeRappException)
+        catch (NativeRappException error)
         {
-            this.TakeNextCode(Strings.Get("PairingFailed"));
+            this.TakeNextCode(Strings.Get(PairingNotice.ForFailure(error.Code)));
             return;
         }
 
@@ -126,7 +126,7 @@ internal sealed partial class PairingDialog : ContentDialog
             NativeRappService.EndPairing(current);
         }
 
-        this.CodeBox.IsEnabled = true;
+        this.CodeBox.Visibility = Visibility.Visible;
         this.CodeBox.Text = string.Empty;
         this.ShowStatus(reason);
         this.FocusCode();
@@ -160,9 +160,9 @@ internal sealed partial class PairingDialog : ContentDialog
         {
             state = NativeRappService.PollPairing(current);
         }
-        catch (NativeRappException)
+        catch (NativeRappException error)
         {
-            this.TakeNextCode(Strings.Get("PairingFailed"));
+            this.TakeNextCode(Strings.Get(PairingNotice.ForFailure(error.Code)));
             return;
         }
 
@@ -176,25 +176,10 @@ internal sealed partial class PairingDialog : ContentDialog
                 this.timer.Stop();
                 this.Hide();
                 break;
-            case PairingPhase.Denied:
-                this.TakeNextCode(Strings.Get("PairingDenied"));
-                break;
-            case PairingPhase.Revoked:
-                this.TakeNextCode(Strings.Get("PairingRevoked"));
-                break;
-            case PairingPhase.Cancelled:
-                this.TakeNextCode(Strings.Get("PairingCancelled"));
-                break;
-            case PairingPhase.VersionMismatch:
-                this.TakeNextCode(Strings.Get("PairingVersionMismatch"));
-                break;
-            case PairingPhase.ProtocolFailure:
-                this.TakeNextCode(Strings.Get("PhoneCheckUpdates"));
-                break;
-            case PairingPhase.Failed:
-                this.TakeNextCode(Strings.Get("PairingFailed"));
-                break;
             case PairingPhase.Offer:
+                break;
+            default:
+                this.TakeNextCode(Strings.Get(PairingNotice.For(state.State)));
                 break;
         }
     }
@@ -214,9 +199,9 @@ internal sealed partial class PairingDialog : ContentDialog
         {
             NativeRappService.ConfirmPairing(current, []);
         }
-        catch (NativeRappException)
+        catch (NativeRappException error)
         {
-            this.TakeNextCode(Strings.Get("PairingFailed"));
+            this.TakeNextCode(Strings.Get(PairingNotice.ForFailure(error.Code)));
             return;
         }
 

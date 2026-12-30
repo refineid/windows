@@ -419,6 +419,14 @@ can also supply that address.
 PIN1 authenticates, PIN2 signs. A website never needs your card PIN.
 See the [Windows acceptance checks](doc/windows-release-checks.md#scs).
 
+## Local identity card travel details
+
+Select the name or icon of a Finnish citizen card in a Windows reader.
+Enter the printed CAN in **Travel details** and choose **Read**. The app
+reads the fields, portrait and available handwritten signature in one
+protected session. Copy or save an image from its menu. Changing cards
+or leaving the window clears the view. The key button opens PIN management.
+
 ## Remote authorization (RAPP)
 
 `crates/refineid-rapp-core` implements the requester role of the Remote
@@ -442,30 +450,45 @@ local card. Removing the card lets Windows reconnect without pairing again.
 Only the agent writes that entry. WinUI and Firefox check the selected
 phone and card independently before releasing an operation's result.
 
-The native requester accepts a `TravelRequest` selecting individual DG1
-fields, a portrait or a signature image (§9.4). The phone asks for consent
-to that selection. A standalone scan needs no login card. An identity-bound
-scan requires the same authentication certificate throughout the operation.
+### Read a passport or identity card
+
+Keep RefineID open on the paired phone. For a passport, open the passport
+on the phone and select **Scan with phone** in Windows. For an eligible
+identity card, select the holder’s name or icon. Follow any reader prompts
+on the phone. Keep the document open and Windows in the foreground.
+
+**Load photo** and **Load signature** request images separately. The
+signature option appears only if the chip lists a handwritten signature.
+Select a loaded image for **Copy** or **Save as…** (full-resolution PNG).
+Choose a new filename. Opening the file picker clears the document view,
+even if you cancel.
+Windows shows an image only if its document type, issuing country and
+document number match the details on screen. Leaving the window clears
+the result. The phone checks the disclosed data against the chip's
+security object. The display makes no claim about issuer trust.
+
+### Pairing and transport
 
 Windows reuses its saved pairing. To change phones, forget the pairing
 first. Forgetting sends a best-effort `pairing_revoked` close on an open
 session. The receiving peer removes the pairing immediately. If the
 devices are disconnected, forget the pairing separately on each device.
 A failed connection alone never deletes a pairing. Keep the phone,
-desktop app and browser drivers on the same RAPP version. Windows
-requires the exact Bonjour TXT value `v=26.12.29` for pairing, session
-and withdrawal announcements. The same date identifies saved pairings.
-After a RAPP version change, pair again.
+desktop app and browser drivers on the same RAPP version. Core checks
+the RAPP date in Bonjour discovery and saved pairing keys. After a
+RAPP version change, pair again.
 
-The crate carries the stream transport
-`fi.refineid.stream`; `refineid-rapp-ble` carries `fi.refineid.rapp.ble`.
-`refineid-rapp-cli` is the development requester and mock custodian. The
-phone-side custodians live in their own platform repositories.
+Windows discovers local network and Bluetooth LE readers together.
+An existing pairing prefers TCP and can also use Bluetooth GATT for
+the entire operation. Multiple phones can stay open. Only the phone
+that confirms the pairing can serve requests. A busy phone gets another
+turn after the other candidates.
 
-For browser authentication the Windows agent looks for the paired phone
-on the local network first. Bluetooth is a discovery fallback. A signing
-request names both the pairing and the card selected by Windows. The key
-provider verifies the answer against the certificate it opened.
+The agent publishes browser identities. A signing request names both
+the pairing and the card selected by Windows. The key provider verifies
+the answer against the certificate it opened. See [phone discovery and
+transport](doc/remote-transport-and-discovery-architecture.md) for the
+handoff between processes.
 
 On launch, WinUI refreshes [DVV's public CA directory](https://dvv.fineid.fi/api/v1/cas)
 if the local copy is at least a week old. This runs independently of card

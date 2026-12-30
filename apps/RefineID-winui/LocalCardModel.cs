@@ -87,6 +87,20 @@ internal sealed class CardPageNavigation
 /// <summary>Snapshot of a local card returned by card-manager inspection.</summary>
 internal sealed class LocalCardSnapshot
 {
+    [JsonPropertyName("travel_events")]
+    public uint? TravelEvents { get; init; }
+
+    [JsonIgnore]
+    internal LocalTravelSource? Travel =>
+        this.TravelEvents is uint events
+        && !this.LooksUnactivated
+        && !this.OrganizationCard
+        && !this.EstonianCard
+        && this.IdentityKey is not null
+        && !string.IsNullOrWhiteSpace(this.Reader)
+            ? new LocalTravelSource(this.Reader, this.Serial, events)
+            : null;
+
     private const byte FineidRetryLimit = 5;
     private const byte EstonianRetryLimit = 3;
     private const byte RetryFloorRefused = 1;

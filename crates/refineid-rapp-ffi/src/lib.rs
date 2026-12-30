@@ -25,6 +25,8 @@
 )]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod travel;
+
 use core::ffi::c_char;
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -38,6 +40,7 @@ use refineid_cms::identity::holder_line;
 use refineid_cms::x509::Name;
 use refineid_rapp::PairingCode;
 use refineid_rapp::ProfileName;
+use refineid_rapp_ble::phone::{self, PairingServices, PhoneLink, ReachError};
 use refineid_rapp_core::engine::{
     OperationOutcome, PairingError, PairingSearchError, PeerIntroduction, Requester,
     RequesterConfig, Session, SessionError,
@@ -50,8 +53,7 @@ use refineid_rapp_core::message::{
 };
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
 use refineid_rapp_core::store::{PairingRecord, PairingStore};
-use refineid_rapp_core::stream::{DialCause, PairingServices, StreamError, dial_session_until};
-use refineid_rapp_core::transport::TcpFrameTransport;
+use refineid_rapp_core::stream::DialCause;
 use refineid_windows_credential_store::routing::{SessionChange, check_session, phone_window};
 use refineid_windows_credential_store::{ProtectedPairingStore, delete_pairing_set};
 use serde::Serialize;
@@ -72,7 +74,7 @@ const PAIRING_SEARCH_MS: u64 = refineid_rapp::OFFER_TTL_MS;
 const MAX_SESSION_BROWSE_ROUNDS: u32 = 3;
 
 /// Operation expiry sent on the wire; the holder approves within this.
-const OPERATION_EXPIRY_MS: u64 = 300_000;
+const OPERATION_EXPIRY_MS: u64 = refineid_rapp::DEFAULT_OPERATION_LIFETIME_MS;
 
 /// Longest typed pairing code accepted, in bytes, before normalization.
 const MAX_CODE_BYTES: usize = 64;
@@ -107,16 +109,6 @@ const CARD_UNCONFIRMED_STATUS: &str = "The phone's card could not be read.";
 /// Shown for a typed code that is not six characters of the code alphabet.
 const INVALID_CODE_STATUS: &str = "Type the six characters the phone shows.";
 
-/// Shown when a pairing search ended with no phone tried.
-const NONE_IN_PAIRING_MODE_STATUS: &str = "No phone in pairing mode was found on this network.";
-
-/// Shown when every phone tried refused the typed code. It names no phone:
-/// none has authenticated itself before a code is accepted.
-const CODE_NOT_ACCEPTED_STATUS: &str = "The code was not accepted.";
-
-/// Shown when the pairing with the phone that holds the code failed.
-const PAIRING_INCOMPLETE_STATUS: &str = "The pairing did not complete.";
-
 /// Shown when the store holds no confirmed pairing for the watch to serve.
 const NO_PAIRING_STATUS: &str = "No phone is paired with this device.";
 
@@ -135,7 +127,7 @@ const fn no_pairing_status(store: &ProtectedPairingStore) -> &'static str {
 
 /// The requester engine specialised to the device-only credential-store
 /// pairing store.
-type StreamRequester = Requester<ProtectedPairingStore>;
+type PhoneRequester = Requester<ProtectedPairingStore>;
 
 #[derive(Debug)]
 struct ApiFailure {
@@ -178,6 +170,7 @@ struct PairingStateDto {
     message: Option<String>,
     /// Only a live report for this handle's own card permits its display.
     displayed_card: DisplayedCard,
+    scanner: Option<travel::ScannerDto>,
 }
 
 #[derive(Serialize)]
@@ -194,8 +187,9 @@ struct AckDto {
 
 #[derive(Serialize)]
 struct CardReadDto {
-    identity: IdentityDto,
-    target: PhoneSelectionDto,
+    identity: Option<IdentityDto>,
+    target: Option<PhoneSelectionDto>,
+    scanner_only: bool,
 }
 
 #[derive(Serialize)]
@@ -240,15 +234,21 @@ enum Phase {
     Denied,
     Revoked,
     VersionMismatch,
+    HandshakeFailed,
     ProtocolFailure,
     Cancelled,
-    Failed(String),
+    CodeNotAccepted,
+    PhoneNotFound,
+    Expired,
+    Unconfirmed,
+    StoreUnavailable,
+    Interrupted,
 }
 
 /// The live requester, parked here once pairing succeeds so a later read can
 /// drive the card on the caller's thread.
 struct Paired {
-    requester: StreamRequester,
+    requester: PhoneRequester,
     pair_id: PairId,
 }
 
@@ -258,6 +258,7 @@ struct Paired {
 enum DisplayedCard {
     #[default]
     Unavailable,
+    Unselected,
     Present,
     Signing,
 }
@@ -292,9 +293,29 @@ struct Shared {
     end_requested: bool,
     paired: Option<Paired>,
     displayed: Option<CertificateFingerprint>,
+    scanner: Option<travel::Scanner>,
     card: DisplayedCard,
     /// A line for the user about the phone, or nothing.
     status: Option<String>,
+}
+
+impl Shared {
+    fn observe(&mut self, session: &Session<PhoneLink>) {
+        self.card = if self.displayed.is_none() && session.can_read_identity() {
+            DisplayedCard::Unselected
+        } else {
+            DisplayedCard::from_session(
+                self.displayed,
+                session.card_status(),
+                session.document_card(),
+            )
+        };
+        travel::Scanner::observe(
+            &mut self.scanner,
+            session.scanner(self.displayed),
+            self.displayed,
+        );
+    }
 }
 
 /// One pairing handle: its shared state and the background pairing thread.
@@ -324,7 +345,9 @@ pub unsafe extern "C" fn refineid_rapp_string_free(json: *mut c_char) {
     // SAFETY: The C ABI contract above requires a pointer produced by
     // CString::into_raw in reply_json. Reconstructing it exactly once returns
     // the allocation to Rust.
-    drop(unsafe { CString::from_raw(json) });
+    drop(Zeroizing::new(
+        unsafe { CString::from_raw(json) }.into_bytes_with_nul(),
+    ));
 }
 
 /// Forget every stored pairing (RAPP v26.11.8 section 4.6).
@@ -364,7 +387,7 @@ fn forget_every_pairing() -> Result<(), ApiFailure> {
 }
 
 /// A requester for work no user started from this handle.
-fn background_requester(store: ProtectedPairingStore) -> StreamRequester {
+fn background_requester(store: ProtectedPairingStore) -> PhoneRequester {
     Requester::new(RequesterConfig::this_computer(), store)
 }
 
@@ -495,13 +518,13 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
         // Take the paired card out under a brief lock so the blocking read
         // does not hold the global registry while it waits for a session.
         let mut paired = take_paired(handle)?;
-        paired.requester = paired
-            .requester
-            .following(phone_window(move || ended(handle)));
+        paired.requester = paired.requester.following(phone_window(move || {
+            ended(handle) || travel::cancelled(handle)
+        }));
         let IdentityRead {
             card,
             mut session,
-            certificate,
+            displayed,
         } = match read_paired_card(handle, &mut paired) {
             Ok(read) => read,
             Err(error) => {
@@ -511,12 +534,8 @@ pub extern "C" fn refineid_rapp_read_card(handle: u64) -> *mut c_char {
         };
         let (finished, receiver) = channel();
         let started = registry_entry_apply(handle, |shared| {
-            shared.displayed = Some(certificate.fingerprint());
-            shared.card = DisplayedCard::from_session(
-                shared.displayed,
-                session.card_status(),
-                session.document_card(),
-            );
+            shared.displayed = displayed;
+            shared.observe(&session);
             if shared.end_requested {
                 return false;
             }
@@ -597,6 +616,7 @@ fn begin_pairing(code: PairingCode) -> Result<BeginPairingDto, ApiFailure> {
         end_requested: false,
         paired: None,
         displayed: None,
+        scanner: None,
         card: DisplayedCard::Unavailable,
         status: None,
     })?;
@@ -627,6 +647,7 @@ fn open_pairing() -> Result<BeginPairingDto, ApiFailure> {
         end_requested: false,
         paired: Some(Paired { requester, pair_id }),
         displayed: None,
+        scanner: None,
         card: DisplayedCard::Unavailable,
         status: None,
     })?;
@@ -650,7 +671,7 @@ fn register_handle(shared: Shared) -> Result<u64, ApiFailure> {
 /// each with the pairing preamble (RAPP v26.11.2 section 4.2, "Trying Each
 /// Custodian in Pairing Mode"), until one pairs, every one tried refuses
 /// the code, the search time passes, or the handle ends.
-fn pairing_thread(handle_id: u64, requester: StreamRequester, code: &PairingCode) {
+fn pairing_thread(handle_id: u64, requester: PhoneRequester, code: &PairingCode) {
     let window = phone_window(move || ended(handle_id));
     let mut requester = requester.following(window.clone());
     let mut services = PairingServices::new(
@@ -700,7 +721,7 @@ fn pairing_thread(handle_id: u64, requester: StreamRequester, code: &PairingCode
     }
 }
 
-fn finish_pairing(handle_id: u64, mut requester: StreamRequester, pair_id: PairId) {
+fn finish_pairing(handle_id: u64, mut requester: PhoneRequester, pair_id: PairId) {
     // This device holds one phone. A pairing made afresh replaces whatever
     // was stored before, together with the certificate the old phone left
     // for browsers. Only an open session can notify the old phone (§4.6).
@@ -726,10 +747,7 @@ fn finish_pairing(handle_id: u64, mut requester: StreamRequester, pair_id: PairI
             "pairing failed",
             "the stored pairing is unreadable"
         );
-        set_phase(
-            handle_id,
-            Phase::Failed("The stored pairing could not be read.".to_owned()),
-        );
+        set_phase(handle_id, Phase::StoreUnavailable);
         return;
     }
     // If the handle is gone, the closure is never run and the moved
@@ -756,48 +774,41 @@ fn no_remote_card() -> ApiFailure {
     ApiFailure::new(NO_PAIRING_CODE, NO_PAIRING_STATUS)
 }
 
-/// The open session and the certificate returned by its identity read.
+/// A live scanner need not be a login card. Only a selected certificate has a target.
 struct IdentityRead {
     card: CardReadDto,
-    session: Session<TcpFrameTransport>,
-    certificate: IdentifiedCertificate,
+    session: Session<PhoneLink>,
+    displayed: Option<CertificateFingerprint>,
 }
 
 fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead, ApiFailure> {
-    let mut outcome = Err(StreamError::Unreachable);
+    // Retry an empty discovery only. A refusal from a reached peer is
+    // terminal and must reach the user, including update guidance.
+    let mut outcome = Err(ReachError::NotReached);
     for _ in 0..MAX_SESSION_BROWSE_ROUNDS {
         if paired.requester.withdrawn() {
             return Err(no_remote_card());
         }
-        let Some(keys) = serving_keys(&paired.requester, paired.pair_id) else {
-            return Err(no_remote_card());
-        };
-        outcome = dial_session_until(
-            keys,
-            &[],
+        outcome = phone::connect(
+            &mut paired.requester,
+            paired.pair_id,
             browse_window(),
             DialCause::ConsumerRequest,
-            &|| paired.requester.withdrawn(),
         );
-        if matches!(outcome, Ok(_) | Err(StreamError::Withdrawn)) {
+        if !matches!(&outcome, Err(miss) if miss.discovery_missed()) {
             break;
         }
     }
-    // A dial that opened no session reads as no pairing: the phone is
-    // shown only through its card (RAPP v26.11.2 section 4.7), exactly as
-    // if no phone were there. A withdrawn phone answers at once, dialing
-    // nothing more (section 4.5 item 6).
-    let session_transport = outcome.map_err(|_| no_remote_card())?;
-
-    let mut session = match paired.requester.connect(paired.pair_id, session_transport) {
+    let mut session = match outcome {
         Ok(session) => session,
-        Err(SessionError::ClosedByPeer(CloseReason::PairingRevoked)) => {
+        Err(ReachError::Pairing(SessionError::ClosedByPeer(CloseReason::PairingRevoked))) => {
             // The engine revoked the pairing in the store (section 4.6
             // item 4); what it offered goes with it.
             stop_older_watch(handle_id);
             return Err(revoked_failure());
         }
-        Err(error) => return Err(connection_failure(error)),
+        Err(ReachError::Pairing(error)) => return Err(connection_failure(error)),
+        Err(_) => return Err(no_remote_card()),
     };
 
     if paired.requester.await_card_report(&mut session).is_none() {
@@ -808,6 +819,17 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
         return Err(no_remote_card());
     }
     check_session(&mut paired.requester, &mut session).map_err(|_| no_remote_card())?;
+    if session.scanner(None).is_some() && !session.can_read_identity() {
+        return Ok(IdentityRead {
+            card: CardReadDto {
+                identity: None,
+                target: None,
+                scanner_only: true,
+            },
+            session,
+            displayed: None,
+        });
+    }
     let result = run_operation(
         handle_id,
         paired,
@@ -832,24 +854,26 @@ fn read_paired_card(handle_id: u64, paired: &mut Paired) -> Result<IdentityRead,
     };
     Ok(IdentityRead {
         card: CardReadDto {
-            identity: IdentityDto::from(&certificate),
-            target: PhoneSelectionDto {
+            scanner_only: false,
+            identity: Some(IdentityDto::from(&certificate)),
+            target: Some(PhoneSelectionDto {
                 pair: *session.pair_id().as_bytes(),
                 authentication: *certificate.fingerprint().as_bytes(),
-            },
+            }),
         },
         session,
-        certificate,
+        displayed: Some(certificate.fingerprint()),
     })
 }
 
 /// Follow only the UI handle. The agent owns the browser offer.
-fn watch_display(handle_id: u64, mut paired: Paired, mut session: Session<TcpFrameTransport>) {
+fn watch_display(handle_id: u64, mut paired: Paired, mut session: Session<PhoneLink>) {
     let pair_id = paired.pair_id;
     loop {
-        follow_display(handle_id, &mut paired.requester, &mut session);
+        let rejoin = follow_display(handle_id, &mut paired.requester, &mut session);
         registry_entry_apply(handle_id, |shared| {
             shared.card = DisplayedCard::Unavailable;
+            shared.scanner = None;
         });
         clear_watch_status(handle_id);
         if !watching(handle_id) {
@@ -869,22 +893,25 @@ fn watch_display(handle_id: u64, mut paired: Paired, mut session: Session<TcpFra
         if serving_keys(&paired.requester, pair_id).is_none() {
             break;
         }
-        if !paired.requester.withdrawn()
-            && session.treatment() != Some(refineid_rapp::RequesterSessionEnd::Loss)
+        let treatment = session.treatment();
+        drop(session); // Release any GATT subscription before another consumer dials.
+        if rejoin == DialCause::Holding
+            && !paired.requester.withdrawn()
+            && treatment != Some(refineid_rapp::RequesterSessionEnd::Loss)
         {
             wait_watching(handle_id, WATCH_RETRY_MS);
         }
-        let Some(next) = reconnect(handle_id, &mut paired) else {
+        let Some(next) = reconnect(handle_id, &mut paired, rejoin) else {
             break;
         };
         session = next;
     }
 }
 
-fn reconnect(handle_id: u64, paired: &mut Paired) -> Option<Session<TcpFrameTransport>> {
+fn reconnect(handle_id: u64, paired: &mut Paired, cause: DialCause) -> Option<Session<PhoneLink>> {
     let pair_id = paired.pair_id;
     while watching(handle_id) {
-        let window = phone_window(move || !watching(handle_id));
+        let window = phone_window(move || !watching(handle_id) || travel::cancelled(handle_id));
         if window.is_raised() {
             wait_watching(handle_id, WATCH_TICK_MS);
             continue;
@@ -895,22 +922,17 @@ fn reconnect(handle_id: u64, paired: &mut Paired) -> Option<Session<TcpFrameTran
         };
         paired.requester = background_requester(store).following(window);
         let requester = &mut paired.requester;
-        let Some(keys) = serving_keys(requester, pair_id) else {
-            set_phase(handle_id, Phase::Cancelled);
-            break;
-        };
-        match dial_session_until(keys, &[], browse_window(), DialCause::Holding, &|| {
-            requester.withdrawn()
-        }) {
-            Ok(transport) => match requester.connect(pair_id, transport) {
-                Ok(session) => return Some(session),
-                Err(SessionError::ClosedByPeer(CloseReason::PairingRevoked)) => {
-                    set_phase(handle_id, Phase::Revoked);
-                    break;
-                }
-                Err(_) => {}
-            },
-            Err(StreamError::Withdrawn) => {
+        match phone::connect(requester, pair_id, browse_window(), cause) {
+            Ok(session) => return Some(session),
+            Err(ReachError::Pairing(SessionError::NotPaired)) => {
+                set_phase(handle_id, Phase::Cancelled);
+                break;
+            }
+            Err(ReachError::Pairing(SessionError::ClosedByPeer(CloseReason::PairingRevoked))) => {
+                set_phase(handle_id, Phase::Revoked);
+                break;
+            }
+            Err(ReachError::Withdrawn) => {
                 requester.store_mut().drop_card_sighting(pair_id);
             }
             Err(_) => {}
@@ -979,17 +1001,13 @@ fn wait_watching(handle_id: u64, milliseconds: u64) {
 /// A changed identity does not rebind the document the user selected.
 fn follow_display(
     handle_id: u64,
-    requester: &mut StreamRequester,
-    session: &mut Session<TcpFrameTransport>,
-) {
+    requester: &mut PhoneRequester,
+    session: &mut Session<PhoneLink>,
+) -> DialCause {
     let mut store_checked = std::time::Instant::now();
     while watching(handle_id) && session.end().is_none() {
         registry_entry_apply(handle_id, |shared| {
-            shared.card = DisplayedCard::from_session(
-                shared.displayed,
-                session.card_status(),
-                session.document_card(),
-            );
+            shared.observe(session);
             match session.card_status() {
                 Some(CardStatusMessage {
                     card: CardPresence::Absent,
@@ -1012,13 +1030,29 @@ fn follow_display(
             store_checked = std::time::Instant::now();
             if let Some(phase) = close_if_forgotten(requester, session) {
                 set_phase(handle_id, phase);
-                return;
+                return DialCause::Holding;
             }
         }
-        if !watching(handle_id) || requester.keep_alive(session).is_err() {
+        if travel::serve(handle_id, requester, session) {
+            continue;
+        }
+        if !watching(handle_id) {
+            break;
+        }
+        if requester.yield_idle_link(session) {
+            // The browser agent may hold the channel after publishing.
+            // Reclaim an idle link for the still-open display within the
+            // normal redial window. Never continue a scan across sessions.
+            if session.treatment().is_none() {
+                return DialCause::RefreshIdentity;
+            }
+            break;
+        }
+        if requester.keep_alive(session).is_err() {
             break;
         }
     }
+    DialCause::Holding
 }
 
 /// What the user is asked while the phone reports no card: the phone's card
@@ -1033,8 +1067,8 @@ const fn card_request_status(reader: CardReader) -> &'static str {
 
 /// A display watch and the agent apply the same terminal pairing changes.
 fn close_if_forgotten(
-    requester: &mut StreamRequester,
-    session: &mut Session<TcpFrameTransport>,
+    requester: &mut PhoneRequester,
+    session: &mut Session<PhoneLink>,
 ) -> Option<Phase> {
     check_session(requester, session)
         .err()
@@ -1046,10 +1080,7 @@ fn close_if_forgotten(
 }
 
 /// The engine's record of a pairing that serves.
-fn serving_keys(
-    requester: &StreamRequester,
-    pair_id: PairId,
-) -> Option<&refineid_rapp::PairRecord> {
+fn serving_keys(requester: &PhoneRequester, pair_id: PairId) -> Option<&refineid_rapp::PairRecord> {
     requester
         .store()
         .get(pair_id)
@@ -1133,7 +1164,7 @@ fn clear_watch_status(handle_id: u64) {
 fn run_operation(
     handle_id: u64,
     paired: &mut Paired,
-    session: &mut Session<TcpFrameTransport>,
+    session: &mut Session<PhoneLink>,
     operation: &CardOperation,
 ) -> Result<CardOperationResult, ApiFailure> {
     let outcome =
@@ -1191,6 +1222,7 @@ fn handle_state(shared: &Shared) -> PairingStateDto {
     let mut dto = state_dto(&shared.phase);
     if !shared.end_requested && matches!(shared.phase, Phase::Paired { .. }) {
         dto.displayed_card = shared.card;
+        dto.scanner = shared.scanner.as_ref().and_then(travel::Scanner::snapshot);
     }
     if dto.message.is_none() {
         dto.message.clone_from(&shared.status);
@@ -1201,7 +1233,6 @@ fn handle_state(shared: &Shared) -> PairingStateDto {
 fn state_dto(phase: &Phase) -> PairingStateDto {
     let mut introduction = None;
     let mut pair_id_hex = None;
-    let mut failure = None;
     let state = match phase {
         Phase::Offer => "offer",
         Phase::AwaitingConfirmation { peer, profiles } => {
@@ -1222,19 +1253,23 @@ fn state_dto(phase: &Phase) -> PairingStateDto {
         Phase::Denied => "denied",
         Phase::Revoked => "revoked",
         Phase::VersionMismatch => "version_mismatch",
+        Phase::HandshakeFailed => "handshake_failed",
         Phase::ProtocolFailure => "protocol_failure",
         Phase::Cancelled => "cancelled",
-        Phase::Failed(message) => {
-            failure = Some(message.clone());
-            "failed"
-        }
+        Phase::CodeNotAccepted => "code_not_accepted",
+        Phase::PhoneNotFound => "phone_not_found",
+        Phase::Expired => "expired",
+        Phase::Unconfirmed => "storage_unconfirmed",
+        Phase::StoreUnavailable => "store_unavailable",
+        Phase::Interrupted => "interrupted",
     };
     PairingStateDto {
         state,
         peer: introduction,
         pair_id_hex,
-        message: failure,
+        message: None,
         displayed_card: DisplayedCard::Unavailable,
+        scanner: None,
     }
 }
 
@@ -1290,22 +1325,31 @@ fn publish_decision_sender(handle_id: u64, decision_tx: Sender<Option<Vec<Profil
 }
 
 /// The phase a pairing search that paired with no phone ends in.
-fn search_failure_phase(error: PairingSearchError) -> Phase {
+const fn search_failure_phase(error: PairingSearchError) -> Phase {
     match error {
-        PairingSearchError::VersionMismatch => Phase::VersionMismatch,
+        PairingSearchError::VersionMismatch
+        | PairingSearchError::Ceremony(PairingError::Offer(
+            refineid_rapp::PairingOfferError::UnsupportedVersion,
+        )) => Phase::VersionMismatch,
+        PairingSearchError::Ceremony(
+            PairingError::HandshakeFailed
+            | PairingError::Transport(refineid_rapp_core::transport::TransportError::Eof),
+        ) => Phase::HandshakeFailed,
         PairingSearchError::Stopped => Phase::Cancelled,
         PairingSearchError::Ceremony(PairingError::DeniedLocally | PairingError::AbortedByPeer) => {
             Phase::Denied
         }
-        PairingSearchError::InvalidCode => Phase::Failed(INVALID_CODE_STATUS.to_owned()),
-        PairingSearchError::NoneInPairingMode => {
-            Phase::Failed(NONE_IN_PAIRING_MODE_STATUS.to_owned())
-        }
-        PairingSearchError::NotAccepted => Phase::Failed(CODE_NOT_ACCEPTED_STATUS.to_owned()),
+        PairingSearchError::InvalidCode
+        | PairingSearchError::NotAccepted
+        | PairingSearchError::Ceremony(PairingError::CodeMismatch) => Phase::CodeNotAccepted,
+        PairingSearchError::NoneInPairingMode => Phase::PhoneNotFound,
+        PairingSearchError::Ceremony(PairingError::DeadlineExpired) => Phase::Expired,
+        PairingSearchError::Ceremony(PairingError::StorageUnconfirmed) => Phase::Unconfirmed,
+        PairingSearchError::Ceremony(PairingError::Store(_)) => Phase::StoreUnavailable,
         PairingSearchError::Ceremony(
             PairingError::ProtocolViolation | PairingError::ParameterMismatch,
         ) => Phase::ProtocolFailure,
-        PairingSearchError::Ceremony(_) => Phase::Failed(PAIRING_INCOMPLETE_STATUS.to_owned()),
+        PairingSearchError::Ceremony(_) => Phase::Interrupted,
     }
 }
 
@@ -1450,10 +1494,9 @@ fn serialize_envelope<T: Serialize>(envelope: &ApiEnvelope<'_, T>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        CARD_TO_PHONE_STATUS, CARD_TO_READER_STATUS, CARD_UNCONFIRMED_STATUS,
-        CODE_NOT_ACCEPTED_STATUS, CONSENT_SHOWN_STATUS, DisplayedCard, EARLIER_PAIRING_STATUS,
-        IdentifiedCertificate, IdentityDto, NO_PAIRING_STATUS, NONE_IN_PAIRING_MODE_STATUS,
-        PAIRING_INCOMPLETE_STATUS, Phase, card_request_status, granted_profiles, is_watch_status,
+        CARD_TO_PHONE_STATUS, CARD_TO_READER_STATUS, CARD_UNCONFIRMED_STATUS, CONSENT_SHOWN_STATUS,
+        DisplayedCard, EARLIER_PAIRING_STATUS, IdentifiedCertificate, IdentityDto,
+        NO_PAIRING_STATUS, Phase, card_request_status, granted_profiles, is_watch_status,
         no_remote_card, search_failure_phase, should_report_failure, state_dto,
     };
     use refineid_cms::x509::OwnedCert;
@@ -1475,6 +1518,15 @@ mod tests {
             connection_failure(SessionError::ClosedByPeer(CloseReason::ProtocolViolation)).code,
             "protocol_failure"
         );
+        for failure in [
+            PairingError::HandshakeFailed,
+            PairingError::Transport(TransportError::Eof),
+        ] {
+            assert_eq!(
+                state_dto(&search_failure_phase(PairingSearchError::Ceremony(failure))).state,
+                "handshake_failed"
+            );
+        }
         assert_eq!(
             connection_failure(SessionError::HandshakeFailed).code,
             "handshake_failed"
@@ -1530,6 +1582,7 @@ mod tests {
             end_requested: false,
             paired: None,
             displayed: None,
+            scanner: None,
             card: DisplayedCard::Signing,
             status: None,
         };
@@ -1589,19 +1642,28 @@ mod tests {
 
     #[test]
     fn a_search_that_paired_with_no_phone_names_none() {
-        let failed = |error| state_dto(&search_failure_phase(error)).message;
+        let failed = |error| {
+            let state = state_dto(&search_failure_phase(error));
+            assert!(state.peer.is_none());
+            assert!(state.message.is_none());
+            state.state
+        };
+        assert_eq!(failed(PairingSearchError::NotAccepted), "code_not_accepted");
         assert_eq!(
-            failed(PairingSearchError::NotAccepted).as_deref(),
-            Some(CODE_NOT_ACCEPTED_STATUS)
+            failed(PairingSearchError::NoneInPairingMode),
+            "phone_not_found"
         );
-        assert_eq!(
-            failed(PairingSearchError::NoneInPairingMode).as_deref(),
-            Some(NONE_IN_PAIRING_MODE_STATUS)
-        );
-        assert_eq!(
-            failed(PairingSearchError::Ceremony(PairingError::DeadlineExpired)).as_deref(),
-            Some(PAIRING_INCOMPLETE_STATUS)
-        );
+        for (error, state) in [
+            (PairingError::DeadlineExpired, "expired"),
+            (PairingError::StorageUnconfirmed, "storage_unconfirmed"),
+            (
+                PairingError::Store(refineid_rapp_core::store::StoreError::Unknown),
+                "store_unavailable",
+            ),
+            (PairingError::Channel, "interrupted"),
+        ] {
+            assert_eq!(failed(PairingSearchError::Ceremony(error)), state);
+        }
         assert_eq!(
             state_dto(&search_failure_phase(PairingSearchError::Ceremony(
                 PairingError::DeniedLocally

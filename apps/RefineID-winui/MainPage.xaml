@@ -111,7 +111,7 @@
 
                                 <Button
                                     x:Name="IdentityActionButton"
-                                    Grid.Column="1"
+                                    Grid.ColumnSpan="2"
                                     Padding="0"
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Left"
@@ -122,11 +122,20 @@
                                     Click="IdentityAction_Click"
                                     Visibility="Collapsed"
                                 >
-                                    <TextBlock
-                                        x:Name="IdentityActionText"
-                                        TextTrimming="CharacterEllipsis"
-                                        TextWrapping="WrapWholeWords"
-                                    />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon FontSize="16" Glyph="&#xE77B;" />
+                                        <TextBlock
+                                            x:Name="IdentityActionText"
+                                            Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="WrapWholeWords"
+                                        />
+                                    </Grid>
                                 </Button>
 
                                 <StackPanel

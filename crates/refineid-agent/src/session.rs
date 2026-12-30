@@ -15,8 +15,8 @@ use refineid_agent_pipe::{
     requester_context,
 };
 use refineid_card_ops::document::SessionCertificate;
-use refineid_rapp::{RequesterSessionEnd, RoutingKey};
-use refineid_rapp_ble::reach::{ReachError, reach_session};
+use refineid_rapp::RequesterSessionEnd;
+use refineid_rapp_ble::phone::{self, ReachError};
 use refineid_rapp_core::clock::unix_time_ms;
 use refineid_rapp_core::engine::{
     Observation, OperationOutcome, Requester, RequesterConfig, Session, SessionError, Withdrawal,
@@ -24,10 +24,10 @@ use refineid_rapp_core::engine::{
 };
 use refineid_rapp_core::identity::{ConfirmedIdentity, ReportedCard};
 use refineid_rapp_core::ids::PairId;
-use refineid_rapp_core::message::{CloseReason, ResultError};
+use refineid_rapp_core::message::{CertificateFingerprint, CloseReason, ResultError};
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
 use refineid_rapp_core::store::{PairingRecord, PairingStore};
-use refineid_rapp_core::stream::{DialCause, StreamError, dial_session_until};
+use refineid_rapp_core::stream::DialCause;
 use refineid_rapp_core::transport::FrameTransport;
 use refineid_windows_credential_store::card_cas::present_phone_cas;
 use refineid_windows_credential_store::phone_issuers::PhoneIssuers;
@@ -109,8 +109,28 @@ impl Waiting {
 #[derive(Default)]
 struct Offer {
     learned: Option<ConfirmedIdentity>,
+    /// Request a handoff only once per observed card. A failed identity
+    /// read must not drag the idle display into a reconnect loop.
+    checked: Option<CertificateFingerprint>,
     issuers: PhoneIssuers,
     published: Option<(ReportedCard, SessionCertificate)>,
+}
+
+impl Offer {
+    /// A shared sighting can request one turn on the radio. Only the
+    /// agent's own authenticated read can create a browser link.
+    fn dial_cause(&mut self, waiting: bool, seen: Option<CertificateFingerprint>) -> DialCause {
+        if self.checked != seen {
+            self.checked = None;
+        }
+        if waiting {
+            DialCause::ConsumerRequest
+        } else if seen.is_some() && self.checked.is_none() && self.learned.is_none() {
+            DialCause::RefreshIdentity
+        } else {
+            DialCause::Holding
+        }
+    }
 }
 
 /// One signature request on its way from the pipe to the session.
@@ -266,11 +286,10 @@ fn relay(jobs: &Sender<Work>, request: SignRequest, requester: String) -> SignAn
 /// The requester engine over this user's protected pairing store.
 type AgentRequester = Requester<ProtectedPairingStore>;
 
-/// The stored pairing the agent serves, with its routing key.
+/// The stored pairing the agent serves.
 struct Pairing {
     requester: AgentRequester,
     pair_id: PairId,
-    key: RoutingKey,
 }
 
 /// Freeze publication before waiting for a bounded service-withdrawn close.
@@ -304,12 +323,8 @@ fn load_pairing(withdrawal: &Withdrawal) -> Option<Pairing> {
     let requester = load_requester(withdrawal)?;
     let record = requester.store().usable_pairing()?;
     let pair_id = record.pair_id();
-    let key = RoutingKey::derive(record.serving_record()?).ok()?;
-    Some(Pairing {
-        requester,
-        pair_id,
-        key,
-    })
+    record.serving_record()?;
+    Some(Pairing { requester, pair_id })
 }
 
 /// Reconcile the pairing's browser identity against its bounded sighting.
@@ -532,14 +547,13 @@ fn serve_available(inbox: &Receiver<Work>, withdrawal: &Withdrawal) {
         let search = pending.as_ref().map_or(REACH_WINDOW, |waiting| {
             REACH_WINDOW.saturating_sub(waiting.since.elapsed())
         });
-        // A waiting request is a local consumer's; otherwise the phone is
-        // dialed when it appears or within the redial window (RAPP v26.11.2
-        // section 8.3).
-        let cause = if pending.is_some() {
-            DialCause::ConsumerRequest
-        } else {
-            DialCause::Holding
-        };
+        let seen = pairing
+            .requester
+            .store()
+            .card_sighting(pairing.pair_id)
+            .filter(|sighting| !sighting.lapsed_at(unix_time_ms()))
+            .map(|sighting| sighting.fingerprint());
+        let cause = offered.dial_cause(pending.is_some(), seen);
         let budget = bounded_by_offer(search, until_lapse);
         match reach_and_serve(
             &mut pairing,
@@ -570,15 +584,6 @@ fn serve_available(inbox: &Receiver<Work>, withdrawal: &Withdrawal) {
     }
 }
 
-/// Leave time for a Bluetooth scan even near the end of the offer.
-fn network_window(budget: Duration) -> Duration {
-    const BROWSE_WINDOW: Duration = Duration::from_secs(2);
-    const TRANSPORT_COUNT: u32 = 2;
-    BROWSE_WINDOW.min(budget / TRANSPORT_COUNT)
-}
-
-/// Try the same network transport as `WinUI` and Firefox. Only discovery
-/// can fall back to Bluetooth. An admitted session owns the operation.
 fn reach_and_serve(
     pairing: &mut Pairing,
     budget: Duration,
@@ -587,49 +592,13 @@ fn reach_and_serve(
     pending: &mut Option<Waiting>,
     inbox: &Receiver<Work>,
 ) -> Result<bool, ReachError> {
-    let started = Instant::now();
-    if budget.is_zero() || pairing.requester.withdrawn() {
-        return Err(ReachError::NotReached);
-    }
-    let record = pairing
-        .requester
-        .store()
-        .get(pairing.pair_id)
-        .ok()
-        .and_then(PairingRecord::serving_record)
-        .ok_or(ReachError::NotReached)?;
-    match dial_session_until(record, &[], network_window(budget), cause, &|| {
-        pairing.requester.withdrawn()
-    }) {
-        Ok(link) => {
-            let session = pairing
-                .requester
-                .connect(pairing.pair_id, link)
-                .map_err(ReachError::Pairing)?;
-            Ok(serve_session(pairing, session, offered, pending, inbox))
-        }
-        Err(StreamError::Unreachable | StreamError::NotDue) => {
-            let remaining = budget.saturating_sub(started.elapsed());
-            if remaining.is_zero() || pairing.requester.withdrawn() {
-                return Err(ReachError::NotReached);
-            }
-            let session = reach_session(
-                &mut pairing.requester,
-                pairing.pair_id,
-                &pairing.key,
-                remaining,
-                cause,
-                |_| {},
-            )?;
-            Ok(serve_session(pairing, session, offered, pending, inbox))
-        }
-        Err(StreamError::Withdrawn) => {
+    match phone::connect(&mut pairing.requester, pairing.pair_id, budget, cause) {
+        Ok(session) => Ok(serve_session(pairing, session, offered, pending, inbox)),
+        Err(ReachError::Withdrawn) => {
             withdraw_certificates(offered);
-            Err(ReachError::NotReached)
+            Err(ReachError::Withdrawn)
         }
-        // The stream layer already reported the transport error. Do
-        // not retry a failed preamble with a different transport.
-        Err(_) => Err(ReachError::NotReached),
+        Err(error) => Err(error),
     }
 }
 
@@ -740,6 +709,9 @@ fn follow_card(
     card_checked: &mut Option<Observation>,
 ) {
     let report = ReportedCard::current(session);
+    if session.card_status().is_some() {
+        offered.checked = report.map(ReportedCard::fingerprint);
+    }
     let observed = session.observation();
     if observed != *card_checked {
         if card_checked.is_some() {
@@ -811,6 +783,9 @@ fn hold_session(
                 }
             }
             Err(TryRecvError::Empty) => {
+                if pairing.requester.yield_idle_link(session) {
+                    break;
+                }
                 // An ended session is noticed by the loop.
                 let _ = pairing.requester.keep_alive(session);
             }
@@ -905,5 +880,40 @@ fn answer_for(outcome: OperationOutcome) -> SignAnswer {
         OperationOutcome::Rejected(_) | OperationOutcome::Refused(_) => SignAnswer::Rejected,
         OperationOutcome::Cancelled(_) => SignAnswer::Cancelled,
         OperationOutcome::Lost => SignAnswer::Lost,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CertificateFingerprint, DialCause, Offer};
+
+    #[test]
+    fn browser_publication_gets_one_turn_per_live_identity_without_overriding_the_redial_gate() {
+        let first = CertificateFingerprint::of_certificate(b"first");
+        let second = CertificateFingerprint::of_certificate(b"second");
+        let mut offer = Offer::default();
+        assert_eq!(offer.dial_cause(false, None), DialCause::Holding);
+        assert_eq!(
+            offer.dial_cause(false, Some(first)),
+            DialCause::RefreshIdentity
+        );
+        offer.checked = Some(first);
+        assert_eq!(offer.dial_cause(false, Some(first)), DialCause::Holding);
+        assert_eq!(
+            offer.dial_cause(true, Some(first)),
+            DialCause::ConsumerRequest
+        );
+        assert_eq!(
+            offer.dial_cause(false, Some(second)),
+            DialCause::RefreshIdentity
+        );
+        offer.checked = Some(second);
+        assert_eq!(offer.dial_cause(false, None), DialCause::Holding);
+        assert_eq!(
+            offer.dial_cause(false, Some(second)),
+            DialCause::RefreshIdentity
+        );
+        assert!(offer.learned.is_none());
+        assert!(offer.published.is_none());
     }
 }

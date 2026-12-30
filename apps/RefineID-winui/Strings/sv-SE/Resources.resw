@@ -108,7 +108,7 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Undertecknar dokumentet…</value>
   </data>
-  <data name="SignedPdfExists" xml:space="preserve">
+  <data name="FileAlreadyExists" xml:space="preserve">
     <value>Det finns redan en fil med det namnet. Välj ett annat namn.</value>
   </data>
   <data name="SignedPdfSaveFailed" xml:space="preserve">
@@ -189,8 +189,104 @@
   <data name="ForgetPairingFailed" xml:space="preserve">
     <value>Det gick inte att ta bort parkopplingen.</value>
   </data>
+  <data name="ScanWithPhone" xml:space="preserve">
+    <value>Läs av med telefonen</value>
+  </data>
+  <data name="ReadTravelDocument" xml:space="preserve">
+    <value>Läs av resehandling</value>
+  </data>
+  <data name="LocalTravelTitle" xml:space="preserve">
+    <value>Reseuppgifter</value>
+  </data>
+  <data name="TravelCan.Header" xml:space="preserve">
+    <value>Kortets åtkomstnummer (CAN)</value>
+  </data>
+  <data name="TravelRead" xml:space="preserve">
+    <value>Läs</value>
+  </data>
+  <data name="TravelCanError" xml:space="preserve">
+    <value>Kontrollera kortets åtkomstnummer (CAN).</value>
+  </data>
+  <data name="TravelUseNfc" xml:space="preserve">
+    <value>Prova en NFC-läsare.</value>
+  </data>
+  <data name="TravelDialog.Title" xml:space="preserve">
+    <value>Resedokument</value>
+  </data>
+  <data name="PortraitButton.Content" xml:space="preserve">
+    <value>Läs in foto</value>
+  </data>
+  <data name="SignatureButton.Content" xml:space="preserve">
+    <value>Läs in underskrift</value>
+  </data>
+  <data name="TravelCardNumber" xml:space="preserve">
+    <value>Kortnummer</value>
+  </data>
+  <data name="TravelExpiry" xml:space="preserve">
+    <value>Sista giltighetsdag</value>
+  </data>
+  <data name="TravelPhoto" xml:space="preserve">
+    <value>Foto</value>
+  </data>
+  <data name="TravelSignature" xml:space="preserve">
+    <value>Underskrift</value>
+  </data>
+  <data name="TravelCopy" xml:space="preserve">
+    <value>Kopiera</value>
+  </data>
+  <data name="TravelSaveAs" xml:space="preserve">
+    <value>Spara som…</value>
+  </data>
+  <data name="TravelCopyTemporary" xml:space="preserve">
+    <value>Bilden kanske inte finns kvar i Urklipp när du stänger appen.</value>
+  </data>
+  <data name="TravelCopyFailed" xml:space="preserve">
+    <value>Det gick inte att kopiera bilden.</value>
+  </data>
+  <data name="TravelSaveFailed" xml:space="preserve">
+    <value>Det gick inte att spara bilden.</value>
+  </data>
+  <data name="TravelDialog.CloseButtonText" xml:space="preserve">
+    <value>Stäng</value>
+  </data>
+  <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
+    <value>Läser resehandling</value>
+  </data>
+  <data name="TravelPassport" xml:space="preserve">
+    <value>Pass</value>
+  </data>
+  <data name="TravelNationality" xml:space="preserve">
+    <value>Medborgarskap</value>
+  </data>
+  <data name="TravelIssuer" xml:space="preserve">
+    <value>Utfärdande land</value>
+  </data>
+  <data name="TravelNationalityIssuer" xml:space="preserve">
+    <value>Medborgarskap och utfärdande land</value>
+  </data>
+  <data name="TravelDifferent" xml:space="preserve">
+    <value>Handlingen har bytts ut.</value>
+  </data>
+  <data name="TravelFailed" xml:space="preserve">
+    <value>Det gick inte att läsa resehandlingen.</value>
+  </data>
+  <data name="TravelNoSignature" xml:space="preserve">
+    <value>Chippet saknar namnteckning.</value>
+  </data>
+  <data name="PairingNotFound" xml:space="preserve">
+    <value>Ingen telefon hittades. Öppna RefineID på telefonen.</value>
+  </data>
+  <data name="PairingExpired" xml:space="preserve">
+    <value>Tiden gick ut. Försök igen med den aktuella koden.</value>
+  </data>
+  <data name="PairingUnconfirmed" xml:space="preserve">
+    <value>Telefonen bekräftade inte parkopplingen. Försök igen.</value>
+  </data>
+  <data name="PairingSaveFailed" xml:space="preserve">
+    <value>Windows kunde inte spara parkopplingen.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
-    <value>Parkopplingen misslyckades.</value>
+    <value>Anslutningen avbröts. Försök igen.</value>
   </data>
   <data name="ReaderComboBox.Header" xml:space="preserve">
     <value>Kortläsare</value>

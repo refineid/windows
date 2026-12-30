@@ -120,11 +120,18 @@ fn empty_checks_are_prompt_then_delayed_then_idle() {
 pub fn watch() {
     loop {
         if may_connect(Reconnect::observe, sleep) {
-            let Ok(context) = Context::establish(Scope::User) else {
-                sleep(SERVICE_PAUSE);
-                continue;
+            let context = match Context::establish(Scope::User) {
+                Ok(context) => context,
+                Err(error) => {
+                    let absent = refineid_windows_credential_store::routing::readerless(error);
+                    crate::session::readers(absent.then_some(&[]));
+                    sleep(SERVICE_PAUSE);
+                    continue;
+                }
             };
             let Err(Interrupted) = watch_connected(&context);
+            crate::session::readers(None);
+        } else {
             crate::session::readers(None);
         }
         // No context, certificate store or reader handle survives this wait.

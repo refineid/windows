@@ -8,6 +8,26 @@ using Xunit;
 
 public sealed class PairingTests
 {
+    [Theory]
+    [InlineData("""{"state":"handshake_failed"}""")]
+    [InlineData("""{"state":"protocol_failure"}""")]
+    public void A_connection_failure_suggests_checking_both_versions(string response) =>
+        Assert.Equal(PairingPhase.CheckUpdates, Read(response).State);
+
+    [Theory]
+    [InlineData("code_not_accepted", "PairingInputError")]
+    [InlineData("phone_not_found", "PairingNotFound")]
+    [InlineData("expired", "PairingExpired")]
+    [InlineData("storage_unconfirmed", "PairingUnconfirmed")]
+    [InlineData("store_unavailable", "PairingSaveFailed")]
+    [InlineData("interrupted", "PairingFailed")]
+    [InlineData("version_mismatch", "PairingVersionMismatch")]
+    public void Pairing_failure_has_a_localized_reason(string state, string resource)
+    {
+        var result = Read($$"""{"state":"{{state}}","message":"untrusted native text"}""");
+        Assert.Equal(resource, PairingNotice.For(result.State));
+    }
+
     [Fact]
     public void The_remote_signing_request_carries_the_readers_exact_selection()
     {
@@ -18,7 +38,7 @@ public sealed class PairingTests
             """;
         var type = RappJsonContext.Default.NativeEnvelopeCardReading;
         var reading = JsonSerializer.Deserialize(reply, type)!.Data!;
-        Assert.Equal("van MÄKI ÕIE  Liis-Anne", reading.Identity.DisplayName);
+        Assert.Equal("van MÄKI ÕIE  Liis-Anne", reading.Identity!.DisplayName);
         using var stage = new PdfStagingFolder();
         var request = new SigningBatch(["sample.pdf"], reading.Target, stage);
         var message = JsonSerializer.SerializeToElement(
@@ -73,6 +93,19 @@ public sealed class PairingTests
     [InlineData("{}")]
     public void Unknown_or_incomplete_state_stops_the_attempt(string state) =>
         Assert.ThrowsAny<JsonException>(() => Read(state));
+
+    [Fact]
+    public void Arriving_identity_takes_the_row_without_rebinding_the_open_scan()
+    {
+        const ulong ticket = 7;
+        var empty = Read("""{"state":"paired","scanner":{"ticket":7}}""");
+        Assert.Equal(ticket, empty.ScannerAction);
+        var arrived = Read(
+            """{"state":"paired","displayed_card":"unselected","scanner":{"ticket":7}}"""
+        );
+        Assert.Null(arrived.ScannerAction);
+        Assert.Equal(ticket, arrived.Scanner?.Ticket);
+    }
 
     [Fact]
     public void Only_a_live_paired_card_can_offer_signing()

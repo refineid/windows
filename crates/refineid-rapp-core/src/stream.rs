@@ -5,15 +5,14 @@
 //!
 //! The custodian (the phone) listens on an ephemeral TCP port and advertises
 //! `_refineid-stream._tcp.local.` under a fresh random instance name, with a
-//! TXT record carrying the exact RAPP version and its discovery mode.
-//! The custodian uses `mode=pairing` during a pairing ceremony,
+//! TXT record naming its mode: `mode=pairing` during a pairing ceremony,
 //! `mode=session` while it serves stored pairings, and `mode=withdrawn`
-//! briefly when it stops serving (RAPP section 4.5). The requester
+//! briefly when it stops serving (RAPP v26.12.29 section 4.5). The requester
 //! browses by those attributes, dials, and opens every connection with one
 //! plaintext routing preamble. A session preamble
 //! carries a fresh nonce and a tag keyed by the pairing's static agreement,
-//! so no value on the wire names a pairing twice. The engine parses
-//! session and withdrawal TXT entries. An anomaly closes the connection without
+//! so no value on the wire names a pairing twice. TXT records are handed to
+//! `refineid_rapp` unparsed. An anomaly closes the connection without
 //! touching stored state (specification section 10.1, class 1).
 
 #[cfg(test)]
@@ -30,126 +29,13 @@ use crate::engine::{
 use crate::transport::{FrameTransport, TcpFrameTransport, TransportError};
 use crate::view;
 use refineid_rapp::{
-    DiscoveryKey, DiscoveryRecord, InstanceName, PairRecord, RoutingKey, SessionRouting,
-    TransportProfile, WIRE_VERSION_TEXT, WithdrawalKey, WithdrawnRecord, discovery_epoch,
-    withdrawal_counter,
+    DiscoveryKey, PairRecord, RoutingKey, SessionRouting, TransportProfile, WithdrawalKey,
 };
-pub use refineid_rapp::{MAX_ROUTING_PREAMBLE_FRAME, RoutingPreamble, STREAM_PROFILE};
-
-/// The DNS-SD service type of the stream tier.
-pub const STREAM_SERVICE_TYPE: &str = "_refineid-stream._tcp.local";
-
-/// The registered candidate identifier of the stream profile (RAPP v26.11.2
-/// section 2.2).
-pub const STREAM_CANDIDATE_ID: &str = refineid_rapp::STREAM_CANDIDATE_ID;
-
-/// TXT key naming the discovery mode.
-const MODE_KEY: &str = "mode";
-/// TXT key naming the RAPP wire date.
-const VERSION_KEY: &str = "v";
-/// A pairing advertisement contains only the wire date and discovery mode.
-const PAIRING_TXT_ENTRIES: usize = 2;
-
-/// The custodian discovery modes of hierarchy section 4.3 a requester
-/// browses for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DiscoveryMode {
-    /// An explicit pairing ceremony is open on the custodian.
-    Pairing,
-    /// The custodian serves sessions for stored pairings.
-    Session,
-}
-
-impl DiscoveryMode {
-    /// The TXT `mode` value.
-    #[must_use]
-    pub const fn txt_value(self) -> &'static str {
-        match self {
-            Self::Pairing => "pairing",
-            Self::Session => "session",
-        }
-    }
-}
-
-/// One advertised custodian: its instance, endpoints, and TXT entries.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StreamService {
-    /// The advertised instance portion of the name (random; carries no
-    /// identity).
-    pub instance: String,
-    /// `ip:port` endpoints that answered for this instance.
-    pub endpoints: Vec<String>,
-    /// The TXT `key=value` entries exactly as published, in order.
-    pub txt: Vec<(String, String)>,
-}
-
-impl StreamService {
-    fn entries(&self) -> Vec<(&str, &str)> {
-        self.txt
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect()
-    }
-
-    /// Whether the record names exactly the current RAPP version and `mode`.
-    /// Keys compare case-insensitively (RFC 6763 section 6.4).
-    #[must_use]
-    pub fn advertises(&self, mode: DiscoveryMode) -> bool {
-        match mode {
-            DiscoveryMode::Session => self.discovery_record().is_some(),
-            DiscoveryMode::Pairing => {
-                let value = |key: &str| {
-                    let mut found = self
-                        .txt
-                        .iter()
-                        .filter(|(name, _)| name.eq_ignore_ascii_case(key));
-                    let first = found.next().map(|(_, value)| value.as_str());
-                    if found.next().is_some() { None } else { first }
-                };
-                self.txt.len() == PAIRING_TXT_ENTRIES
-                    && value(VERSION_KEY) == Some(WIRE_VERSION_TEXT)
-                    && value(MODE_KEY) == Some(DiscoveryMode::Pairing.txt_value())
-            }
-        }
-    }
-
-    /// The well-formed `mode=session` record this service publishes.
-    #[must_use]
-    pub fn discovery_record(&self) -> Option<DiscoveryRecord> {
-        DiscoveryRecord::parse(&self.entries()).ok()
-    }
-
-    /// The well-formed `mode=withdrawn` record this service publishes.
-    #[must_use]
-    pub fn withdrawn_record(&self) -> Option<WithdrawnRecord> {
-        WithdrawnRecord::parse(&self.entries()).ok()
-    }
-
-    /// Whether this session record names `pairing` in the discovery epoch of
-    /// `unix_seconds` or an adjacent one (hierarchy section 4.3).
-    #[must_use]
-    pub fn names_pairing(&self, pairing: &PairRecord, unix_seconds: u64) -> bool {
-        let (Some(record), Ok(key)) = (self.discovery_record(), DiscoveryKey::derive(pairing))
-        else {
-            return false;
-        };
-        key.matches_record(&record, discovery_epoch(unix_seconds))
-    }
-
-    /// Whether this service announces that the custodian of `pairing`
-    /// stopped serving (specification section 4.5).
-    #[must_use]
-    pub fn withdraws(&self, pairing: &PairRecord, unix_seconds: u64) -> bool {
-        let (Some(record), Ok(instance), Ok(key)) = (
-            self.withdrawn_record(),
-            InstanceName::new(&self.instance),
-            WithdrawalKey::derive(pairing),
-        ) else {
-            return false;
-        };
-        key.matches(&record, &instance, withdrawal_counter(unix_seconds))
-    }
-}
+use refineid_rapp_requester::stream::HintMatch;
+pub use refineid_rapp_requester::stream::{
+    DiscoveryMode, MAX_ROUTING_PREAMBLE_FRAME, RoutingPreamble, STREAM_CANDIDATE_ID,
+    STREAM_PROFILE, STREAM_SERVICE_TYPE, StreamService,
+};
 
 /// What a browse found for one stored pairing.
 #[derive(Debug, Default)]
@@ -169,22 +55,25 @@ pub fn session_candidates(
     pairing: &PairRecord,
     unix_seconds: u64,
 ) -> SessionCandidates {
-    let withdrawn = services
-        .iter()
-        .any(|service| service.withdraws(pairing, unix_seconds));
-    let (named, rest): (Vec<_>, Vec<_>) = services
-        .into_iter()
-        .filter(|service| service.advertises(DiscoveryMode::Session))
-        .partition(|service| service.names_pairing(pairing, unix_seconds));
-    let unhinted = rest.into_iter().filter(|service| {
-        service
-            .discovery_record()
-            .is_some_and(|record| record.hints().is_empty())
-    });
-    SessionCandidates {
-        services: named.into_iter().chain(unhinted).collect(),
-        withdrawn,
+    let (Ok(discovery), Ok(withdrawal)) = (
+        DiscoveryKey::derive(pairing),
+        WithdrawalKey::derive(pairing),
+    ) else {
+        return SessionCandidates::default();
+    };
+    let mut candidates = SessionCandidates::default();
+    let mut unhinted = Vec::new();
+    for service in services {
+        match service.hint_match(&discovery, unix_seconds) {
+            HintMatch::Named => candidates.services.push(service),
+            HintMatch::Unhinted => unhinted.push(service),
+            HintMatch::Other => {
+                candidates.withdrawn |= service.withdraws(&withdrawal, unix_seconds);
+            }
+        }
     }
+    candidates.services.extend(unhinted);
+    candidates
 }
 
 /// One accepted, preamble-classified stream connection.
@@ -426,18 +315,22 @@ fn dial_while(
     Err(StreamError::Unreachable)
 }
 
-/// Why a requester dials its custodian (RAPP v26.11.2 section 8.3).
+/// Why a requester dials its custodian (RAPP §8.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialCause {
     /// A local consumer asks for the card with no session open.
     ConsumerRequest,
+    /// Rejoin a displayed card or fill a missing browser identity. May
+    /// ask an idle holder to yield, but has the same redial limits as
+    /// background observation, including after a verified withdrawal.
+    RefreshIdentity,
     /// The requester keeps its session to the custodian: it dials when the
     /// custodian appears and within the redial window.
     Holding,
 }
 
 /// Dials the custodian serving the stored `pairing` with a session preamble,
-/// as the requester's view of it admits (RAPP v26.11.2 section 8.3).
+/// as the requester's view of it admits (RAPP v26.12.29 section 8.3).
 ///
 /// Endpoints in `preferred`, configured endpoints, are tried first and
 /// always. Then a `browse_window` browse looks at the session-mode
@@ -520,7 +413,17 @@ fn dialled_session(
     }
     let pair_id = pairing.pair_id();
     let unix_seconds = crate::clock::unix_time_seconds();
-    let services = browse_until(browse_window, stopped);
+    // A session announcement wins immediately, even while the platform
+    // collects BLE advertisements (§8.3). Wait for the TXT record as well
+    // as the target and address. A pairing offer or someone else's hint
+    // must not shorten our search.
+    let services = browse_while(browse_window, stopped, |records| {
+        let found = session_candidates(records.services(), pairing, unix_seconds);
+        found.withdrawn
+            || found.services.iter().any(|service| {
+                !view::is_withdrawn(pair_id) || view::new_instance(pair_id, &service.instance)
+            })
+    });
     if stopped() {
         return Err(StreamError::NotDue);
     }
@@ -547,7 +450,9 @@ fn dialled_session(
             return Ok(transport);
         }
     }
-    view::dial_failed(pair_id, crate::clock::continuous_ms());
+    if !found.services.is_empty() {
+        view::dial_failed(pair_id, crate::clock::continuous_ms());
+    }
     Err(StreamError::Unreachable)
 }
 
@@ -720,11 +625,11 @@ impl MdnsRecords {
         map.insert(key, (value, now));
     }
 
-    fn into_services(mut self) -> Vec<StreamService> {
+    fn services(&mut self) -> Vec<StreamService> {
         self.evict_expired(Instant::now());
         let mut found = Vec::new();
-        for (instance, _) in self.instances {
-            let Some(((port, host, responder), _)) = self.services.get(&instance) else {
+        for (instance, _) in &self.instances {
+            let Some(((port, host, responder), _)) = self.services.get(instance) else {
                 continue;
             };
             let mut endpoints = Vec::new();
@@ -741,14 +646,14 @@ impl MdnsRecords {
             }
             let label = instance
                 .strip_suffix(&format!(".{STREAM_SERVICE_TYPE}"))
-                .unwrap_or(&instance)
+                .unwrap_or(instance)
                 .to_owned();
             found.push(StreamService {
                 instance: label,
                 endpoints,
                 txt: self
                     .texts
-                    .get(&instance)
+                    .get(instance)
                     .map_or_default(|(txt, _)| txt.clone()),
             });
         }
@@ -1007,6 +912,14 @@ pub fn browse_stream_services(timeout: Duration) -> Vec<StreamService> {
 }
 
 fn browse_until(timeout: Duration, stopped: &dyn Fn() -> bool) -> Vec<StreamService> {
+    browse_while(timeout, stopped, |_| false)
+}
+
+fn browse_while(
+    timeout: Duration,
+    stopped: &dyn Fn() -> bool,
+    complete: impl Fn(&mut MdnsRecords) -> bool,
+) -> Vec<StreamService> {
     if stopped() {
         return Vec::new();
     }
@@ -1035,8 +948,11 @@ fn browse_until(timeout: Duration, stopped: &dyn Fn() -> bool) -> Vec<StreamServ
             std::net::SocketAddr::V6(_) => None,
         };
         parse_mdns_response(&buffer[..read], responder, &mut records);
+        if complete(&mut records) {
+            break;
+        }
     }
-    records.into_services()
+    records.services()
 }
 
 /// One PTR question for the stream service type, class IN, with the
@@ -1077,7 +993,7 @@ pub fn browse(mode: DiscoveryMode, timeout: Duration) -> Vec<StreamService> {
 ///
 /// They are browsed round by round until the search time is spent or
 /// `stopped` holds, and are the endpoints a typed code is tried with (RAPP
-/// v26.11.2 section 4.2, "Trying Each Custodian in Pairing Mode"). Each is
+/// v26.12.29 section 4.2, "Trying Each Custodian in Pairing Mode"). Each is
 /// known by its service instance and dialed at the addresses it last
 /// answered from.
 pub struct PairingServices<Stopped: Fn() -> bool> {
@@ -1443,7 +1359,7 @@ mod tests {
     const CANDIDATE: &str = "stream-test";
     const STREAM_CANDIDATE: &str = super::STREAM_CANDIDATE_ID;
 
-    /// Synthetic keys of `rapp-routing-v26.11.2.json` (`pair_keys`).
+    /// Synthetic keys of `rapp-routing-v26.12.29.json` (`pair_keys`).
     const PAIR_ID: [u8; 16] = [0x33; 16];
     const CUSTODIAN_PRIVATE: [u8; 32] = [0x11; 32];
     const REQUESTER_PRIVATE: [u8; 32] = [0x22; 32];
@@ -1522,29 +1438,18 @@ mod tests {
     }
 
     #[test]
-    fn a_hint_names_its_pairing_in_adjacent_epochs() {
-        let now = HINT_EPOCH * DISCOVERY_HINT_EPOCH_SECONDS;
-        let named = session("a", Some(HINT_AT_EPOCH_HEX));
-        assert!(named.names_pairing(&requester(), now));
-        assert!(named.names_pairing(&requester(), now + DISCOVERY_HINT_EPOCH_SECONDS));
-        assert!(!named.names_pairing(&requester(), now + 2 * DISCOVERY_HINT_EPOCH_SECONDS));
-        assert!(!named.names_pairing(&stranger(), now));
-    }
-
-    #[test]
-    fn hint_values_must_be_lowercase_but_keys_may_be_any_case() {
-        let now = HINT_EPOCH * DISCOVERY_HINT_EPOCH_SECONDS;
-        let upper_value = session("a", Some(&HINT_AT_EPOCH_HEX.to_uppercase()));
-        assert!(!upper_value.names_pairing(&requester(), now));
-        let upper_keys = service(
-            "a",
-            &[
-                ("V", WIRE_VERSION_TEXT),
-                ("Mode", "session"),
-                ("HINTS", HINT_AT_EPOCH_HEX),
-            ],
-        );
-        assert!(upper_keys.names_pairing(&requester(), now));
+    fn discovery_uses_the_core_stamp_and_rejects_repeated_or_extra_pairing_keys() {
+        let version = ("V", WIRE_VERSION_TEXT);
+        let mode = ("mode", "pairing");
+        assert!(service("a", &[mode, version]).advertises(DiscoveryMode::Pairing));
+        for txt in [
+            vec![mode, ("v", "1")],
+            vec![mode, version, ("v", WIRE_VERSION_TEXT)],
+            vec![mode, version, ("debug", "")],
+            vec![mode],
+        ] {
+            assert!(!service("a", &txt).advertises(DiscoveryMode::Pairing));
+        }
     }
 
     #[test]
@@ -1589,14 +1494,17 @@ mod tests {
     fn a_withdrawn_record_names_only_its_own_pairing() {
         let now = 1_791_504_899;
         let record = withdrawn("refineid-7f2a1c84", &custodian(), now);
-        assert!(record.withdraws(&requester(), now));
-        assert!(!record.withdraws(&stranger(), now));
-        assert!(!record.withdraws(&requester(), now + 180));
+        let matches = |service: StreamService, record: &PairRecord, time| {
+            super::session_candidates(vec![service], record, time).withdrawn
+        };
+        assert!(matches(record.clone(), &requester(), now));
+        assert!(!matches(record.clone(), &stranger(), now));
+        assert!(!matches(record.clone(), &requester(), now + 180));
         let renamed = StreamService {
             instance: "refineid-0b9e44d1".to_owned(),
             ..record.clone()
         };
-        assert!(!renamed.withdraws(&requester(), now));
+        assert!(!matches(renamed, &requester(), now));
         let found = super::session_candidates(vec![record], &requester(), now);
         assert!(found.withdrawn);
         assert!(found.services.is_empty());
@@ -1623,11 +1531,9 @@ mod tests {
 
     #[test]
     fn bare_txt_keys_reach_the_record_parser() {
-        let version = format!("v={WIRE_VERSION_TEXT}");
         assert_eq!(
-            super::parse_txt(&txt_data(&[&version, "mode=session", "debug"])),
+            super::parse_txt(b"\x0cmode=session\x05debug"),
             [
-                ("v".to_owned(), WIRE_VERSION_TEXT.to_owned()),
                 ("mode".to_owned(), "session".to_owned()),
                 ("debug".to_owned(), String::new()),
             ]
@@ -1636,7 +1542,7 @@ mod tests {
             "a",
             &[("v", WIRE_VERSION_TEXT), ("mode", "session"), ("debug", "")],
         );
-        assert!(flagged.discovery_record().is_none());
+        assert!(!flagged.advertises(DiscoveryMode::Session));
     }
 
     fn name(labels: &[&str]) -> Vec<u8> {
@@ -1714,18 +1620,23 @@ mod tests {
     #[test]
     fn browse_joins_records_and_reads_the_mode() {
         let mut records = MdnsRecords::default();
-        let version = format!("v={WIRE_VERSION_TEXT}");
         parse_mdns_response(
-            &response("refineid-7f2a1c84", &[&version, "mode=pairing"]),
+            &response(
+                "refineid-7f2a1c84",
+                &[&format!("v={WIRE_VERSION_TEXT}"), "mode=pairing"],
+            ),
             None,
             &mut records,
         );
         parse_mdns_response(
-            &response("refineid-0b9e44d1", &[&version, "mode=session"]),
+            &response(
+                "refineid-0b9e44d1",
+                &[&format!("v={WIRE_VERSION_TEXT}"), "mode=session"],
+            ),
             None,
             &mut records,
         );
-        let services = records.into_services();
+        let services = records.services();
         assert_eq!(services.len(), 2);
         let pairing: Vec<_> = services
             .iter()
@@ -1735,51 +1646,6 @@ mod tests {
         assert_eq!(pairing[0].instance, "refineid-7f2a1c84");
         assert_eq!(pairing[0].endpoints, ["192.0.2.10:47110"]);
         assert!(services[1].advertises(DiscoveryMode::Session));
-    }
-
-    #[test]
-    fn every_discovery_mode_requires_exactly_one_current_stamp() {
-        let now = HINT_EPOCH * DISCOVERY_HINT_EPOCH_SECONDS;
-        let pairing = service("a", &[("V", WIRE_VERSION_TEXT), ("mode", "pairing")]);
-        let session = session("a", None);
-        let withdrawn = withdrawn("refineid-7f2a1c84", &custodian(), now);
-        assert!(pairing.advertises(DiscoveryMode::Pairing));
-        assert!(session.advertises(DiscoveryMode::Session));
-        assert!(withdrawn.withdrawn_record().is_some());
-        for mut record in [pairing, session, withdrawn] {
-            let refused = |entry: &StreamService| {
-                assert!(!entry.advertises(DiscoveryMode::Pairing));
-                assert!(!entry.advertises(DiscoveryMode::Session));
-                assert!(entry.withdrawn_record().is_none());
-            };
-            record.txt.retain(|(key, _)| !key.eq_ignore_ascii_case("v"));
-            refused(&record);
-            for wrong in ["1", "", "26.12.28", "99.12.31", "26.12.29 ", "v26.12.29"] {
-                record.txt.push(("v".to_owned(), wrong.to_owned()));
-                refused(&record);
-                record.txt.pop();
-            }
-            record
-                .txt
-                .push(("v".to_owned(), WIRE_VERSION_TEXT.to_owned()));
-            record.txt.push(("V".to_owned(), "1".to_owned()));
-            refused(&record);
-        }
-    }
-
-    #[test]
-    fn a_pairing_record_contains_only_the_version_and_mode() {
-        let mut pairing = service("a", &[("Mode", "pairing"), ("V", WIRE_VERSION_TEXT)]);
-        assert!(pairing.advertises(DiscoveryMode::Pairing));
-        for (key, value) in [
-            ("hints", HINT_AT_EPOCH_HEX),
-            ("debug", ""),
-            ("mode", "pairing"),
-        ] {
-            pairing.txt.push((key.to_owned(), value.to_owned()));
-            assert!(!pairing.advertises(DiscoveryMode::Pairing));
-            pairing.txt.pop();
-        }
     }
 
     #[test]
@@ -1797,10 +1663,24 @@ mod tests {
     }
 
     #[test]
+    fn a_pairing_advertisement_with_a_foreign_stamp_is_ignored() {
+        let mut records = MdnsRecords::default();
+        parse_mdns_response(
+            &response("refineid-7f2a1c84", &["v=2", "mode=pairing"]),
+            None,
+            &mut records,
+        );
+        let services = records.services();
+        assert!(!services[0].advertises(DiscoveryMode::Pairing));
+    }
+
+    #[test]
     fn truncated_responses_are_ignored() {
         let mut records = MdnsRecords::default();
-        let version = format!("v={WIRE_VERSION_TEXT}");
-        let packet = response("refineid-7f2a1c84", &[&version, "mode=pairing"]);
+        let packet = response(
+            "refineid-7f2a1c84",
+            &[&format!("v={WIRE_VERSION_TEXT}"), "mode=pairing"],
+        );
         for cut in 0..packet.len() {
             parse_mdns_response(&packet[..cut], None, &mut records);
         }

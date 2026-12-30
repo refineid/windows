@@ -9,7 +9,7 @@
 //! two calls over the paired phone's session: `read_certificate` with
 //! kind `signature`, then `sign_document` for one document or
 //! `batch_sign_documents` for several (RAPP v26.12.29 section 9.3). The
-//! session is this computer's own requester over the stream transport,
+//! session is this computer's own requester over the network or Bluetooth,
 //! dialled from the DNS-SD session record the phone advertises.
 //!
 //! A card in a reader attached to this computer outranks the phone:
@@ -21,6 +21,7 @@ use std::time::Duration;
 use refineid_doc_sign::remote::{PhoneDocumentOutcome, PhoneRefusal, PhoneSignOptions};
 use refineid_doc_sign::service::SignErrorKind;
 use refineid_rapp::CertificateFingerprint;
+use refineid_rapp_ble::phone::{self, ReachError};
 use refineid_rapp_core::engine::{
     AdmissionError, OperationOutcome, Requester, RequesterConfig, Session, SessionError,
 };
@@ -28,15 +29,13 @@ use refineid_rapp_core::ids::PairId;
 use refineid_rapp_core::message::CloseReason;
 use refineid_rapp_core::operations::{CardOperation, CardOperationResult};
 use refineid_rapp_core::profiles::ProfileName;
-use refineid_rapp_core::store::{PairingRecord, PairingStore as _};
-use refineid_rapp_core::stream::{DialCause, StreamError, dial_session_until};
-use refineid_rapp_core::transport::TcpFrameTransport;
+use refineid_rapp_core::store::PairingRecord;
+use refineid_rapp_core::stream::DialCause;
 use refineid_rapp_requester::phone_sign::{PhoneLink, refusal_of_result, sign_with_link};
 use refineid_windows_credential_store::routing::{check_session, phone_available, phone_window};
 use refineid_windows_credential_store::{CredentialStoreError, ProtectedPairingStore};
 
-/// One DNS-SD browse for the phone's session service, as the `WinUI`
-/// bridge browses before a card read.
+/// Discovery window shared with the foreground requester.
 const SESSION_BROWSE_WINDOW: Duration = Duration::from_millis(3_000);
 
 /// Where a signing runs.
@@ -135,7 +134,7 @@ pub enum PhoneLinkError {
     /// The store holds no serving record for the pairing.
     NotPaired,
     /// No session connection could be dialled.
-    Dial(StreamError),
+    Dial(ReachError),
     /// The session did not open, or ended.
     Session(SessionError),
     /// The operation was not admitted.
@@ -169,7 +168,7 @@ pub struct PairedPhoneLink {
     /// The leaf on which the holder selected a document, if shown.
     displayed: Option<CertificateFingerprint>,
     /// The session, once opened.
-    session: Option<Session<TcpFrameTransport>>,
+    session: Option<Session<phone::PhoneLink>>,
 }
 
 impl fmt::Debug for PairedPhoneLink {
@@ -198,30 +197,19 @@ impl PairedPhoneLink {
     }
 
     /// The session, dialled and opened on first use.
-    fn session(&mut self) -> Result<&mut Session<TcpFrameTransport>, PhoneLinkError> {
+    fn session(&mut self) -> Result<&mut Session<phone::PhoneLink>, PhoneLinkError> {
         if self.session.is_none() {
-            if self.requester.withdrawn() {
-                return Err(PhoneLinkError::Session(SessionError::Withdrawn));
-            }
-            let keys = self
-                .requester
-                .store()
-                .get(self.pair_id)
-                .ok()
-                .and_then(PairingRecord::serving_record)
-                .ok_or(PhoneLinkError::NotPaired)?;
-            let transport = dial_session_until(
-                keys,
-                &[],
+            let session = phone::connect(
+                &mut self.requester,
+                self.pair_id,
                 SESSION_BROWSE_WINDOW,
                 DialCause::ConsumerRequest,
-                &|| self.requester.withdrawn(),
             )
-            .map_err(PhoneLinkError::Dial)?;
-            let session = self
-                .requester
-                .connect(self.pair_id, transport)
-                .map_err(PhoneLinkError::Session)?;
+            .map_err(|error| match error {
+                ReachError::Pairing(SessionError::NotPaired) => PhoneLinkError::NotPaired,
+                ReachError::Pairing(cause) => PhoneLinkError::Session(cause),
+                other => PhoneLinkError::Dial(other),
+            })?;
             self.session = Some(session);
         }
         self.session
@@ -822,7 +810,7 @@ mod tests {
             ),
             (PhoneLinkError::NotPaired, PhoneRefusal::Unreachable),
             (
-                PhoneLinkError::Dial(StreamError::Unreachable),
+                PhoneLinkError::Dial(ReachError::NotReached),
                 PhoneRefusal::Unreachable,
             ),
             (

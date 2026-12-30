@@ -101,6 +101,12 @@ pub trait FrameTransport {
     /// The candidate identifier of the transport's offer entry (section
     /// 4.2).
     fn candidate_id(&self) -> &str;
+
+    /// A local consumer needs this exclusive link. The session owner only
+    /// honors this outside operations, while serving the idle receive loop.
+    fn handoff_requested(&self) -> bool {
+        false
+    }
 }
 
 /// One side of an in-memory transport pair.

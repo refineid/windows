@@ -165,6 +165,14 @@ renaming the parent directory can leave the staging path on a newly
 mapped image. Launch the returned executable directly. No delay is
 needed. Treat a mapping mismatch as a failed check.
 
+On a reused test PC, check `Get-StartApps -Name RefineID` as well.
+An older sideloaded app can have a GUID package name and escape
+`Get-AppxPackage *RefineID*`. For a packaged entry, match the part
+before `!` to `PackageFamilyName` and confirm the publisher and executable
+before removing an obsolete test package. Point development shortcuts at
+`%LOCALAPPDATA%\RefineID\Development\Desktop\RefineID.exe`. Recheck
+the running app after launching from the shortcut.
+
 After an interrupted file move, rerun the installer. It rolls back
 the partial copy only if both directories together match the saved
 file hashes. Unexpected content stops recovery for inspection.

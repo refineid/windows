@@ -254,28 +254,25 @@ pairing store (`crates/refineid-windows-credential-store/src/pairing.rs`)
 judges `%LOCALAPPDATA%\RefineID` at every load, and the agent loads it
 at every sign-in:
 
-- `agent.log` (a log of builds that logged) and `bin\` (agent copies
-  outside Program Files, which the pipe client refuses) are removed.
-- `pairing-set.lock` coordinates pairing updates across processes. Cleanup
-  holds that lock from the read through any deletion or rewrite so it
-  cannot erase a pairing another process has just stored.
-- The protected set and each record begin with their format tag followed
-  by the RAPP wire date, one byte each for year, month and day. Core
-  checks the same date inside the key record. A superseded record or an
-  incompatible inner key record is omitted when rewriting a current set.
-  Windows never migrates a pairing between RAPP versions.
-- The store removes a superseded or malformed set with its card sightings.
-  A later RAPP date on the set or on a record stops the load and preserves
-  the file for that build. A set DPAPI cannot unprotect is also kept
-  because the user's profile keys may be unavailable.
-- When removing incompatible pairings the store leaves the empty file
-  `earlier-pairing-removed`.
-  While it is there and nothing is paired, the app shows "The pairing was
-  made with an earlier RefineID. Pair again." in place of "No phone is
-  paired with this device."; storing a pairing removes it.
-- Kept: `pairing-set.dpapi` of the current format, `card-sightings`,
-  `trusted-lists`, `ca-certificates`, and the development app's
-  `dev-errors-cleared`.
+- Remove the old `agent.log` and `bin\` copies outside Program Files.
+  Keep `pairing-set.lock` and `pairing-confirmation.lock`. Readers use
+  these files to distinguish a live update from an interrupted one.
+- Core encodes the pairing keys. Windows distinguishes a live record
+  from a keyless revocation notice and protects the set with DPAPI.
+  The set and each record use Core's RAPP date. There is no independent
+  Windows revision or format migration.
+- Cleanup holds the update lock from the read through any rewrite or
+  deletion. A browser can read a current set while a writer is active.
+  An unconfirmed pairing never serves requests.
+- A local stamp change requires pairing again. Keep newer data on downgrade
+  without using it. Keep data DPAPI cannot open, since the user's profile
+  keys may be unavailable. A failed handshake or network advertisement
+  never invalidates a local pairing.
+- Removing an unusable pairing leaves an empty `earlier-pairing-removed`
+  notice. When no pairing is available, WinUI asks the user to pair
+  again. Saving a new pairing removes the notice.
+- Keep the current `pairing-set.dpapi`, `card-sightings`, `trusted-lists`,
+  `ca-certificates` and the development app's `dev-errors-cleared`.
 
 ## Development installs
 
@@ -316,4 +313,4 @@ stored on the machine.
 | UCA-3: A card stays bound to a registration that no installed package owns, or to an old module copy, after install or uninstall. | H-3, H-5 | CC-3: the package removes every registration naming its module, and replaces the System32 copy whatever its dates. |
 | UCA-4: The cleanup removes another vendor's registration, so that vendor's cards stop working. | L-3 | CC-4: a registration is removed only when its `80000001` names `refineid_minidriver.dll`. |
 | UCA-5: A pairing set this build cannot read stays, so every load fails and the user is not told to pair again. | H-5, H-7 | CC-5: an unreadable set no later build wrote is removed, and the user is told to pair again until a pairing is stored. |
-| UCA-6: A pairing a later build wrote is removed by an earlier one. | H-7 | CC-6: a later RAPP date on the protected set or any record prevents a downgrade from rewriting the set. |
+| UCA-6: A pairing a later build wrote is removed by an earlier one. | H-7 | CC-6: a set of a later revision is kept. |

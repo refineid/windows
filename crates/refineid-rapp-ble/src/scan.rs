@@ -102,7 +102,22 @@ pub fn scan_until(
     scanned
 }
 
-/// [`scan`], unreported.
+/// `WinRT` publishes events independently of the caller. Keep the subscription
+/// open while the same thread browses mDNS. Dropping it on IP success does
+/// not wait for the rest of the BLE window or initiate a GATT connection.
+pub(crate) struct Scan {
+    watcher: BluetoothLEAdvertisementWatcher,
+    token: i64,
+    received: std::sync::mpsc::Receiver<(Instant, u64, i16)>,
+}
+
+impl Drop for Scan {
+    fn drop(&mut self) {
+        let _ = self.watcher.Stop();
+        let _ = self.watcher.RemoveReceived(self.token);
+    }
+}
+
 fn scanned(
     window: Duration,
     cancelled: &dyn Fn() -> bool,
@@ -110,70 +125,82 @@ fn scanned(
     if window.is_zero() || cancelled() {
         return Ok(Vec::new());
     }
-    let watcher = BluetoothLEAdvertisementWatcher::new()?;
-    watcher.SetScanningMode(BluetoothLEScanningMode::Active)?;
-    watcher
-        .AdvertisementFilter()?
-        .Advertisement()?
-        .ServiceUuids()?
-        .Append(SERVICE_UUID)?;
-    let (sender, received) = channel();
-    let token = watcher.Received(&TypedEventHandler::<
-        BluetoothLEAdvertisementWatcher,
-        BluetoothLEAdvertisementReceivedEventArgs,
-    >::new(move |_, args| {
-        if let Some(args) = args.as_ref() {
-            let _ = sender.send((args.BluetoothAddress()?, args.RawSignalStrengthInDBm()?));
-        }
-        Ok(())
-    }))?;
-    if cancelled() {
-        watcher.RemoveReceived(token)?;
-        return Ok(Vec::new());
-    }
-    watcher.Start()?;
     let deadline = Instant::now() + window;
-    let mut strongest: BTreeMap<AdvertiserAddress, Rssi> = BTreeMap::new();
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || cancelled() || watcher_aborted(&watcher) {
-            break;
-        }
-        let (raw_address, raw_rssi) =
-            match received.recv_timeout(remaining.min(ABORT_CHECK_INTERVAL)) {
-                Ok(advertisement) => advertisement,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break,
-            };
-        let (Ok(address), Ok(rssi)) = (
-            AdvertiserAddress::from_bluetooth_address(raw_address),
-            Rssi::from_dbm(raw_rssi),
-        ) else {
-            continue;
-        };
-        strongest
-            .entry(address)
-            .and_modify(|seen| *seen = (*seen).max(rssi))
-            .or_insert(rssi);
-    }
-    let aborted = watcher_aborted(&watcher);
-    // An aborted watcher may refuse `Stop`; the scan is over either way,
-    // and the handler is unhooked regardless.
-    let stopped = watcher.Stop();
-    let unhooked = watcher.RemoveReceived(token);
-    if cancelled() {
-        return Ok(Vec::new());
-    }
-    if aborted {
-        return Err(ScanError::RadioUnavailable);
-    }
-    stopped?;
-    unhooked?;
+    Scan::start(false)?.collect_until(deadline, cancelled)
+}
 
-    let mut advertisers: Vec<ScannedAdvertiser> = strongest
-        .into_iter()
-        .map(|(address, rssi)| ScannedAdvertiser { address, rssi })
-        .collect();
-    advertisers.sort_by_key(|advertiser| core::cmp::Reverse(advertiser.rssi));
-    Ok(advertisers)
+impl Scan {
+    pub(crate) fn start(passive: bool) -> Result<Self, ScanError> {
+        let watcher = BluetoothLEAdvertisementWatcher::new()?;
+        if !passive {
+            watcher.SetScanningMode(BluetoothLEScanningMode::Active)?;
+        }
+        watcher
+            .AdvertisementFilter()?
+            .Advertisement()?
+            .ServiceUuids()?
+            .Append(SERVICE_UUID)?;
+        let (sender, received) = channel();
+        let token = watcher.Received(&TypedEventHandler::<
+            BluetoothLEAdvertisementWatcher,
+            BluetoothLEAdvertisementReceivedEventArgs,
+        >::new(move |_, args| {
+            if let Some(args) = args.as_ref() {
+                let _ = sender.send((
+                    Instant::now(),
+                    args.BluetoothAddress()?,
+                    args.RawSignalStrengthInDBm()?,
+                ));
+            }
+            Ok(())
+        }))?;
+        let scan = Self {
+            watcher,
+            token,
+            received,
+        };
+        scan.watcher.Start()?;
+        Ok(scan)
+    }
+
+    pub(crate) fn collect_until(
+        self,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<ScannedAdvertiser>, ScanError> {
+        let mut strongest: BTreeMap<AdvertiserAddress, Rssi> = BTreeMap::new();
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if cancelled() {
+                return Ok(Vec::new());
+            }
+            if watcher_aborted(&self.watcher) {
+                return Err(ScanError::RadioUnavailable);
+            }
+            let (raw_address, raw_rssi) = match self
+                .received
+                .recv_timeout(remaining.min(ABORT_CHECK_INTERVAL))
+            {
+                Ok((at, address, rssi)) if at <= deadline => (address, rssi),
+                Err(RecvTimeoutError::Timeout) if !remaining.is_zero() => continue,
+                Ok(_) | Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+            };
+            let (Ok(address), Ok(rssi)) = (
+                AdvertiserAddress::from_bluetooth_address(raw_address),
+                Rssi::from_dbm(raw_rssi),
+            ) else {
+                continue;
+            };
+            strongest
+                .entry(address)
+                .and_modify(|seen| *seen = (*seen).max(rssi))
+                .or_insert(rssi);
+        }
+        let mut advertisers: Vec<ScannedAdvertiser> = strongest
+            .into_iter()
+            .map(|(address, rssi)| ScannedAdvertiser { address, rssi })
+            .collect();
+        advertisers.sort_by_key(|advertiser| core::cmp::Reverse(advertiser.rssi));
+        Ok(advertisers)
+    }
 }

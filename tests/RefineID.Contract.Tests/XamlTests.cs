@@ -68,6 +68,30 @@ public sealed class XamlTests
     }
 
     [Fact]
+    public void The_identity_icon_and_name_share_one_action_without_a_separate_travel_button()
+    {
+        var elements = Elements("MainPage.xaml").ToList();
+        var action = Assert.Single(
+            elements,
+            e => e.Attribute(AutomationId)?.Value == "PersonCardAction"
+        );
+        Assert.Equal("Button", action.Name.LocalName);
+        Assert.Single(action.Descendants(), e => e.Name.LocalName == "FontIcon");
+        Assert.Single(action.Descendants(), e => e.Name.LocalName == "TextBlock");
+        Assert.DoesNotContain(elements, e => e.Attribute(AutomationId)?.Value == "TravelDocument");
+        foreach (var language in Repository.Languages)
+        {
+            var texts = Repository.Resources(language);
+            Assert.NotEmpty(texts["ReadTravelDocument"]);
+            Assert.NotEmpty(texts["ScanWithPhone"]);
+            Assert.NotEmpty(texts["TravelPhoto"]);
+            Assert.NotEmpty(texts["TravelSignature"]);
+            Assert.NotEmpty(texts["TravelCopy"]);
+            Assert.NotEmpty(texts["TravelSaveAs"]);
+        }
+    }
+
+    [Fact]
     public void Phone_code_has_one_visible_editor_and_a_polite_status()
     {
         var elements = Elements("PairingDialog.xaml").ToList();

@@ -66,9 +66,14 @@ internal enum PairingPhase
     Denied,
     Revoked,
     VersionMismatch,
-    ProtocolFailure,
+    CheckUpdates,
     Cancelled,
-    Failed,
+    CheckCode,
+    PhoneNotFound,
+    Expired,
+    Unconfirmed,
+    StoreUnavailable,
+    Interrupted,
 }
 
 internal sealed class PairingPhaseConverter : JsonConverter<PairingPhase>
@@ -88,8 +93,13 @@ internal sealed class PairingPhaseConverter : JsonConverter<PairingPhase>
                 "revoked" => PairingPhase.Revoked,
                 "cancelled" => PairingPhase.Cancelled,
                 "version_mismatch" => PairingPhase.VersionMismatch,
-                "protocol_failure" => PairingPhase.ProtocolFailure,
-                "failed" => PairingPhase.Failed,
+                "handshake_failed" or "protocol_failure" => PairingPhase.CheckUpdates,
+                "code_not_accepted" => PairingPhase.CheckCode,
+                "phone_not_found" => PairingPhase.PhoneNotFound,
+                "expired" => PairingPhase.Expired,
+                "storage_unconfirmed" => PairingPhase.Unconfirmed,
+                "store_unavailable" => PairingPhase.StoreUnavailable,
+                "interrupted" or "failed" => PairingPhase.Interrupted,
                 _ => throw new JsonException(),
             }
             : throw new JsonException();
@@ -165,4 +175,32 @@ internal sealed class PairingAttempt
         this.stage = closing ? Stage.Closed : Stage.Editing;
         return current;
     }
+}
+
+internal static class PairingNotice
+{
+    internal static string For(PairingPhase phase) =>
+        phase switch
+        {
+            PairingPhase.Denied => "PairingDenied",
+            PairingPhase.Revoked => "PairingRevoked",
+            PairingPhase.Cancelled => "PairingCancelled",
+            PairingPhase.VersionMismatch => "PairingVersionMismatch",
+            PairingPhase.CheckUpdates => "PhoneCheckUpdates",
+            PairingPhase.CheckCode => "PairingInputError",
+            PairingPhase.PhoneNotFound => "PairingNotFound",
+            PairingPhase.Expired => "PairingExpired",
+            PairingPhase.Unconfirmed => "PairingUnconfirmed",
+            PairingPhase.StoreUnavailable => "PairingSaveFailed",
+            _ => "PairingFailed",
+        };
+
+    internal static string ForFailure(string code) =>
+        code switch
+        {
+            "pairing_store_unavailable" => "PairingSaveFailed",
+            "invalid_code" => "PairingInputError",
+            "native_response_invalid" => "PhoneCheckUpdates",
+            _ => "PairingFailed",
+        };
 }

@@ -108,7 +108,7 @@
   <data name="SigningDocumentProgress" xml:space="preserve">
     <value>Dokumendi allkirjastamine…</value>
   </data>
-  <data name="SignedPdfExists" xml:space="preserve">
+  <data name="FileAlreadyExists" xml:space="preserve">
     <value>Selle nimega fail on juba olemas. Vali teine nimi.</value>
   </data>
   <data name="SignedPdfSaveFailed" xml:space="preserve">
@@ -189,8 +189,104 @@
   <data name="ForgetPairingFailed" xml:space="preserve">
     <value>Seadmete sidumist ei saanud eemaldada.</value>
   </data>
+  <data name="ScanWithPhone" xml:space="preserve">
+    <value>Loe telefoniga</value>
+  </data>
+  <data name="ReadTravelDocument" xml:space="preserve">
+    <value>Loe reisidokumenti</value>
+  </data>
+  <data name="LocalTravelTitle" xml:space="preserve">
+    <value>Reisiandmed</value>
+  </data>
+  <data name="TravelCan.Header" xml:space="preserve">
+    <value>Kaardi pääsukood (CAN)</value>
+  </data>
+  <data name="TravelRead" xml:space="preserve">
+    <value>Loe</value>
+  </data>
+  <data name="TravelCanError" xml:space="preserve">
+    <value>Kontrollige kaardi pääsukoodi (CAN).</value>
+  </data>
+  <data name="TravelUseNfc" xml:space="preserve">
+    <value>Proovige NFC-lugejat.</value>
+  </data>
+  <data name="TravelDialog.Title" xml:space="preserve">
+    <value>Reisidokument</value>
+  </data>
+  <data name="PortraitButton.Content" xml:space="preserve">
+    <value>Laadi foto</value>
+  </data>
+  <data name="SignatureButton.Content" xml:space="preserve">
+    <value>Laadi allkiri</value>
+  </data>
+  <data name="TravelCardNumber" xml:space="preserve">
+    <value>Kaardi number</value>
+  </data>
+  <data name="TravelExpiry" xml:space="preserve">
+    <value>Kehtivuse lõpp</value>
+  </data>
+  <data name="TravelPhoto" xml:space="preserve">
+    <value>Foto</value>
+  </data>
+  <data name="TravelSignature" xml:space="preserve">
+    <value>Allkiri</value>
+  </data>
+  <data name="TravelCopy" xml:space="preserve">
+    <value>Kopeeri</value>
+  </data>
+  <data name="TravelSaveAs" xml:space="preserve">
+    <value>Salvesta nimega…</value>
+  </data>
+  <data name="TravelCopyTemporary" xml:space="preserve">
+    <value>Pilt ei pruugi pärast rakenduse sulgemist lõikelauale jääda.</value>
+  </data>
+  <data name="TravelCopyFailed" xml:space="preserve">
+    <value>Pilti ei saanud kopeerida.</value>
+  </data>
+  <data name="TravelSaveFailed" xml:space="preserve">
+    <value>Pilti ei saanud salvestada.</value>
+  </data>
+  <data name="TravelDialog.CloseButtonText" xml:space="preserve">
+    <value>Sulge</value>
+  </data>
+  <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
+    <value>Reisidokumendi lugemine</value>
+  </data>
+  <data name="TravelPassport" xml:space="preserve">
+    <value>Pass</value>
+  </data>
+  <data name="TravelNationality" xml:space="preserve">
+    <value>Kodakondsus</value>
+  </data>
+  <data name="TravelIssuer" xml:space="preserve">
+    <value>Väljaandjariik</value>
+  </data>
+  <data name="TravelNationalityIssuer" xml:space="preserve">
+    <value>Kodakondsus ja väljaandjariik</value>
+  </data>
+  <data name="TravelDifferent" xml:space="preserve">
+    <value>Dokument on vahetunud.</value>
+  </data>
+  <data name="TravelFailed" xml:space="preserve">
+    <value>Reisidokumendi lugemine ebaõnnestus.</value>
+  </data>
+  <data name="TravelNoSignature" xml:space="preserve">
+    <value>Kiibil pole allkirja.</value>
+  </data>
+  <data name="PairingNotFound" xml:space="preserve">
+    <value>Telefoni ei leitud. Ava telefonis RefineID.</value>
+  </data>
+  <data name="PairingExpired" xml:space="preserve">
+    <value>Aeg sai otsa. Proovi uuesti telefonis kuvatava koodiga.</value>
+  </data>
+  <data name="PairingUnconfirmed" xml:space="preserve">
+    <value>Telefon ei kinnitanud sidumist. Proovi uuesti.</value>
+  </data>
+  <data name="PairingSaveFailed" xml:space="preserve">
+    <value>Windows ei saanud sidumist salvestada.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
-    <value>Sidumiskatse ebaõnnestus.</value>
+    <value>Ühendus katkes. Proovi uuesti.</value>
   </data>
   <data name="ReaderComboBox.Header" xml:space="preserve">
     <value>Kaardilugeja</value>

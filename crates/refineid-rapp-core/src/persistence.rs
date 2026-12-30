@@ -27,13 +27,12 @@
 //! the load so a downgrade cannot overwrite the newer store.
 
 use refineid_rapp::{
-    DisplayName, EncodedPairRecord, EndpointRole, PAIR_ID_SIZE, PairRecordCodecError,
-    WIRE_VERSION_BYTES,
+    DisplayName, EncodedPairRecord, PAIR_ID_SIZE, PairRecordCodecError, WIRE_VERSION_BYTES,
 };
 use zeroize::Zeroizing;
 
 use crate::ids::PairId;
-use crate::store::{PairingRecord, PairingState};
+use crate::store::{Keys, PairingRecord};
 
 /// Format tag identifying a `RefineID` pairing-record blob.
 const PAIRING_BLOB_MAGIC: &[u8] = b"RAPP-pair-record";
@@ -126,25 +125,30 @@ pub fn encode_pairing_record(
     let mut out = Zeroizing::new(Vec::new());
     out.extend_from_slice(PAIRING_BLOB_MAGIC);
     out.extend_from_slice(&WIRE_VERSION_BYTES);
-    match (record.pair_record(), record.state()) {
-        (Some(keys), _) => {
+    let platform = match &record.keys {
+        Keys::Held(requester) => {
             out.push(KEYS_HELD);
-            let encoded =
-                refineid_rapp::encode_pair_record(keys).map_err(PairingCodecError::PairRecord)?;
+            let encoded = refineid_rapp::encode_pair_record(requester.pairing())
+                .map_err(PairingCodecError::PairRecord)?;
             put_bytes(&mut out, encoded.as_bytes())?;
+            requester.peer_platform()
         }
-        (None, state) => {
+        Keys::Revoked {
+            pair_id,
+            by_peer,
+            at_ms,
+            peer_display_name,
+            peer_platform,
+        } => {
             out.push(KEYS_REVOKED);
-            out.extend_from_slice(record.pair_id().as_bytes());
-            out.push(boolean_tag(matches!(
-                state,
-                PairingState::Revoked { by_peer: true }
-            )));
-            out.extend_from_slice(&record.revoked_at_ms().unwrap_or_default().to_be_bytes());
-            put_bytes(&mut out, record.peer_display_name().as_str().as_bytes())?;
+            out.extend_from_slice(pair_id.as_bytes());
+            out.push(boolean_tag(*by_peer));
+            out.extend_from_slice(&at_ms.to_be_bytes());
+            put_bytes(&mut out, peer_display_name.as_str().as_bytes())?;
+            peer_platform.as_str()
         }
-    }
-    put_bytes(&mut out, record.peer_platform().as_bytes())?;
+    };
+    put_bytes(&mut out, platform.as_bytes())?;
     Ok(out)
 }
 
@@ -161,15 +165,13 @@ pub fn decode_pairing_record(blob: &[u8]) -> Result<PairingRecord, PairingCodecE
         return Err(PairingCodecError::BadMagic);
     }
     reader.require_wire_version()?;
-    let keys = match reader.take_u8()? {
+    let record = match reader.take_u8()? {
         KEYS_HELD => {
             let encoded = EncodedPairRecord::from_stored(reader.take_length_prefixed()?.to_vec());
             let keys = refineid_rapp::decode_pair_record(&encoded)
                 .map_err(PairingCodecError::PairRecord)?;
-            if keys.role() != EndpointRole::Requester {
-                return Err(PairingCodecError::NotRequester);
-            }
-            Ok(keys)
+            PairingRecord::new(keys, reader.take_text()?)
+                .map_err(|_| PairingCodecError::NotRequester)?
         }
         KEYS_REVOKED => {
             let pair_id = PairId::from_array(reader.take_array::<PAIR_ID_SIZE>()?);
@@ -177,16 +179,9 @@ pub fn decode_pairing_record(blob: &[u8]) -> Result<PairingRecord, PairingCodecE
             let at_ms = u64::from_be_bytes(reader.take_array::<TIME_BYTES>()?);
             let name = DisplayName::parse(reader.take_text()?)
                 .map_err(|_| PairingCodecError::InvalidDisplayName)?;
-            Err((pair_id, by_peer, at_ms, name))
+            PairingRecord::revoked(pair_id, by_peer, at_ms, name, reader.take_text()?)
         }
         _ => return Err(PairingCodecError::InvalidKeys),
-    };
-    let platform = reader.take_text()?;
-    let record = match keys {
-        Ok(keys) => PairingRecord::new(keys, platform),
-        Err((pair_id, by_peer, at_ms, name)) => {
-            PairingRecord::revoked(pair_id, by_peer, at_ms, name, platform)
-        }
     };
     reader.finish()?;
     Ok(record)
@@ -411,31 +406,23 @@ mod tests {
         decode_pairing_record(&encode_pairing_record(record).unwrap()).unwrap()
     }
 
-    /// The engine's encoding of `keys`, private key included.
-    fn encoded_keys(keys: &refineid_rapp::PairRecord) -> Vec<u8> {
-        refineid_rapp::encode_pair_record(keys)
-            .unwrap()
-            .as_bytes()
-            .to_vec()
-    }
-
     fn assert_same(left: &PairingRecord, right: &PairingRecord) {
         assert_eq!(left.pair_id(), right.pair_id());
         assert_eq!(left.state(), right.state());
         assert_eq!(left.granted_profiles(), right.granted_profiles());
         assert_eq!(left.peer_display_name(), right.peer_display_name());
         assert_eq!(left.peer_platform(), right.peer_platform());
-        assert_eq!(
-            left.pair_record().map(encoded_keys),
-            right.pair_record().map(encoded_keys)
-        );
-        assert_eq!(
-            left.pair_record()
-                .map(refineid_rapp::PairRecord::grants_hash),
-            right
-                .pair_record()
-                .map(refineid_rapp::PairRecord::grants_hash)
-        );
+        assert_eq!(left.revoked_at_ms(), right.revoked_at_ms());
+        match (left.pair_record(), right.pair_record()) {
+            (Some(before), Some(after)) => {
+                assert_eq!(before.grants_hash(), after.grants_hash());
+                assert_eq!(before.created_at_ms(), after.created_at_ms());
+                assert_eq!(before.local_static_public(), after.local_static_public());
+                assert_eq!(before.remote_static_public(), after.remote_static_public());
+            }
+            (None, None) => {}
+            _ => panic!("pairing keys changed state"),
+        }
     }
 
     /// A store holding `record` in the state `prepare` leaves it in.

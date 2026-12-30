@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Durable pairing records.
 //!
-//! A pairing record is the atomic result of pairing (RAPP v26.11.8 section
+//! A pairing record is the atomic result of pairing (RAPP v26.12.29 section
 //! 4.3): the engine's own [`PairRecord`], which holds the pair keys,
 //! `pair_id`, the granted profiles, `grants_hash`, and whether the peer
 //! confirmed its storage, together with the labels the peer introduced
 //! itself with. A record is stored before the peer confirms its own storage
 //! (section 4.3 item 4) and serves nothing until that confirmation is
-//! recorded; one found unconfirmed at load was written in a confirmation
-//! window this endpoint did not complete, and is removed with its keys.
+//! recorded. Only the durable store can distinguish an interrupted
+//! confirmation from a live writer when cleaning up abandoned keys.
 //!
 //! Forgetting a pairing here removes its record and destroys its keys
 //! immediately (section 4.6). A pairing the phone revoked keeps no keys and
@@ -39,6 +39,7 @@
 
 use refineid_cms::x509::OwnedCert;
 use refineid_rapp::{ActivePairing, DisplayName, PairRecord, PairingError, ProfileName};
+use refineid_rapp_requester::store::{PairingRecord as RequesterRecord, RecordError};
 
 use crate::ids::PairId;
 use crate::presence::CardSighting;
@@ -47,7 +48,7 @@ use crate::presence::CardSighting;
 const MILLISECONDS_PER_DAY: u64 = 86_400_000;
 
 /// Days a record the phone revoked keeps the phone's name, so the user is
-/// told that the phone forgot this computer (RAPP v26.11.8 section 4.7).
+/// told that the phone forgot this computer (RAPP v26.12.29 section 4.7).
 pub const REVOCATION_NOTICE_DAYS: u64 = 7;
 /// [`REVOCATION_NOTICE_DAYS`] in milliseconds.
 pub const REVOCATION_NOTICE_MS: u64 = REVOCATION_NOTICE_DAYS * MILLISECONDS_PER_DAY;
@@ -57,9 +58,9 @@ pub const REVOCATION_NOTICE_MS: u64 = REVOCATION_NOTICE_DAYS * MILLISECONDS_PER_
 const STAND_IN_REVOKED_AT_MS: u64 = 0;
 
 /// The keys of a stored pairing.
-enum Keys {
+pub(crate) enum Keys {
     /// The engine's record: keys, grants, storage confirmation.
-    Held(PairRecord),
+    Held(RequesterRecord),
     /// The keys are destroyed.
     Revoked {
         /// The pairing that was revoked.
@@ -70,10 +71,11 @@ enum Keys {
         at_ms: u64,
         /// The name the peer last sent for itself.
         peer_display_name: DisplayName,
+        peer_platform: String,
     },
 }
 
-/// Where a stored pairing stands (RAPP v26.11.8 sections 4.3 and 4.6).
+/// Where a stored pairing stands (RAPP v26.12.29 sections 4.3 and 4.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairingState {
     /// Stored, and the peer has not confirmed its own storage: serves
@@ -90,9 +92,7 @@ pub enum PairingState {
 
 /// One stored peer relationship.
 pub struct PairingRecord {
-    keys: Keys,
-    /// The platform the peer described itself with in `pairing.hello`.
-    peer_platform: String,
+    pub(crate) keys: Keys,
 }
 
 impl core::fmt::Debug for PairingRecord {
@@ -106,14 +106,17 @@ impl core::fmt::Debug for PairingRecord {
 }
 
 impl PairingRecord {
-    /// The record of a pairing the engine just stored, with the platform
-    /// its peer described itself with. The peer's display name is the
-    /// engine record's.
-    #[must_use]
-    pub const fn new(record: PairRecord, peer_platform: String) -> Self {
+    /// Refine the engine record once at the requester boundary.
+    ///
+    /// # Errors
+    /// Rejects records belonging to the phone side of the protocol.
+    pub fn new(record: PairRecord, peer_platform: String) -> Result<Self, RecordError> {
+        RequesterRecord::new(record, peer_platform).map(Self::from_requester)
+    }
+
+    pub(crate) const fn from_requester(record: RequesterRecord) -> Self {
         Self {
             keys: Keys::Held(record),
-            peer_platform,
         }
     }
 
@@ -131,8 +134,8 @@ impl PairingRecord {
                 by_peer,
                 at_ms,
                 peer_display_name,
+                peer_platform,
             },
-            peer_platform,
         }
     }
 
@@ -159,7 +162,10 @@ impl PairingRecord {
     /// The platform the peer described itself with when it paired.
     #[must_use]
     pub fn peer_platform(&self) -> &str {
-        &self.peer_platform
+        match &self.keys {
+            Keys::Held(record) => record.peer_platform(),
+            Keys::Revoked { peer_platform, .. } => peer_platform,
+        }
     }
 
     /// Keeps `name`, the display name the peer sent at the start of a
@@ -168,9 +174,7 @@ impl PairingRecord {
     /// its last name.
     pub(crate) fn rename_peer(&mut self, name: &DisplayName) -> bool {
         match &mut self.keys {
-            Keys::Held(record) => record
-                .record_peer_display_name(name, |_| Ok::<(), core::convert::Infallible>(()))
-                .unwrap_or(false),
+            Keys::Held(record) => record.rename_peer(name, |_| Ok(())).unwrap_or(false),
             Keys::Revoked { .. } => false,
         }
     }
@@ -180,7 +184,7 @@ impl PairingRecord {
     pub const fn state(&self) -> PairingState {
         match &self.keys {
             Keys::Revoked { by_peer, .. } => PairingState::Revoked { by_peer: *by_peer },
-            Keys::Held(record) if record.is_storage_confirmed() => PairingState::Serving,
+            Keys::Held(record) if record.serves() => PairingState::Serving,
             Keys::Held(_) => PairingState::Unconfirmed,
         }
     }
@@ -196,7 +200,7 @@ impl PairingRecord {
     #[must_use]
     pub const fn serving_record(&self) -> Option<&PairRecord> {
         match &self.keys {
-            Keys::Held(record) if record.is_storage_confirmed() => Some(record),
+            Keys::Held(record) if record.serves() => Some(record.pairing()),
             Keys::Held(_) | Keys::Revoked { .. } => None,
         }
     }
@@ -205,7 +209,7 @@ impl PairingRecord {
     #[must_use]
     pub const fn pair_record(&self) -> Option<&PairRecord> {
         match &self.keys {
-            Keys::Held(record) => Some(record),
+            Keys::Held(record) => Some(record.pairing()),
             Keys::Revoked { .. } => None,
         }
     }
@@ -249,7 +253,11 @@ impl PairingRecord {
         let placeholder = self.revoked_keys(false, STAND_IN_REVOKED_AT_MS);
         match core::mem::replace(&mut self.keys, placeholder) {
             Keys::Held(record) => {
-                self.keys = Keys::Held(active.confirm(record)?);
+                self.keys = Keys::Held(
+                    record
+                        .confirmed(active)
+                        .map_err(|_| PairingError::StorageUnconfirmed)?,
+                );
                 Ok(())
             }
             revoked @ Keys::Revoked { .. } => {
@@ -272,6 +280,7 @@ impl PairingRecord {
             by_peer,
             at_ms,
             peer_display_name: self.peer_display_name().clone(),
+            peer_platform: self.peer_platform().to_owned(),
         }
     }
 }
@@ -349,7 +358,7 @@ pub trait PairingStore {
 
 /// Whether a pairing's identity is offered on `certificate` at `now_ms`.
 ///
-/// It is (RAPP v26.11.2 section 8.4 item 3) while the pairing
+/// It is (RAPP v26.12.29 section 8.4 item 3) while the pairing
 /// serves, and the last card a session on this computer heard present is
 /// that certificate's card and was heard within the grace. False withdraws
 /// the offer: the pairing is forgotten or revoked, a session heard another
@@ -419,28 +428,6 @@ pub fn forget_pairing<S: PairingStore + ?Sized>(
     pair_id: PairId,
 ) -> Result<(), StoreError> {
     store.remove(pair_id)
-}
-
-/// Removes every stored pairing whose peer never confirmed its storage,
-/// keys included.
-///
-/// Such a record was written inside a confirmation window this endpoint
-/// did not complete (RAPP v26.11.8 section 4.3 item 4); its keys are
-/// destroyed and nobody is told. Returns the removed pair identifiers.
-pub fn remove_unconfirmed<S: PairingStore + ?Sized>(store: &mut S) -> Vec<PairId> {
-    let unconfirmed: Vec<PairId> = store
-        .pair_ids()
-        .into_iter()
-        .filter(|pair_id| {
-            store
-                .get(*pair_id)
-                .is_ok_and(|record| record.state() == PairingState::Unconfirmed)
-        })
-        .collect();
-    for pair_id in &unconfirmed {
-        let _ = store.remove(*pair_id);
-    }
-    unconfirmed
 }
 
 /// An in-memory pairing store for tests and composition.
@@ -595,7 +582,7 @@ pub(crate) mod fixtures {
 
     /// A confirmed pairing granting card status.
     pub fn record(pair_id: PairId) -> PairingRecord {
-        PairingRecord::new(pair_record(pair_id, vec![ProfileName::CardStatus]), phone())
+        PairingRecord::new(pair_record(pair_id, vec![ProfileName::CardStatus]), phone()).unwrap()
     }
 
     /// A pairing granting card status whose peer has not confirmed its
@@ -616,6 +603,7 @@ pub(crate) mod fixtures {
                 .unwrap(),
             phone(),
         )
+        .unwrap()
     }
 
     /// The field of the engine's record encoding that holds the storage
@@ -641,24 +629,21 @@ mod tests {
     use super::{
         MemoryPairingStore, PairingRecord, PairingState, PairingStore, REVOCATION_NOTICE_DAYS,
         REVOCATION_NOTICE_MS, StoreError, drop_outlived_revocations, forget_pairing, offer_stands,
-        remove_unconfirmed, revoke_pairing,
+        revoke_pairing,
     };
     use crate::ids::PairId;
     use crate::presence::CardSighting;
     use refineid_rapp::{CertificateFingerprint, IDENTITY_OFFER_GRACE_MS};
 
     #[test]
-    fn an_unconfirmed_record_is_removed_at_load_and_serves_nothing() {
+    fn an_unconfirmed_record_serves_nothing() {
         let mut store = MemoryPairingStore::new();
         store.insert(record(FIRST_PAIR)).unwrap();
         store.insert(unconfirmed_record(SECOND_PAIR)).unwrap();
         let pending = store.get(SECOND_PAIR).unwrap();
         assert_eq!(pending.state(), PairingState::Unconfirmed);
         assert!(!pending.serves());
-        assert_eq!(remove_unconfirmed(&mut store), vec![SECOND_PAIR]);
-        assert!(matches!(store.get(SECOND_PAIR), Err(StoreError::Unknown)));
         assert!(store.get(FIRST_PAIR).unwrap().serves());
-        assert!(remove_unconfirmed(&mut store).is_empty());
     }
 
     #[test]

@@ -19,6 +19,7 @@ refineid-digest.workspace = true
 refineid-dev-errors.workspace = true
 refineid-pace.workspace = true
 refineid-pcsc.workspace = true
+pcsc.workspace = true
 refineid-rapp-core.workspace = true
 zeroize.workspace = true
 
@@ -29,6 +30,7 @@ refineid-rapp.workspace = true
 [target.'cfg(windows)'.dependencies]
 base64ct = { version = "1", features = ["alloc"] }
 windows-sys = { workspace = true, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",

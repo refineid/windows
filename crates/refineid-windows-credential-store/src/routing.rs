@@ -16,6 +16,55 @@ use refineid_rapp_core::store::{PairingRecord, PairingState, PairingStore as _};
 use refineid_rapp_core::transport::FrameTransport;
 use std::sync::Mutex;
 
+/// Accept an empty inventory only after a second, independent observation.
+///
+/// # Errors
+/// Preserve the original error unless Plug and Play confirms no reader.
+pub fn inventory_result<T>(
+    result: Result<Vec<T>, refineid_pcsc::PcscError>,
+) -> Result<Vec<T>, refineid_pcsc::PcscError> {
+    match result {
+        #[cfg(windows)]
+        Err(refineid_pcsc::PcscError::Pcsc(error)) if readerless(error) => Ok(Vec::new()),
+        result => result,
+    }
+}
+
+/// A missing service alone says nothing about a card. Never infer absence
+/// from a service transition during an upgrade, or a failed device query.
+#[cfg(windows)]
+#[must_use]
+pub fn readerless(error: pcsc::Error) -> bool {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_GETIDLIST_FILTER_CLASS, CM_GETIDLIST_FILTER_PRESENT, CM_Get_Device_ID_ListW, CR_SUCCESS,
+    };
+    use windows_sys::core::w;
+    if error != pcsc::Error::NoService || !crate::card_service::installer_idle() {
+        return false;
+    }
+    // GUID_DEVCLASS_SMARTCARDREADER. Only the empty MULTI_SZ can fit.
+    // CR_BUFFER_SMALL, like every other failure, keeps the route suspended.
+    // An empty list is just its sentinel. Any device ID needs room
+    // for at least one character as well as a terminator.
+    let mut sentinel = u16::MAX;
+    // SAFETY: the class string is terminated, the buffer is writable for
+    // exactly the supplied number of UTF-16 code units. Nothing is retained.
+    let status = unsafe {
+        CM_Get_Device_ID_ListW(
+            w!("{50DD5230-BA8A-11D1-BF5D-0000F805F530}"),
+            &raw mut sentinel,
+            1,
+            CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT,
+        )
+    };
+    empty_inventory(status == CR_SUCCESS, sentinel)
+}
+
+#[cfg(windows)]
+const fn empty_inventory(success: bool, sentinel: u16) -> bool {
+    success && sentinel == 0
+}
+
 /// Consequence of one inventory, including recovery from a missed event.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Route {
@@ -67,7 +116,7 @@ impl Inventory {
         if crate::card_service::Reconnect::observe() == crate::card_service::Reconnect::Defer {
             return self.observe(None);
         }
-        self.observe(PcscBackend.enumerate().ok().as_deref())
+        self.observe(inventory_result(PcscBackend.enumerate()).ok().as_deref())
     }
 }
 
@@ -164,6 +213,16 @@ pub fn check_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_confirmed_empty_inventory_permits_the_phone() {
+        assert!(empty_inventory(true, 0));
+        assert!(!empty_inventory(false, 0));
+        assert!(!empty_inventory(true, u16::MAX));
+        assert!(!readerless(pcsc::Error::ServiceStopped));
+        assert!(!readerless(pcsc::Error::NoSmartcard));
+    }
     use refineid_pcsc::ReaderId;
 
     #[test]

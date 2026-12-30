@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 //! The RAPP Bluetooth Low Energy transport profile
-//! `"fi.refineid.rapp.ble"` for the Windows requester (RAPP v26.11.2
+//! `"fi.refineid.rapp.ble"` for the Windows requester (RAPP v26.12.29
 //! sections 2.2, 4.1 and 5).
 //!
 //! The requester is the GATT central. It scans for the RAPP Service UUID,
@@ -24,7 +24,10 @@
 //! asks for an encrypted link.
 
 pub mod link;
+pub mod phone;
 
+#[cfg(windows)]
+mod channel;
 #[cfg(windows)]
 pub mod gatt;
 #[cfg(windows)]

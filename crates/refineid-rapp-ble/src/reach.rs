@@ -22,17 +22,16 @@ use refineid_rapp::RoutingKey;
 use refineid_rapp_core::clock::continuous_ms;
 use refineid_rapp_core::engine::{Requester, SESSION_RECEIVE_TICK, Session, SessionError};
 use refineid_rapp_core::ids::PairId;
-use refineid_rapp_core::message::CloseReason;
 use refineid_rapp_core::store::PairingStore;
 use refineid_rapp_core::stream::{DialCause, DialPurpose};
 use refineid_rapp_core::view;
 
 use crate::gatt::{BleLink, BleLinkError};
 use crate::link::AdvertiserAddress;
-use crate::scan::{ScanError, ScannedAdvertiser, scan_until};
+use crate::scan::ScannedAdvertiser;
 
 /// One scan for advertisers before each round of dials.
-const SCAN_WINDOW: Duration = Duration::from_secs(4);
+pub(crate) const SCAN_WINDOW: Duration = Duration::from_secs(4);
 
 /// What one step of the search did, for a caller that reports progress.
 #[derive(Debug)]
@@ -45,34 +44,8 @@ pub enum Attempt<'a> {
     Refused(SessionError),
 }
 
-/// Why no session was opened.
-#[derive(Clone, Copy, Debug)]
-pub enum ReachError {
-    /// The scan could not run.
-    Scan(ScanError),
-    /// No advertiser accepted the session before the window closed.
-    NotReached,
-    /// No session can open: the pairing is unknown, revoked, or unconfirmed,
-    /// its phone revoked it on this attempt, or the requester withdrew (RAPP
-    /// v26.11.8 section 4.5 item 8).
-    Pairing(SessionError),
-}
-
-impl core::fmt::Display for ReachError {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Scan(error) => write!(formatter, "{error}"),
-            Self::NotReached => write!(
-                formatter,
-                "the paired phone was not reached; over Bluetooth it is found only while \
-                 RefineID is open on it"
-            ),
-            Self::Pairing(error) => write!(formatter, "{error}"),
-        }
-    }
-}
-
-impl core::error::Error for ReachError {}
+use crate::phone::PhoneLink;
+pub use crate::phone::ReachError;
 
 /// Searches for the phone of `pair_id` for at most `window` and opens a
 /// session with it when `cause` admits a dial (section 8.3). The link
@@ -88,40 +61,45 @@ pub fn reach_session<Store: PairingStore>(
     window: Duration,
     cause: DialCause,
     progress: impl FnMut(Attempt<'_>),
-) -> Result<Session<BleLink>, ReachError> {
+) -> Result<Session<PhoneLink>, ReachError> {
     let withdrawal = requester.withdrawal();
     let stopped = || {
         withdrawal
             .as_ref()
             .is_some_and(refineid_rapp_core::engine::Withdrawal::is_raised)
     };
-    reach(pair_id, key, window, cause, progress, &stopped, |link| {
-        requester.connect(pair_id, link)
+    let deadline = Instant::now() + window;
+    let scans = std::iter::from_fn(|| {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        (!remaining.is_zero() && !stopped()).then(|| {
+            let until = Instant::now() + SCAN_WINDOW.min(remaining);
+            crate::scan::Scan::start(view::is_withdrawn(pair_id))?.collect_until(until, &stopped)
+        })
+    });
+    reach(pair_id, key, scans, cause, progress, &stopped, |link| {
+        requester.connect(pair_id, PhoneLink::Bluetooth(Box::new(link)))
     })
 }
 
 /// Routes `key`'s preamble to each advertiser, strongest first, and hands
 /// every link that opens to `open` until one succeeds; a session dial only
 /// when the view of `pair_id` admits it for `cause`.
-fn reach<T>(
+pub(crate) fn reach<T>(
     pair_id: PairId,
     key: &RoutingKey,
-    window: Duration,
+    scans: impl IntoIterator<Item = Result<Vec<ScannedAdvertiser>, crate::scan::ScanError>>,
     cause: DialCause,
     mut progress: impl FnMut(Attempt<'_>),
     stopped: &dyn Fn() -> bool,
     mut open: impl FnMut(BleLink) -> Result<T, SessionError>,
 ) -> Result<T, ReachError> {
-    let deadline = Instant::now() + window;
     let mut refused: BTreeSet<AdvertiserAddress> = BTreeSet::new();
-    while Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let advertisers =
-            scan_until(SCAN_WINDOW.min(remaining), stopped).map_err(ReachError::Scan)?;
+    for scan in scans {
+        let advertisers = scan.map_err(ReachError::Scan)?;
         if stopped() {
             return Err(ReachError::Pairing(SessionError::Withdrawn));
         }
-        view::look(
+        let _ = view::look_bluetooth(
             pair_id,
             advertisers
                 .iter()
@@ -144,12 +122,15 @@ fn reach<T>(
             }
             progress(Attempt::Routing(advertiser));
             dialed = true;
-            let link = match BleLink::open(
+            let link = match BleLink::open_until(
                 advertiser.address,
                 DialPurpose::Session(key),
                 SESSION_RECEIVE_TICK,
+                cause,
+                stopped,
             ) {
                 Ok(link) => link,
+                Err(BleLinkError::InUse) => return Err(ReachError::NotReached),
                 Err(error) => {
                     progress(Attempt::LinkFailed(error));
                     continue;
@@ -168,18 +149,20 @@ fn reach<T>(
             view::dial_failed(pair_id, continuous_ms());
         }
     }
-    Err(ReachError::NotReached)
+    if view::is_withdrawn(pair_id) {
+        Err(ReachError::Withdrawn)
+    } else {
+        Err(ReachError::NotReached)
+    }
 }
 
 /// Whether an attempt's failure leaves no session able to open, so no
 /// other advertiser is tried.
 const fn ends_the_search(error: SessionError) -> bool {
-    matches!(
+    // An unauthenticated advertiser may belong to another phone. An
+    // authenticated close or a local refusal must end this entire search.
+    !matches!(
         error,
-        SessionError::UnknownPairing
-            | SessionError::NotPaired
-            | SessionError::StorageUnconfirmed
-            | SessionError::Withdrawn
-            | SessionError::ClosedByPeer(CloseReason::PairingRevoked)
+        SessionError::HandshakeFailed | SessionError::Transport(_)
     )
 }
