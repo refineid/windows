@@ -1,12 +1,12 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 //! The RAPP Bluetooth Low Energy transport profile
-//! `"fi.refineid.rapp.ble"` for the Windows requester (RAPP v26.12.29
-//! sections 2.2, 4.1 and 5).
+//! `"fi.refineid.rapp.ble"` for the Windows requester
+//! (RAPP sections 2.2, 4.1 and 5).
 //!
 //! The requester is the GATT central. It scans for the RAPP Service UUID,
-//! connects to an advertiser, waits for the ATT MTU exchange, subscribes to
-//! indications on the Channel Characteristic, writes the routing preamble,
+//! connects to an advertiser, waits for the ATT MTU exchange, renews the
+//! Channel Characteristic indication subscription, writes the routing preamble,
 //! and, for pairing, reads the offer from the Bootstrap Characteristic.
 //! Frames then move as segmentation-and-reassembly fragments (section 5.3):
 //! writes with response from the central, indications from the custodian.

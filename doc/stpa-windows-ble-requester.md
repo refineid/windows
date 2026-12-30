@@ -1,30 +1,19 @@
 # STPA of the Windows requester over Bluetooth
 
-**Status:** prospective, for owner review
-**Date:** 2026-10-20
-**Applies to:** RAPP v26.11.2, the BLE transport profile
-`"fi.refineid.rapp.ble"`, and this repository's requester: the key
-storage provider in `refineid_minidriver.dll`, the agent that holds the
-phone's session, the pairing and certificate stores, and the WinUI
-application
-
----
+This analysis covers the [Windows RAPP requester](remote-transport-and-discovery-architecture.md)
+over Bluetooth LE (`fi.refineid.rapp.ble`). It covers the key storage
+provider (KSP), the agent, the pairing and certificate stores and WinUI.
 
 ## 1. Purpose and relation to the system analysis
 
-The system-level STPA in refineid-core (`doc/security/stpa-rapp.md`)
-draws the requester as one box. Its section 16 analyses a browser login
-over BLE alone, with a Windows requester and an iPhone custodian whose
-card sits in a wired reader. This document opens the requester box for
-Windows. It uses the system analysis's losses, hazards and identifiers,
-including L-7 and H-9 for travel disclosure, and adds its own with a `W-` prefix. A
-requirement here refines a system requirement where it names one; where
-it names none, it is local to this platform.
+The [Core safety analysis](../core/Documentation/security/stpa-rapp.md)
+defines the system losses and hazards. This document follows a browser
+login through the Windows components. Windows-specific identifiers have
+the prefix `W-`. L-7 and H-9 cover travel disclosure.
 
-The design analysed is the one chosen on 2026-10-20: a per-user agent
-holds the BLE link and the RAPP session, and the key storage provider,
-which Windows loads into whichever program signs, asks the agent for
-each signature over a named pipe.
+The browser loads the KSP. The KSP asks the signed-in user's agent for
+a signature over a named pipe. The agent holds the phone session. The
+card module handles local readers.
 
 ## 2. Control structure
 
@@ -44,7 +33,7 @@ each signature over a named pipe.
         └───────────────────────────────────┘      └─ pairing store (DPAPI file)
                                                     │  GATT write / indication
                                                     ▼
-                                      WinRT Bluetooth LE stack ── radio ── iPhone custodian
+                                      WinRT Bluetooth LE stack ── radio ── phone custodian
 ```
 
 Downward arrows are control actions; the returns are feedback.
@@ -174,26 +163,26 @@ also suspends the phone before inspection has had time to identify the card.
 
 ## 5. Requirements
 
-The State column records what the code does today against each
-requirement; an empty cell records no state.
+The last column describes the implementation, a known gap or a way to
+check the requirement. An empty cell makes no claim about coverage.
 
-| ID | Requirement | Closes | Refines | State |
+| ID | Requirement | Closes | Refines | Implementation and checks |
 | :--- | :--- | :--- | :--- | :--- |
-| W-R-1 | Neither the KSP nor the card module opens a transport. Every remote signature is one KSP request on the agent's pipe, answered with a typed outcome; the remote dial path, its loopback fallback and the stream dial are removed, and the card module's remote arm with them, so a card module in LSASS or in a process without the agent serves local cards only. | W-UCA-1, W-UCA-3, W-UCA-22 | CC-50 | Not yet: the card module keeps its remote arm and dial path (#117). |
-| W-R-2 | No code path the minidriver or KSP can reach panics. An unexpected state returns the provider's failure status (`NTE_FAIL` for the KSP, `SCARD_F_INTERNAL_ERROR` for the card module). | W-UCA-2 | | Not yet: `raw_mut()` panics for a remote card (#117). |
-| W-R-3 | The agent creates its pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE` and `PIPE_REJECT_REMOTE_CLIENTS`, under a DACL that grants the current user's SID alone. It accepts a client only when the client's token user SID and session are its own. | W-UCA-5 | CC-56 | Implemented; the client is identified by its process token (#118 tracks the impersonation token). |
-| W-R-4 | The KSP connects only to a pipe server whose process runs as the same user in the same session and whose image is the installed agent (`GetNamedPipeServerProcessId`), and treats any other server as absent. | W-UCA-4 | | Yes: `client.rs` compares the server's image, as Windows reports it, with `RefineID\refineid-agent.exe` under the Program Files directory Windows reports, where the MSI installs it, before it writes anything. A development agent runs from there too. The machine's `Run` value `RefineIDAgent`, which the installer writes and removes, starts the agent at every sign-in. |
-| W-R-4a | Before the pipe's DACL and the server check are written, the first run records which process loads the KSP for a client certificate in Edge and in Chrome and the integrity level and AppContainer state of its token. If it is sandboxed, the DACL grants that sandbox's capability SID and no broader package group, and the server check uses what that token may query; the identity rules of W-R-3 and W-R-4 hold either way. | W-UCA-21 | | |
-| W-R-5 | The KSP verifies every signature against the public key of the certificate the browser chose before returning it; a signature that does not verify is the KSP's own refusal, distinct from a phone refusal, and the agent is told so it drops its cached certificate (core CC-19, CC-48, CC-49). | W-UCA-6 | CC-19 | In part: the KSP verifies and refuses; the agent is not told (no issue yet). |
+| W-R-1 | Neither the KSP nor the card module opens a transport. Each remote KSP signature uses one pipe request with a typed outcome. The card module serves local cards only, including in LSASS or when no agent runs. | W-UCA-1, W-UCA-3, W-UCA-22 | CC-50 | The [KSP](../crates/refineid-minidriver/src/ksp.rs) calls `request_signature` through the agent pipe. |
+| W-R-2 | No code path the minidriver or KSP can reach panics. An unexpected state returns the provider's failure status (`NTE_FAIL` for the KSP, `SCARD_F_INTERNAL_ERROR` for the card module). | W-UCA-2 | | The [card module entry points](../crates/refineid-minidriver/src/reported.rs) catch unwinding at the ABI boundary. This does not prove that every internal call is panic-free. |
+| W-R-3 | The agent creates its pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE` and `PIPE_REJECT_REMOTE_CLIENTS`, under a DACL that grants the current user's SID alone. It accepts a client only when the client's token user SID and session are its own. | W-UCA-5 | CC-56 | The [server](../crates/refineid-agent-pipe/src/server.rs) checks the connecting process token. It does not inspect a thread impersonation token. |
+| W-R-4 | The KSP connects only to a pipe server whose process runs as the same user in the same session and whose image is the installed agent (`GetNamedPipeServerProcessId`), and treats any other server as absent. | W-UCA-4 | | `client.rs` compares the server's image, as Windows reports it, with `RefineID\refineid-agent.exe` under the Program Files directory Windows reports, where the MSI installs it, before it writes anything. A development agent runs from there too. The machine's `Run` value `RefineIDAgent`, which the installer writes and removes, starts the agent at every sign-in. |
+| W-R-4a | Before implementing or changing pipe access rules or server checks, identify the process loading the KSP and check its integrity level and AppContainer status in Edge and Chrome. For a sandboxed client, grant only the required capability SID and limit server queries to what its token permits. W-R-3 and W-R-4 still apply. | W-UCA-21 | | Check each browser as described in section 6. |
+| W-R-5 | The KSP verifies every signature against the public key of the certificate the browser chose before returning it; a signature that does not verify is the KSP's own refusal, distinct from a phone refusal, and the agent is told so it drops its cached certificate (core CC-19, CC-48, CC-49). | W-UCA-6 | CC-19 | The KSP refuses an invalid signature. It does not notify the agent of that verification failure. |
 | W-R-6 | The agent holds one session per pairing and queues requests: one `operation.request` is live at a time, the next is sent when the previous reached a terminal result, and each queued request keeps its own deadline. | W-UCA-7 | CC-47 | |
 | W-R-7 | (a) The pairing store protects the whole pairing set with DPAPI to the current user under a purpose entropy and writes it as one file in the user's local application data, through a temporary file and a rename; it writes no plaintext anywhere, a failed write is a failed pairing, and it reads that file alone. A Credential Manager credential cannot hold the set: a record carries its cached certificate, and a generic credential holds at most `CRED_MAX_CREDENTIAL_BLOB_SIZE` (2560) bytes. (b) The store deletes the plaintext files and the unprotected generic credential wherever it finds them, without reading them; a pairing that existed only there is gone and is paired again. (c) If the Microsoft Platform Crypto Provider (the TPM key storage provider) can generate and use an X25519 key on this computer's TPM, which is tested before a key is generated there, the key is TPM-resident and non-exportable, as RAPP §4.3 item 4 asks. (d) If it cannot, (a) stands, wrapping the blob with a TPM-held key is an owner decision, and the deviation from §4.3 item 4 is stated in the release notes. | W-UCA-8, W-UCA-9 | | |
 | W-R-8 | The agent alone publishes phone identities in `CurrentUser\My`. Require a serving pairing, the first live report and the matching parsed authentication leaf. A confirmed offer may stand for the §8.4 grace of 120 seconds since the last sighting. Absence does not refresh it. A different card, revocation, forgetting, expiry, withdrawal or agent exit ends the offer. An interrupted or occupied entry never counts as published. PKCS#11 can read this offer or request the same confirmation within Core's wait budget. A zero-wait poll starts no dial. No grace authorizes an operation. | W-UCA-10, W-UCA-11, W-UCA-23, W-UCA-45, W-UCA-48, W-UCA-49 | CC-64, CC-124 | Requester loopback tests for confirmation, replacement and expiry. Store tests for link ownership. PKCS#11 wake tests. |
-| W-R-9 | `DEV_TEST_CARD_ATR` and the legacy card-module remote arm are removed; no build routes a local card to a phone. | W-UCA-12 | | Implemented: `RemoteCardTransport`, `DEV_TEST_CARD_ATR`, and `FINEID-RAPP-Remote` removed from `refineid-minidriver`, `refineid-msi`, and `scripts/install-dev.ps1`. |
+| W-R-9 | No build may route a local card to a phone or register a synthetic remote card in the card module. | W-UCA-12 | | The local driver handles physical card traffic. The KSP forwards remote signing requests to the agent. |
 | W-R-10 | The operation context names this computer and the calling program and never a site (core CC-25, CC-55); RAPP §9.2 requires the field, and the phone does not show it (§11 item 1). The agent labels the pipe client from the image path Windows reports, with a product name only below Program Files. The PKCS#11 module runs inside the caller, whose environment names those directories, so it sends the image's file name. An image path that names no file is refused, not described. `REFINEID_RP_ORIGIN`, `REFINEID_ORIGIN` and the fixed default are removed. | W-UCA-13 | CC-25, CC-55 | Implemented. |
 | W-R-11 | The agent sets `GattSession.MaintainConnection` while a pairing is usable, never starts operating-system pairing with the phone (`DeviceInformation.Pairing`, its `PairAsync` and custom pairing) and never requests an encrypted or authenticated GATT protection level, judges the MTU once the exchange has completed (`GattSession.MaxPduSizeChanged`, or a `MaxPduSize` already above the default when the session opens), within a named bounded wait, and before the first frame, through a refined `AttMtu` type whose constructor refuses values below 512; a refusal, or a wait that ends without an exchange, is reported with the value. | W-UCA-14, W-UCA-15, W-UCA-16 | CC-50, CC-52, CC-54 | |
 | W-R-12 | The remote signature deadline is one named constant below the browsers' handshake timeouts, sent to the phone as the operation lifetime; an operation whose result does not arrive ends with its session and is never resent (RAPP §8.1 item 3; core CC-20). | W-UCA-20 | CC-20 | |
 | W-R-13 | Every engine send returns a result its caller handles; a `pairing_revoked` close whose send failed leaves the pairing forgotten, keys kept only until the bounded revocation notice finishes or the 30-day idle expiry clears them (RAPP §4.6 item 6); it is never assumed delivered. Every close the engine sends waits for the phone's echo within its bound (1 second with a session open; the rest of the 10-second attempt for a revocation in place of `session.hello`), ignoring everything but a close; every close the engine receives is answered with its echo; a close that crosses the engine's own is its acknowledgement and is acted on (RAPP §7.1 item 7). A forget with a session open destroys the keys after that wait; with none open, the app or the agent makes a bounded attempt of at most 10 seconds when the phone is reachable, and destroys the keys once acknowledged or when idle expiry elapses. | W-UCA-17, W-UCA-31, W-UCA-32 | CC-118, CC-123 | |
-| W-R-14 | The agent and the card module's remote arm run the requester over the protected pairing store itself, so a `pairing_revoked` close received on any session revokes the stored pairing at once (RAPP §4.6 item 4); nothing of an operation is stored (§8.1 item 3), and the KSP holds no store. | W-UCA-18 | | Yes: the KSP opens a key from the entry the agent or app installed in `CurrentUser\My`, its key name the pair id and its certificate public, and asks the agent over the pipe only for signatures; the store loads in the agent alone. The card module's remote arm is a separate path and still loads the store in-process, as this constraint allows. |
+| W-R-14 | A requester receiving `pairing_revoked` on any session must revoke the stored pairing immediately (RAPP §4.6). No operation is persisted (§8.1). The KSP holds no pairing store. | W-UCA-18 | | The KSP uses the pair identifier and public certificate in the Personal store. The agent handles the remote session and updates the protected pairing store. |
 | W-R-15 | One agent runs per user, enforced by a session-local named mutex taken before the pipe is created. | W-UCA-19 | CC-29 | Implemented. |
 | W-R-16 | An agent started from a console attaches to it, and Ctrl+C, Ctrl+Break and closing that console are the user quitting the agent; the agent Windows starts at sign-in has no console and shows nothing. Quitting withdraws (RAPP §4.5 item 8): the engine closes each open session with `service_withdrawn` within one receive tick (`SESSION_RECEIVE_TICK`, a quarter of the quit bound), ending an operation in flight with it, dials no session or revocation notice after it, and keeps the pairing; the agent waits at most `QUIT_WITHDRAWAL_BOUND_MS` (1 second) for the closes to be written, withdraws the browsers' offer (§8.4 item 3), and exits. A connection whose session is not yet open closes without a notice. Log-off, shutdown, sleep, network loss and a killed process send nothing. | W-UCA-24 | CC-98 | |
 | W-R-17 | The engine records on a pairing that a session to it is established when the phone's `session.ready` is verified, once a day while the session lasts, and when it ends, in every process that holds a session (RAPP §4.6 item 5). The agent checks every pairing for idle expiry each time it reads the pairing store, at start and between sessions, and once a day while it holds a session, the held pairing counting as in session. A pairing with no established session for 30 days, counted from its creation while it has had none, expires: its keys are destroyed at once, its identity is withdrawn from every consumer (W-R-8), and nothing is sent or shown (RAPP §4.6 item 6). Each check writes the whole stored set with the changed record before the record held in memory changes; a refused write changes nothing and is repeated at the next check or session event. A stored record the codec refuses for its format is left out when the set is read, and the set is written back without it, so it is refused once; development builds report each refusal. | W-UCA-25, W-UCA-26, W-UCA-27, W-UCA-28 | CC-101, CC-103 | |
@@ -201,15 +190,15 @@ requirement; an empty cell records no state.
 | W-R-19 | This computer names itself `Windows - ` and its host name, shortened at a character boundary to 256 bytes, in `pairing.hello` and in `session.hello` at the start of every session; the phone's name from `session.ready` replaces the stored one when it changed, and the one line that names the phone, after its `pairing_revoked` close, uses the stored name. No pairing is found by a name. | | CC-119, CC-120 | |
 | W-R-20 | Remote qualified signing without a document name is refused (`in_process_operation` returns `None` for `RemoteKey::QualifiedSignature`): a platform signing call carries only a hash and cannot present a trustworthy document name on the phone. Document signing with a paired phone goes through `refineid-windows-doc-sign`, which names the document (`refineid-core` `doc-sign`). | W-UCA-33 | | Host tests in `refineid-agent-pipe` (`an_unnamed_remote_qualified_signature_is_refused`). |
 | W-R-21 | Keep holder certificates in memory, except for the agent's temporary provider-linked leaf. No pairing file or credential holds one. Loading or following a pairing store never writes browser entries. On startup the agent removes its old links, then publishes only after live confirmation. The store prunes stale sightings and incomplete writes. A revoked pairing keeps only its notice for the protocol's retention period. | W-UCA-34, W-UCA-35, W-UCA-36 | | Store, persistence and certificate tests. See section 7 for the limits of cleanup after a crash. |
-| W-R-22 | A FINEID card's propagated entries are in `CurrentUser\My` only while that card is in a reader of this computer. The agent, started at every sign-in by the machine's `Run` value `RefineIDAgent` that the installer writes and removes, loads the protected pairing set, which applies W-R-21, checks idle expiry, and stays in the user's session until sign-out; its card thread, at its start and whenever a reader's state changes (`SCardGetStatusChange` on every reader and on the Plug and Play notification reader) it removes every FINEID entry whose certificate no card in a reader holds. An entry is FINEID's only by its smart card provider, its Card Module container and DVV's object identifier arc 1.2.246.517 in the certificate together, the DVV TEST arc 1.2.246.517.99 included; no other entry is touched. A card is in a reader when the reader reports it present; the card database (`SCardListCards`, `SCardGetCardTypeProviderName`) says by its answer to reset whether the Card Module serves it, and Core's local document reader supplies the eligible authentication bundle for that insertion. Missing signing entries need no action. An existing signing entry needs a confirmed match on this insertion. Match the authentication leaf on the same read-only channel before reading the qualified leaf. Discard that proof when the insertion changes or the reader service is lost. Uncertainty defers deletion. A pass judges by one reading of the readers with their insertion and removal counts, and removes only when a second reading, taken after the store was read, equals it; otherwise it judges again, at most `JUDGEMENTS_PER_PASS` (3) times. A card it cannot read, a card the Card Module serves from which no certificate came, a reader whose state is unavailable, or readers it cannot read keep every entry, and it tries again within `RETRY_PAUSE` (10 seconds). The watch waits from the pass's own reading, so a change in between is not missed. The card thread can briefly listen for a local notification from the Windows propagation service on a single returning insertion. | W-UCA-35, W-UCA-42, W-UCA-43, W-UCA-44 | | The decision with a fake reader source and a fake store, the store adapter over an in-memory store, and role-specific cleanup in host and Windows tests of `refineid-windows-credential-store` (`card_certificates`, `card_reading`). Needs a card: the named provider key matches the parsed Core leaf; a card's removal removes its entries within a second; a card inserted while another leaves keeps its entries; the provider's answer for an unactivated card. |
-| W-R-22a | The card module answers `CP_CARD_CACHE_MODE` with session-only, which the minidriver specification (v7.07, Cache Modes) describes as per-process and cleared when the card is removed or reinserted, and designs for read-only cards. The Base CSP and KSP keep no card file in the global cache keyed by the card. | W-UCA-37 | | Not yet run with a card. |
-| W-R-22b | A locked `cardcf` refresh performs no CSP cache calls. Re-entry can stall certificate propagation and cleanup. Only a matching card identity may inherit the context's map and only freshly offered containers may remain visible. | W-UCA-37 | | Host test `refresh_preserves_only_the_same_cards_live_containers`. On Windows ARM64 a contact RSA card passed the [replacement handle check](browser-architecture-and-rapp.md#local-certificate-eligibility). |
-| W-R-22c | Only a Cosmo X contact card's initial PKCS#15 SELECT refusal `6B00` permits one warm reset. Discard positive PIN state, restore the transaction and rediscover the document before publishing. A setup card offers no containers. | W-UCA-37 | | [Contact startup](browser-architecture-and-rapp.md#cosmo-x-contact-startup), exact ATR and refusal tests, and an unactivated contact card on Windows ARM64. |
+| W-R-22 | A FINEID card's propagated entries are in `CurrentUser\My` only while that card is in a reader of this computer. The agent, started at every sign-in by the machine's `Run` value `RefineIDAgent` that the installer writes and removes, loads the protected pairing set, which applies W-R-21, checks idle expiry, and stays in the user's session until sign-out; its card thread, at its start and whenever a reader's state changes (`SCardGetStatusChange` on every reader and on the Plug and Play notification reader) it removes every FINEID entry whose certificate no card in a reader holds. An entry is FINEID's only by its smart card provider, its Card Module container and DVV's object identifier arc 1.2.246.517 in the certificate together, the DVV TEST arc 1.2.246.517.99 included; no other entry is touched. A card is in a reader when the reader reports it present; the card database (`SCardListCards`, `SCardGetCardTypeProviderName`) says by its answer to reset whether the Card Module serves it, and Core's local document reader supplies the eligible authentication bundle for that insertion. Missing signing entries need no action. An existing signing entry needs a confirmed match on this insertion. Match the authentication leaf on the same read-only channel before reading the qualified leaf. Discard that proof when the insertion changes or the reader service is lost. Uncertainty defers deletion. A pass judges by one reading of the readers with their insertion and removal counts, and removes only when a second reading, taken after the store was read, equals it; otherwise it judges again, at most `JUDGEMENTS_PER_PASS` (3) times. A card it cannot read, a card the Card Module serves from which no certificate came, a reader whose state is unavailable, or readers it cannot read keep every entry, and it tries again within `RETRY_PAUSE` (10 seconds). The watch waits from the pass's own reading, so a change in between is not missed. The card thread can briefly listen for a local notification from the Windows propagation service on a single returning insertion. | W-UCA-35, W-UCA-42, W-UCA-43, W-UCA-44 | | The decision with a fake reader source and a fake store, the store adapter over an in-memory store, and role-specific cleanup in host and Windows tests of `refineid-windows-credential-store` (`card_certificates`, `card_reading`). With physical cards, check the named provider key against the parsed Core leaf, removal within one second, preservation of a simultaneous insertion and the response to an unactivated card. |
+| W-R-22a | The card module answers `CP_CARD_CACHE_MODE` with session-only, which the minidriver specification (v7.07, Cache Modes) describes as per-process and cleared when the card is removed or reinserted, and designs for read-only cards. The Base CSP and KSP keep no card file in the global cache keyed by the card. | W-UCA-37 | | Check card removal and reinsertion with a physical reader. |
+| W-R-22b | A locked `cardcf` refresh performs no CSP cache calls. Re-entry can stall certificate propagation and cleanup. Only a matching card identity may inherit the context's map and only freshly offered containers may remain visible. | W-UCA-37 | | Run `refresh_preserves_only_the_same_cards_live_containers` and the [replacement handle check](browser-architecture-and-rapp.md#local-certificate-eligibility). |
+| W-R-22c | Only a Cosmo X contact card's initial PKCS#15 SELECT refusal `6B00` permits one warm reset. Discard positive PIN state, restore the transaction and rediscover the document before publishing. A setup card offers no containers. | W-UCA-37 | | Check the [contact startup](browser-architecture-and-rapp.md#cosmo-x-contact-startup) rules with the ATR and refusal tests and an unactivated contact card. |
 | W-R-22d | Recover only the missing authentication link from the named Microsoft smart card provider key on the same ready insertion. A returning card requires a previously verified authentication link and a complete Core issuer path. Honor certificate propagation policy and a stopped service. Never overwrite another writer or write trust. | W-UCA-42, W-UCA-43, W-UCA-44 | | In-memory race and policy tests, and an opt-in Windows reader test in `card_propagation`. |
 | W-R-23 | A holder's face photo is held in memory and displayed from there; no file holds it, and the GUI removes at start any `refineid-photo` file left in the temp directory. | W-UCA-38 | | |
-| W-R-24 | The card module serves no `msroots`: `CardReadFile` and `CardGetFileInfo` answer `SCARD_E_FILE_NOT_FOUND` for `mscp\msroots` and `CardEnumFiles` does not list it, as the minidriver specification (v7.07) allows a read-only card and prescribes for a nonexistent file. RefineID never adds a trust anchor. Windows can discover an intermediate through Authority Information Access or the temporary presentation in W-R-26. Unlike Unix, where the PKCS#11 module presents the card's CAs to NSS only while the card is present and with trust records that limit them to TLS client authentication and e-mail, Windows has no record that narrows a propagated root's purposes. | W-UCA-39 | | Host test `mscp_has_no_roots_bundle` in `refineid-minidriver`. Not yet run with a card. |
-| W-R-25 | The driver package's `RemoveCardRoots` custom action runs as `LocalSystem` on install, repair, upgrade and uninstall and, in every loaded user profile, removes from `SmartCardRoot` an entry only when every card Windows recorded as propagating it (`CERT_SMART_CARD_ROOT_INFO_PROP_ID`) carries the `cardid` the card module derives from a FINEID authentication certificate in that user's Personal store. It never opens the user's own Root registry store, a machine store or `AuthRoot`, and a failure never fails the installation. No user process removes these entries: Windows lets only `SYSTEM` change them. | W-UCA-40, W-UCA-41 | | Decision and property parsing in host tests of `refineid-windows-credential-store` (`card_roots`). The property's layout, `cardid` then logon session per card, is Windows' undocumented one as read on two computers, where every recorded `cardid` matched the card module's. Deletion as `LocalSystem` through the registry provider observed on a test computer; denied to the user, elevated or not. The package's action is not yet run. |
-| W-R-26 | After a stable reader pass, the agent presents only intermediates from a ready insertion's complete Core issuer path in `CurrentUser\CA`. Core reads PKCS#15 CA directories before falling back to legacy files. It checks every signature from the leaf to the self-signed CA. The watcher marks only entries it added. It retires contributions on removal, replacement, known registration loss, activation required or CA expiry. A transient failure can retain a previous path only for the same reader, ATR and nonzero insertion counter. Deferred passes retry without a physical swap. The intermediate store grants no trust. No root enters a store in a release build. A development build (`debug_assertions`) also puts a DVV test card's root (self-signed, a CA, named with the word `TEST`) there, valid for TLS client authentication alone (`CERT_ENHKEY_USAGE_PROP_ID`); its chain still ends at an untrusted root. No Root store is written. An entry the store already held is left unmarked and untouched. | W-UCA-46, W-UCA-47 | | Decision in host tests of `refineid-windows-credential-store` (`card_cas`). That an EKU property on a root narrows its chains to that usage was observed on a test computer with a synthetic root in `LocalMachine\Root`; that `SmartCardRoot` refuses a user's write, too. With an activated organizational card on ARM64, Windows built the complete test chain through the card's intermediate. The test root remained untrusted. |
+| W-R-24 | The card module serves no `msroots`: `CardReadFile` and `CardGetFileInfo` answer `SCARD_E_FILE_NOT_FOUND` for `mscp\msroots` and `CardEnumFiles` does not list it, as the minidriver specification (v7.07) allows a read-only card and prescribes for a nonexistent file. RefineID never adds a trust anchor. Windows can discover an intermediate through Authority Information Access or the temporary presentation in W-R-26. Unlike Unix, where the PKCS#11 module presents the card's CAs to NSS only while the card is present and with trust records that limit them to TLS client authentication and e-mail, Windows has no record that narrows a propagated root's purposes. | W-UCA-39 | | Run `mscp_has_no_roots_bundle` and check against a physical card. |
+| W-R-25 | The driver package's `RemoveCardRoots` custom action runs as `LocalSystem` on install, repair, upgrade and uninstall and, in every loaded user profile, removes from `SmartCardRoot` an entry only when every card Windows recorded as propagating it (`CERT_SMART_CARD_ROOT_INFO_PROP_ID`) carries the `cardid` the card module derives from a FINEID authentication certificate in that user's Personal store. It never opens the user's own Root registry store, a machine store or `AuthRoot`, and a failure never fails the installation. No user process removes these entries: Windows lets only `SYSTEM` change them. | W-UCA-40, W-UCA-41 | | The `card_roots` tests cover the decision and property parser. The parser relies on an undocumented layout of card ID followed by logon session. Verify actual package cleanup with loaded profiles and check that user processes cannot delete propagated entries. |
+| W-R-26 | After a stable reader pass, the agent presents only intermediates from a ready insertion's complete Core issuer path in `CurrentUser\CA`. Core reads PKCS#15 CA directories before falling back to legacy files. It checks every signature from the leaf to the self-signed CA. The watcher marks only entries it added. It retires contributions on removal, replacement, known registration loss, activation required or CA expiry. A transient failure can retain a previous path only for the same reader, ATR and nonzero insertion counter. Deferred passes retry without a physical swap. The intermediate store grants no trust. No root enters a store in a release build. A development build (`debug_assertions`) also puts a DVV test card's root (self-signed, a CA, named with the word `TEST`) there, valid for TLS client authentication alone (`CERT_ENHKEY_USAGE_PROP_ID`); its chain still ends at an untrusted root. No Root store is written. An entry the store already held is left unmarked and untouched. | W-UCA-46, W-UCA-47 | | The `card_cas` tests cover the store decision. Verify that a card intermediate completes its chain without granting trust to an untrusted root. Check the effective EKU restrictions and refusal of user writes to `SmartCardRoot`. |
 | W-R-27 | Keep the browser grace separate from signing (Core CC-126). WinUI carries the displayed pairing and authentication fingerprint through the signing request. Only an explicit document request may select an on-demand leaf. Drain queued status changes before a qualified read or signature. Core binds a signature to a successful read on that session and invalidates pending work on withdrawal or replacement. The phone must still check eligibility before prompting and the card before PIN 2 use. | W-UCA-50 | | Requester loopback tests cover restriction, a mismatched document, deferred selection, queued withdrawal and return during a read. FFI tests cover a different displayed identity. |
 | W-R-28 | Use Core's document registry to permit a phone only after observing all physical slots clear. Stop on any insertion or unknown inventory. Invalidate queued requests and withdraw owned offers under the same lock as publication. Start a fresh session after removal. Keep the saved pairing. | W-UCA-51 | CC-86 | Inventory, offer gate, loopback and provider collision tests. For hardware acceptance see below. |
 | W-R-29 | Bind each explicit request to the current scanner or local insertion and any displayed identity. Require the same Windows session for a local read and the same foreground workflow for a phone read. | W-UCA-52 | CC-128, CC-129, CC-130, CC-131 | Requester loopback tests, bridge image fixtures and managed disclosure tests. |
@@ -416,65 +405,39 @@ checks cancellation, installs the receive handler and requires a successful
 indication subscription before sending a preamble (RAPP §5.2). A failed
 reset alone cannot establish or reject the new link.
 
-For regression testing, close a BLE session and reopen it on the same
-adapter without toggling Bluetooth or restarting the phone. Check that
-the phone observes a fresh subscription before the first routing write.
-Repeat after pairing. A disallowed subscription must stop the attempt
-before any preamble is sent.
+## 6. Hardware verification
 
-## 6. Verification on the first run
+Use the [matching desktop and drivers](windows-development.md#deploy-one-matching-build).
+Exercise the Bluetooth path independently of stream discovery. Keep
+results and build identifiers in the test report for the change. Never
+record credentials, pairing codes, device addresses or personal data.
 
-The hardware of the first run: this computer's Intel Bluetooth adapter,
-an iPhone with Wi-Fi and cellular data off and RefineID installed from
-the development build, the cardholder's FINEID card in an ACR39 reader
-wired to the iPhone, and Edge at kortti.tunnistautuminen.suomi.fi.
+1. **Connection.** Check the negotiated MTU and time to the MTU event.
+   A link below the required minimum must fail before routing (W-R-11).
+2. **Pairing.** With a phone offering Bluetooth pairing, pair without
+   a Windows bonding dialog or a stored OS bond. Check discovery after
+   the phone rotates its address. Also test a pairing made over the LAN.
+3. **Reconnection.** Close and reopen the BLE session on the same adapter
+   without restarting the phone or toggling Bluetooth. Check for a fresh
+   subscription before the routing write. Repeat immediately after pairing.
+   A refused subscription must prevent the preamble (W-R-30).
+4. **Card status.** Check the empty reader, then insert an eligible card.
+   Verify the live status, the matching authentication certificate and
+   the browser offer. Removal must follow the offer rules in W-R-8.
+5. **Browser login.** In Edge and Chrome check the process loading the KSP,
+   its integrity level and AppContainer status, and access to the agent
+   pipe (W-R-4a). Check the requested algorithm and verify that the KSP
+   validates the result before returning it to CNG (W-R-5).
+6. **Screen lock.** Lock the phone with the session open. The session
+   must survive the lock for the duration of a login. Start a login with
+   the phone locked and check that it waits for unlock. Unlock before
+   the deadline, authorize on the phone and verify the login succeeds.
+   Repeat with a lock during login. No credential command may start
+   while the phone is locked (RAPP §8.2).
+7. **Link loss.** Deliberately break the link and check the reported
+   outcome. Reconnection must never replay an operation.
 
-Each step is observed, not assumed, and recorded here with the date
-when it has been:
-
-1. The negotiated ATT MTU between this adapter and the iPhone, and how
-   long after connection `MaxPduSizeChanged` fires (W-R-11). Observed
-   2026-10-21: an ATT MTU of 527 bytes, a fragment capacity of 506 bytes,
-   in two connections; the delay before `MaxPduSizeChanged` is not yet
-   measured.
-2. Which process loads the KSP for a client certificate in Edge and in
-   Chrome, with its token's integrity level and AppContainer state
-   (W-R-4a). Observed 2026-10-21 for Edge: the browser process
-   (`msedge.exe` without `--type`) loads the provider when the site asks
-   for a client certificate, at medium integrity (`0x2000`), not in an
-   AppContainer; the pipe's DACL for the user's SID admits it, and no
-   capability SID is granted. Chrome is not yet observed.
-3. Pairing over BLE with the six-character code, with no Windows
-   pairing dialog (CC-54). Observed 2026-10-21: two pairings with the
-   iPhone's development harness completed `CPace`, `Noise_XXpsk3`, the grant
-   exchange and the storage confirmation over BLE alone; Windows showed no
-   pairing dialog and listed no bonded device afterwards. The phone
-   advertised under a different address in the second run, as the
-   rotating private address of RAPP §4.1 predicts (core CC-53).
-4. A session routed by its preamble, `card.status` reporting the wired
-   reader's card, and `read_identity` returning the certificates.
-   Observed 2026-10-21: sessions routed to a fresh address each time
-   returned the card's status, its identity and the 1066-byte
-   authentication certificate. The agent then offered that certificate in
-   `CurrentUser\My`, Edge chose it for card.refineid.fi and called the
-   provider, and a provider built from this tree sent the signature
-   request through the agent to the phone, which asked the holder for
-   PIN 1.
-5. The link and session surviving the iPhone's screen lock for the
-   length of a login (core 16.1).
-6. A login at kortti.tunnistautuminen.suomi.fi in Edge, with the
-   signature verified by the KSP before it reached CNG (W-R-5), and the
-   algorithm the server asked for recorded (core CC-48). Observed
-   2026-10-21: with the iPhone's Wi-Fi and cellular data off and Bluetooth
-   its only link, the holder logged in to suomi.fi with the certificate
-   card in Edge, and to card.refineid.fi; each signature was one ECDSA
-   signature of 96 bytes (P-384) the phone returned within a second once PIN 1
-   was cached, verified by the KSP before Edge received it. The digest
-   algorithm the server asked for is not yet recorded.
-7. A login after the iPhone was locked with the link held (CC-50), and
-   the message shown when the link was dropped on purpose (CC-51).
-
-## 7. Open: what lies outside the store's reach
+## 7. Limits of certificate cleanup
 
 **Card CAs propagated by earlier builds (W-R-25).** Removal reaches the
 profiles loaded while the package installs. A user who is signed out then
