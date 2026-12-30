@@ -151,6 +151,7 @@ impl StreamListener {
     ///
     /// Fails on accept failure or an invalid preamble.
     pub fn accept_timeout(&self, timeout: Duration) -> Result<Option<StreamAccept>, StreamError> {
+        const ACCEPT_POLL: Duration = Duration::from_millis(20);
         self.listener
             .set_nonblocking(true)
             .map_err(|_| StreamError::Accept)?;
@@ -167,7 +168,7 @@ impl StreamListener {
                         let _ = self.listener.set_nonblocking(false);
                         return Ok(None);
                     }
-                    std::thread::sleep(Duration::from_millis(20));
+                    std::thread::sleep(ACCEPT_POLL.min(timeout.saturating_sub(start.elapsed())));
                 }
                 Err(_) => {
                     let _ = self.listener.set_nonblocking(false);
@@ -672,31 +673,42 @@ fn parse_mdns_response_at(
     records: &mut MdnsRecords,
     now: Instant,
 ) {
-    if data.len() < DNS_HEADER_BYTES {
+    // RFC 1035 §4.1.2: QTYPE and QCLASS.
+    const QUESTION_TAIL: usize = size_of::<(u16, u16)>();
+    // RFC 1035 §4.1.1: ID, flags, then QDCOUNT, ANCOUNT, NSCOUNT and ARCOUNT.
+    let Some(header) = data.first_chunk::<DNS_HEADER_BYTES>() else {
         return;
-    }
-    let count = |index: usize| usize::from(u16::from_be_bytes([data[index], data[index + 1]]));
-    let questions = count(4);
-    let resources = count(6) + count(8) + count(10);
+    };
+    let [_, _, qd, an, ns, ar] = header.as_chunks::<{ size_of::<u16>() }>().0 else {
+        return;
+    };
+    let questions = u16::from_be_bytes(*qd);
+    let resources = [an, ns, ar]
+        .into_iter()
+        .map(|field| usize::from(u16::from_be_bytes(*field)))
+        .sum::<usize>();
     let mut offset = DNS_HEADER_BYTES;
     for _ in 0..questions {
         let Some((_, next)) = parse_dns_name(data, offset) else {
             return;
         };
-        offset = next + 4;
+        offset = next + QUESTION_TAIL;
+        if offset > data.len() {
+            return;
+        }
     }
     for _ in 0..resources {
         let Some((name, after_name)) = parse_dns_name(data, offset) else {
             return;
         };
-        if after_name + RR_FIXED_BYTES > data.len() {
+        // RFC 1035 §4.1.3: TYPE, CLASS, TTL, RDLENGTH.
+        let Some([ty_hi, ty_lo, _, _, _, _, _, _, len_hi, len_lo]) =
+            data[after_name..].first_chunk::<RR_FIXED_BYTES>()
+        else {
             return;
-        }
-        let rtype = u16::from_be_bytes([data[after_name], data[after_name + 1]]);
-        let length = usize::from(u16::from_be_bytes([
-            data[after_name + 8],
-            data[after_name + 9],
-        ]));
+        };
+        let rtype = u16::from_be_bytes([*ty_hi, *ty_lo]);
+        let length = usize::from(u16::from_be_bytes([*len_hi, *len_lo]));
         let start = after_name + RR_FIXED_BYTES;
         let end = start + length;
         if end > data.len() {
@@ -705,13 +717,19 @@ fn parse_mdns_response_at(
         let rdata = &data[start..end];
         match rtype {
             RR_TYPE_PTR if name == STREAM_SERVICE_TYPE => {
-                if let Some((instance, _)) = parse_dns_name(data, start) {
+                if let Some((instance, next)) = parse_dns_name(data, start)
+                    && next == end
+                {
                     records.record_instance(instance, now);
                 }
             }
-            RR_TYPE_SRV if rdata.len() >= SRV_FIXED_BYTES => {
-                let port = u16::from_be_bytes([rdata[4], rdata[5]]);
-                if let Some((host, _)) = parse_dns_name(data, start + SRV_FIXED_BYTES) {
+            RR_TYPE_SRV => {
+                // RFC 2782: priority, weight, port, target.
+                if let Some([_, _, _, _, hi, lo]) = rdata.first_chunk::<SRV_FIXED_BYTES>()
+                    && let Some((host, next)) = parse_dns_name(data, start + SRV_FIXED_BYTES)
+                    && next == end
+                {
+                    let port = u16::from_be_bytes([*hi, *lo]);
                     records.evict_expired(now);
                     MdnsRecords::insert_bounded(
                         &mut records.services,
@@ -725,12 +743,16 @@ fn parse_mdns_response_at(
                 records.evict_expired(now);
                 MdnsRecords::insert_bounded(&mut records.texts, name, parse_txt(rdata), now);
             }
-            RR_TYPE_A if rdata.len() == 4 => {
+            RR_TYPE_A => {
+                let Ok(octets) = <[u8; size_of::<u32>()]>::try_from(rdata) else {
+                    offset = end;
+                    continue;
+                };
                 records.evict_expired(now);
                 MdnsRecords::insert_bounded(
                     &mut records.addresses,
                     name,
-                    Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]),
+                    Ipv4Addr::from(octets),
                     now,
                 );
             }
@@ -958,8 +980,10 @@ fn browse_while(
 /// One PTR question for the stream service type, class IN, with the
 /// unicast-response bit when `unicast_response` is set.
 fn browse_query(unicast_response: bool) -> Vec<u8> {
+    // RFC 1035 §4.1.1: exactly one question.
+    const QDCOUNT: usize = size_of::<(u16, u16)>();
     let mut query = vec![0u8; DNS_HEADER_BYTES];
-    query[5] = 1;
+    query[QDCOUNT..QDCOUNT + size_of::<u16>()].copy_from_slice(&1u16.to_be_bytes());
     for label in STREAM_SERVICE_TYPE.split('.') {
         #[allow(
             clippy::cast_possible_truncation,
@@ -1254,7 +1278,7 @@ mod dns_name_tests {
 
     /// A name of exactly `total` bytes on the wire, terminator included.
     fn name_of_bytes(total: usize) -> Vec<u8> {
-        let longest_label = 63;
+        let longest_label = usize::from(!super::DNS_LABEL_TAG_MASK);
         let mut name = Vec::new();
         let mut left = total - super::DNS_TERMINATOR_BYTES;
         while left > 0 {
@@ -1279,7 +1303,11 @@ mod dns_name_tests {
     fn a_label_length_with_reserved_top_bits_is_malformed() {
         let mut name = unended_name(1);
         name[0] |= DNS_RESERVED_LABEL_TAG;
-        name.resize(usize::from(name[0]) + 2, 0);
+        name.resize(
+            name.len()
+                .max(usize::from(name[0]) + size_of::<u8>() + super::DNS_TERMINATOR_BYTES),
+            0,
+        );
         assert_eq!(parse_dns_name(&name, 0), None);
     }
 
@@ -1313,8 +1341,8 @@ mod dns_name_tests {
     /// start: every question would walk the datagram again.
     #[test]
     fn a_datagram_cannot_make_its_read_walk_it_again() {
-        let question_count_at = 4;
-        let name_in_header_at = 10;
+        let question_count_at = size_of::<(u16, u16)>();
+        let name_in_header_at = super::DNS_HEADER_BYTES - size_of::<u16>();
         let mut datagram = vec![0u8; super::DNS_HEADER_BYTES];
         datagram[question_count_at] = u8::MAX;
         datagram[question_count_at + 1] = u8::MAX;
@@ -1357,27 +1385,47 @@ mod tests {
 
     const DEADLINE: Duration = Duration::from_secs(2);
     const CANDIDATE: &str = "stream-test";
+    const LAN: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 215);
+
+    const VIRTUAL: Ipv4Addr = Ipv4Addr::new(172, 20, 144, 1);
+
+    const SESSION_PAYLOAD: &[u8] = &[0x01, 0x02];
+    const INVALID_PAYLOAD: &[u8] = &[0xFF, 0x00, 0x11];
+
     const STREAM_CANDIDATE: &str = super::STREAM_CANDIDATE_ID;
 
     /// Synthetic keys of `rapp-routing-v26.12.29.json` (`pair_keys`).
-    const PAIR_ID: [u8; 16] = [0x33; 16];
-    const CUSTODIAN_PRIVATE: [u8; 32] = [0x11; 32];
-    const REQUESTER_PRIVATE: [u8; 32] = [0x22; 32];
+    const PAIR_ID: [u8; refineid_rapp::PAIR_ID_SIZE] = [0x33; refineid_rapp::PAIR_ID_SIZE];
+    const CUSTODIAN_PRIVATE: [u8; refineid_rapp::PAIR_KEY_SIZE] =
+        [0x11; refineid_rapp::PAIR_KEY_SIZE];
+    const REQUESTER_PRIVATE: [u8; refineid_rapp::PAIR_KEY_SIZE] =
+        [0x22; refineid_rapp::PAIR_KEY_SIZE];
     /// `routing_tag[rapp-stream]` of the same corpus.
-    const STREAM_NONCE: [u8; 16] = [0x44; 16];
+    const STREAM_NONCE: [u8; refineid_rapp::ROUTING_NONCE_SIZE] =
+        [0x44; refineid_rapp::ROUTING_NONCE_SIZE];
     const STREAM_TAG_HEX: &str = "a09a6add3714bee03f06d252451d620c";
     /// `discovery_hint[epoch-1990560]` of the same corpus.
     const HINT_EPOCH: u64 = 1_990_560;
     const HINT_AT_EPOCH_HEX: &str = "731f265bc8f6bce5";
 
-    fn pair_record(role: EndpointRole, local: [u8; 32], remote: [u8; 32]) -> PairRecord {
+    const GRANTS: [u8; refineid_rapp::GRANTS_HASH_SIZE] = [0x55; refineid_rapp::GRANTS_HASH_SIZE];
+
+    const STRANGER_KEY: [u8; refineid_rapp::PAIR_KEY_SIZE] = [0x66; refineid_rapp::PAIR_KEY_SIZE];
+
+    const WITHDRAWN_KEY: [u8; refineid_rapp::PAIR_KEY_SIZE] = [0x88; refineid_rapp::PAIR_KEY_SIZE];
+
+    fn pair_record(
+        role: EndpointRole,
+        local: [u8; refineid_rapp::PAIR_KEY_SIZE],
+        remote: [u8; refineid_rapp::PAIR_KEY_SIZE],
+    ) -> PairRecord {
         PairRecord::new(
             PairId::from_array(PAIR_ID),
             role,
             local,
             x25519_public_key(&local),
             x25519_public_key(&remote),
-            GrantsHash::from_array([0x55; 32]),
+            GrantsHash::from_array(GRANTS),
             vec![ProfileName::parse(crate::profiles::PROFILE_AUTHENTICATION).unwrap()],
             refineid_rapp::DisplayName::parse("Phone".to_owned()).unwrap(),
             0,
@@ -1398,7 +1446,7 @@ mod tests {
     }
 
     fn stranger() -> PairRecord {
-        pair_record(EndpointRole::Requester, [0x66; 32], CUSTODIAN_PRIVATE)
+        pair_record(EndpointRole::Requester, STRANGER_KEY, CUSTODIAN_PRIVATE)
     }
 
     fn hex(bytes: &[u8]) -> String {
@@ -1478,7 +1526,9 @@ mod tests {
             withdrawal_counter(now),
         );
         let mut entries = vec![hex(&hint)];
-        entries.extend((0_u8..7).map(|filler| hex(&[filler; 8])));
+        entries.extend((1..refineid_rapp::WITHDRAWN_RECORD_ENTRIES).map(|index| {
+            hex(&[u8::try_from(index).expect("hint slot"); refineid_rapp::WITHDRAWAL_HINT_SIZE])
+        }));
         let list = entries.join(",");
         service(
             instance,
@@ -1492,14 +1542,16 @@ mod tests {
 
     #[test]
     fn a_withdrawn_record_names_only_its_own_pairing() {
-        let now = 1_791_504_899;
+        const EXPIRED_AFTER: u64 = 3 * refineid_rapp::WITHDRAWAL_COUNTER_SECONDS;
+        const SAMPLE_TIME: u64 = 1_791_504_899;
+        let now = SAMPLE_TIME;
         let record = withdrawn("refineid-7f2a1c84", &custodian(), now);
         let matches = |service: StreamService, record: &PairRecord, time| {
             super::session_candidates(vec![service], record, time).withdrawn
         };
         assert!(matches(record.clone(), &requester(), now));
         assert!(!matches(record.clone(), &stranger(), now));
-        assert!(!matches(record.clone(), &requester(), now + 180));
+        assert!(!matches(record.clone(), &requester(), now + EXPIRED_AFTER));
         let renamed = StreamService {
             instance: "refineid-0b9e44d1".to_owned(),
             ..record.clone()
@@ -1512,7 +1564,7 @@ mod tests {
 
     #[test]
     fn a_withdrawn_pairing_still_dials_its_configured_endpoint() {
-        let pairing = pair_record(EndpointRole::Requester, [0x88; 32], CUSTODIAN_PRIVATE);
+        let pairing = pair_record(EndpointRole::Requester, WITHDRAWN_KEY, CUSTODIAN_PRIVATE);
         crate::view::withdrawn_record_matched(pairing.pair_id());
         let listener = StreamListener::bind("127.0.0.1:0", STREAM_CANDIDATE, DEADLINE).unwrap();
         let endpoint = format!("127.0.0.1:{}", listener.local_port().unwrap());
@@ -1531,8 +1583,9 @@ mod tests {
 
     #[test]
     fn bare_txt_keys_reach_the_record_parser() {
+        const TXT_WITH_BARE_KEY: &[u8] = b"\x0cmode=session\x05debug";
         assert_eq!(
-            super::parse_txt(b"\x0cmode=session\x05debug"),
+            super::parse_txt(TXT_WITH_BARE_KEY),
             [
                 ("mode".to_owned(), "session".to_owned()),
                 ("debug".to_owned(), String::new()),
@@ -1556,10 +1609,11 @@ mod tests {
     }
 
     fn record(owner: &[&str], rtype: u16, rdata: &[u8]) -> Vec<u8> {
+        const TTL_SECONDS: u32 = 120;
         let mut out = name(owner);
         out.extend_from_slice(&rtype.to_be_bytes());
         out.extend_from_slice(&1u16.to_be_bytes());
-        out.extend_from_slice(&120u32.to_be_bytes());
+        out.extend_from_slice(&TTL_SECONDS.to_be_bytes());
         out.extend_from_slice(&u16::try_from(rdata.len()).unwrap().to_be_bytes());
         out.extend_from_slice(rdata);
         out
@@ -1576,17 +1630,20 @@ mod tests {
 
     /// A response like a custodian's: PTR, SRV, TXT, and A records.
     fn response(instance: &str, txt: &[&str]) -> Vec<u8> {
+        const HOST_ADDRESS: &[u8] = &[192, 0, 2, 10];
+        const FOUR_ANSWERS: [u8; super::DNS_HEADER_BYTES] = [0, 0, 0x84, 0, 0, 0, 0, 4, 0, 0, 0, 0];
+        const SERVICE_PORT: u16 = 47110;
         let service = ["_refineid-stream", "_tcp", "local"];
         let full = [instance, "_refineid-stream", "_tcp", "local"];
         let host = ["refineid-b3d90e15", "local"];
         let mut srv = vec![0, 0, 0, 0];
-        srv.extend_from_slice(&47110u16.to_be_bytes());
+        srv.extend_from_slice(&SERVICE_PORT.to_be_bytes());
         srv.extend_from_slice(&name(&host));
-        let mut packet = vec![0, 0, 0x84, 0, 0, 0, 0, 4, 0, 0, 0, 0];
+        let mut packet = FOUR_ANSWERS.to_vec();
         packet.extend(record(&service, super::RR_TYPE_PTR, &name(&full)));
         packet.extend(record(&full, super::RR_TYPE_SRV, &srv));
         packet.extend(record(&full, super::RR_TYPE_TXT, &txt_data(txt)));
-        packet.extend(record(&host, super::RR_TYPE_A, &[192, 0, 2, 10]));
+        packet.extend(record(&host, super::RR_TYPE_A, HOST_ADDRESS));
         packet
     }
 
@@ -1594,14 +1651,14 @@ mod tests {
     fn a_browse_asks_through_every_ipv4_interface_but_loopback() {
         let listed = [
             (true, IpAddr::V4(Ipv4Addr::LOCALHOST)),
-            (false, IpAddr::V4(Ipv4Addr::new(10, 0, 0, 215))),
-            (false, IpAddr::V4(Ipv4Addr::new(172, 20, 144, 1))),
+            (false, IpAddr::V4(LAN)),
+            (false, IpAddr::V4(VIRTUAL)),
             (false, IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)),
-            (false, IpAddr::V4(Ipv4Addr::new(10, 0, 0, 215))),
+            (false, IpAddr::V4(LAN)),
         ];
         assert_eq!(
             browse_interfaces_among(listed.into_iter()),
-            vec![Ipv4Addr::new(10, 0, 0, 215), Ipv4Addr::new(172, 20, 144, 1)]
+            vec![LAN, VIRTUAL]
         );
     }
 
@@ -1619,6 +1676,7 @@ mod tests {
 
     #[test]
     fn browse_joins_records_and_reads_the_mode() {
+        const ADVERTISED_SERVICES: usize = 2;
         let mut records = MdnsRecords::default();
         parse_mdns_response(
             &response(
@@ -1637,7 +1695,7 @@ mod tests {
             &mut records,
         );
         let services = records.services();
-        assert_eq!(services.len(), 2);
+        assert_eq!(services.len(), ADVERTISED_SERVICES);
         let pairing: Vec<_> = services
             .iter()
             .filter(|service| service.advertises(DiscoveryMode::Pairing))
@@ -1703,6 +1761,7 @@ mod tests {
 
     #[test]
     fn custodian_listener_routes_requester_dials_by_tag() {
+        const SUCCESSIVE_SESSIONS: usize = 2;
         let listener = StreamListener::bind("127.0.0.1:0", CANDIDATE, DEADLINE).unwrap();
         let port = listener.local_port().unwrap();
         let endpoints = vec![format!("127.0.0.1:{port}")];
@@ -1716,7 +1775,7 @@ mod tests {
         drop(dialer.join().unwrap());
 
         let mut seen: Vec<SessionRouting> = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..SUCCESSIVE_SESSIONS {
             let dial_endpoints = endpoints.clone();
             let dialer = std::thread::spawn(move || {
                 let key = RoutingKey::derive(&requester()).unwrap();
@@ -1727,7 +1786,7 @@ mod tests {
                     DialPurpose::Session(&key),
                 )
                 .unwrap();
-                transport.send_frame(&[0x01, 0x02]).unwrap();
+                transport.send_frame(SESSION_PAYLOAD).unwrap();
             });
             let StreamAccept::Session {
                 routing,
@@ -1744,7 +1803,7 @@ mod tests {
                 route_session(&keys, TransportProfile::Stream, &routing),
                 Some(1)
             );
-            assert_eq!(transport.receive_frame().unwrap(), vec![0x01, 0x02]);
+            assert_eq!(transport.receive_frame().unwrap(), SESSION_PAYLOAD);
             dialer.join().unwrap();
             seen.push(routing);
         }
@@ -1759,7 +1818,7 @@ mod tests {
             let socket = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
             let mut transport =
                 crate::transport::TcpFrameTransport::new(socket, CANDIDATE, DEADLINE).unwrap();
-            transport.send_frame(&[0xFF, 0x00, 0x11]).unwrap();
+            transport.send_frame(INVALID_PAYLOAD).unwrap();
         });
         assert!(matches!(listener.accept(), Err(StreamError::Malformed)));
         dialer.join().unwrap();

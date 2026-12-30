@@ -282,8 +282,10 @@ impl SignAnswer {
         let mut reader = Reader::new(bytes)?;
         let answer = match reader.byte()? {
             ANSWER_SIGNATURE => {
-                let length_bytes: [u8; 2] =
-                    reader.take(2)?.try_into().map_err(|_| WireError::Length)?;
+                let length_bytes = reader
+                    .take(size_of::<u16>())?
+                    .try_into()
+                    .map_err(|_| WireError::Length)?;
                 let length = usize::from(u16::from_le_bytes(length_bytes));
                 if length == 0 || length > MAX_SIGNATURE {
                     return Err(WireError::Signature);
@@ -410,8 +412,21 @@ const fn algorithm_from(code: u8) -> Result<SignatureAlgorithm, WireError> {
 mod tests {
     use super::*;
 
+    // Independent wire layout: version, request kind, pair, certificate,
+    // profile, algorithm and then the digest's length octet.
+    const PROFILE_OFFSET: usize = size_of_val(&WIRE_VERSION)
+        + size_of_val(&KIND_SIGN)
+        + PAIR_ID_LEN
+        + CERTIFICATE_FINGERPRINT_SIZE;
+    const ALGORITHM_OFFSET: usize = PROFILE_OFFSET + size_of::<u8>();
+    const LENGTH_OFFSET: usize = ALGORITHM_OFFSET + size_of::<u8>();
+    const PAIR_BYTE: u8 = 7;
+    const SHA256_BYTES: u8 = 32;
+    const TEST_SHA384: [u8; refineid_digest::SHA384_LEN] = [0x5A; refineid_digest::SHA384_LEN];
+    const P384_SIGNATURE_BYTES: usize = 96;
+
     fn pair() -> PairId {
-        PairId::from_array([7; PAIR_ID_LEN])
+        PairId::from_array([PAIR_BYTE; PAIR_ID_LEN])
     }
 
     fn request() -> SignRequest {
@@ -420,7 +435,7 @@ mod tests {
             CertificateFingerprint::of_certificate(b"selected card"),
             KeyProfile::EcdsaP384,
             SignatureAlgorithm::EcdsaSha384,
-            &[0x5A; 48],
+            &TEST_SHA384,
         )
         .expect("a 48-byte digest is what ECDSA SHA-384 signs")
     }
@@ -457,14 +472,14 @@ mod tests {
                 CertificateFingerprint::of_certificate(b"selected card"),
                 KeyProfile::EcdsaP384,
                 SignatureAlgorithm::EcdsaSha384,
-                &[0; 32]
+                &[0; SHA256_BYTES as usize]
             ),
             Err(WireError::Digest)
         );
         let mut bytes = request().encode();
-        let length_at = 2 + PAIR_ID_LEN + CERTIFICATE_FINGERPRINT_SIZE + 2;
-        bytes[length_at] = 32;
-        bytes.truncate(length_at + 1 + 32);
+        let length_at = LENGTH_OFFSET;
+        bytes[length_at] = SHA256_BYTES;
+        bytes.truncate(length_at + 1 + usize::from(SHA256_BYTES));
         assert_eq!(SignRequest::decode(&bytes), Err(WireError::Digest));
     }
 
@@ -491,10 +506,10 @@ mod tests {
     #[test]
     fn unknown_profile_and_algorithm_codes_are_refused() {
         let mut bytes = request().encode();
-        bytes[2 + PAIR_ID_LEN + CERTIFICATE_FINGERPRINT_SIZE] = 0;
+        bytes[PROFILE_OFFSET] = 0;
         assert_eq!(SignRequest::decode(&bytes), Err(WireError::Profile));
         let mut bytes = request().encode();
-        bytes[2 + PAIR_ID_LEN + CERTIFICATE_FINGERPRINT_SIZE + 1] = 0;
+        bytes[ALGORITHM_OFFSET] = 0;
         assert_eq!(SignRequest::decode(&bytes), Err(WireError::Algorithm));
     }
 
@@ -525,7 +540,7 @@ mod tests {
     #[test]
     fn every_answer_round_trips() {
         for answer in [
-            SignAnswer::Signature(vec![1; 96]),
+            SignAnswer::Signature(vec![1; P384_SIGNATURE_BYTES]),
             SignAnswer::Denied,
             SignAnswer::Cancelled,
             SignAnswer::Rejected,
@@ -563,7 +578,7 @@ mod tests {
                 CertificateFingerprint::of_certificate(b"selected card"),
                 KeyProfile::EcdsaP256,
                 SignatureAlgorithm::RsaPkcs1Sha256,
-                &[0; 32]
+                &[0; SHA256_BYTES as usize]
             ),
             Err(WireError::Mismatch)
         );
@@ -573,7 +588,7 @@ mod tests {
                 CertificateFingerprint::of_certificate(b"selected card"),
                 KeyProfile::Rsa2048,
                 SignatureAlgorithm::EcdsaSha256,
-                &[0; 32]
+                &[0; SHA256_BYTES as usize]
             ),
             Err(WireError::Mismatch)
         );

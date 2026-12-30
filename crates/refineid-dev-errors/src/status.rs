@@ -316,6 +316,7 @@ mod portable_tests {
 
     #[test]
     fn an_unnamed_status_is_written_in_hexadecimal() {
-        assert_eq!(describe(UNNAMED), "0xFFFFFFFF");
+        const EXPECTED_HEX: &str = "0xFFFFFFFF";
+        assert_eq!(describe(UNNAMED), EXPECTED_HEX);
     }
 }

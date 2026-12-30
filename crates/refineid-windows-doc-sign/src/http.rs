@@ -71,7 +71,10 @@ pub fn install() {
 
 /// Rejects CR, LF, and NUL characters in HTTP header values to prevent header injection.
 fn validate_header_value(name: &str, value: &str) -> Result<(), HttpError> {
-    if value.chars().any(|c| c == '\r' || c == '\n' || c == '\0') {
+    if value
+        .bytes()
+        .any(|byte| byte.is_ascii_control() && byte != b'\t')
+    {
         return Err(HttpError::Io(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("invalid characters in {name} header: CR, LF, and NUL are forbidden"),
@@ -202,7 +205,10 @@ impl Endpoint {
     /// one tightly constrained hop.
     const fn max_redirects(self) -> usize {
         match self {
-            Self::CertificateMaterial => 2,
+            Self::CertificateMaterial => {
+                const CERTIFICATE_HOPS: usize = 2;
+                CERTIFICATE_HOPS
+            }
             Self::Authority => 1,
         }
     }
@@ -231,18 +237,24 @@ impl Method {
     /// `POST` only the method-preserving ones.
     const fn redirect_codes(self) -> &'static [u16] {
         match self {
-            Self::Get => &GET_REDIRECT_CODES,
-            Self::Post => &POST_REDIRECT_CODES,
+            Self::Get => GET_REDIRECT_CODES,
+            Self::Post => POST_REDIRECT_CODES,
         }
     }
 }
 
-/// Redirect statuses followed for a `GET` (RFC 9110 section 15.4).
-const GET_REDIRECT_CODES: [u16; 4] = [301, 302, 307, 308];
-
-/// Redirect statuses followed for a `POST`: only the method-preserving
-/// ones.
-const POST_REDIRECT_CODES: [u16; 2] = [307, 308];
+// RFC 9110 §15.4. POST follows only method-preserving redirects.
+const MOVED_PERMANENTLY: u16 = 301;
+const FOUND: u16 = 302;
+const TEMPORARY_REDIRECT: u16 = 307;
+const PERMANENT_REDIRECT: u16 = 308;
+const GET_REDIRECT_CODES: &[u16] = &[
+    MOVED_PERMANENTLY,
+    FOUND,
+    TEMPORARY_REDIRECT,
+    PERMANENT_REDIRECT,
+];
+const POST_REDIRECT_CODES: &[u16] = &[TEMPORARY_REDIRECT, PERMANENT_REDIRECT];
 
 /// The successful statuses (RFC 9110 section 15.3).
 const SUCCESS: Range<u16> = 200..300;
@@ -811,7 +823,7 @@ mod tests {
     /// A successful response carrying `body`.
     fn ok(body: &str) -> Response {
         Response {
-            code: 200,
+            code: SUCCESS.start,
             reason: "OK".to_owned(),
             location: None,
             body: body.as_bytes().to_vec(),
@@ -829,8 +841,11 @@ mod tests {
     }
 
     /// A guard admitting every hop.
+    const INITIAL_HTTP: ([u8; size_of::<u32>()], u16) = ([93, 184, 216, 34], 80);
+    const REDIRECT_HTTP: ([u8; size_of::<u32>()], u16) = ([151, 101, 1, 69], 80);
+    const HEADER_WITH_NUL: &str = "Bearer abc\0def";
     const EVERY_HOP: &dyn Fn(&Uri) -> Result<Vec<SocketAddr>, HttpError> =
-        &|_next| Ok(vec![SocketAddr::from(([93, 184, 216, 34], 80))]);
+        &|_next| Ok(vec![SocketAddr::from(INITIAL_HTTP)]);
 
     /// A guard admitting no hop.
     const NO_HOP: &dyn Fn(&Uri) -> Result<Vec<SocketAddr>, HttpError> =
@@ -861,7 +876,7 @@ mod tests {
             Endpoint::CertificateMaterial,
             &[],
             &mut scripted(vec![
-                redirect(302, Some("http://cdn.example/list")),
+                redirect(FOUND, Some("http://cdn.example/list")),
                 ok("list"),
             ]),
             EVERY_HOP,
@@ -876,7 +891,10 @@ mod tests {
             &uri("http://crl.example/list"),
             Endpoint::CertificateMaterial,
             &[],
-            &mut scripted(vec![redirect(301, Some("http://internal.example/"))]),
+            &mut scripted(vec![redirect(
+                MOVED_PERMANENTLY,
+                Some("http://internal.example/"),
+            )]),
             NO_HOP,
         );
         assert!(matches!(outcome, Err(HttpError::UnsafeDestination(_))));
@@ -889,12 +907,12 @@ mod tests {
             &uri("http://ocsp.example/"),
             Endpoint::CertificateMaterial,
             &[],
-            &mut scripted(vec![redirect(302, Some("http://ocsp.example/other"))]),
+            &mut scripted(vec![redirect(FOUND, Some("http://ocsp.example/other"))]),
             EVERY_HOP,
         );
         assert!(matches!(
             outcome,
-            Err(HttpError::HttpStatus { code: 302, .. })
+            Err(HttpError::HttpStatus { code: FOUND, .. })
         ));
     }
 
@@ -905,7 +923,10 @@ mod tests {
             &uri("http://tsa.example/"),
             Endpoint::Authority,
             &[],
-            &mut scripted(vec![redirect(307, Some("http://other.example/"))]),
+            &mut scripted(vec![redirect(
+                TEMPORARY_REDIRECT,
+                Some("http://other.example/"),
+            )]),
             EVERY_HOP,
         );
         assert!(matches!(crossed, Err(HttpError::UnsafeRedirect(_))));
@@ -915,7 +936,7 @@ mod tests {
             Endpoint::Authority,
             &[],
             &mut scripted(vec![
-                redirect(307, Some("https://tsa.example:8443/")),
+                redirect(TEMPORARY_REDIRECT, Some("https://tsa.example:8443/")),
                 ok("token"),
             ]),
             EVERY_HOP,
@@ -926,7 +947,7 @@ mod tests {
     #[test]
     fn redirects_beyond_the_budget_are_refused() {
         let hops = (0..=Endpoint::CertificateMaterial.max_redirects())
-            .map(|_| redirect(308, Some("http://crl.example/again")))
+            .map(|_| redirect(PERMANENT_REDIRECT, Some("http://crl.example/again")))
             .collect();
         let outcome = follow(
             Method::Get,
@@ -946,7 +967,7 @@ mod tests {
             &uri("http://crl.example/list"),
             Endpoint::CertificateMaterial,
             &[],
-            &mut scripted(vec![redirect(301, None)]),
+            &mut scripted(vec![redirect(MOVED_PERMANENTLY, None)]),
             EVERY_HOP,
         );
         assert!(matches!(outcome, Err(HttpError::UnsafeRedirect(_))));
@@ -964,16 +985,16 @@ mod tests {
         assert!(validate_header_value("Content-Type", "application/pkix-crl\r\nX-Bad: 1").is_err());
         assert!(validate_header_value("Content-Type", "application/pkix-crl\n").is_err());
         assert!(validate_header_value("Authorization", "Bearer abc").is_ok());
-        assert!(validate_header_value("Authorization", "Bearer abc\0def").is_err());
+        assert!(validate_header_value("Authorization", HEADER_WITH_NUL).is_err());
     }
 
     #[test]
     fn follow_passes_vetted_socket_addrs_to_roundtrip() {
-        let initial_addr = SocketAddr::from(([93, 184, 216, 34], 80));
-        let redirect_addr = SocketAddr::from(([151, 101, 1, 69], 80));
+        let initial_addr = SocketAddr::from(INITIAL_HTTP);
+        let redirect_addr = SocketAddr::from(REDIRECT_HTTP);
         let mut observed_addrs = Vec::new();
         let mut responses = VecDeque::from(vec![
-            redirect(302, Some("http://cdn.example/list")),
+            redirect(FOUND, Some("http://cdn.example/list")),
             ok("list"),
         ]);
         let outcome = follow(

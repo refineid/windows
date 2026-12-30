@@ -16,6 +16,18 @@ use refineid_rapp_core::store::{PairingRecord, PairingState, PairingStore as _};
 use refineid_rapp_core::transport::FrameTransport;
 use std::sync::Mutex;
 
+/// Preserve the original inventory when Windows Plug and Play is unavailable.
+///
+/// # Errors
+/// Returns the supplied PC/SC error unchanged.
+#[cfg(not(windows))]
+pub const fn inventory_result<T>(
+    result: Result<Vec<T>, refineid_pcsc::PcscError>,
+) -> Result<Vec<T>, refineid_pcsc::PcscError> {
+    result
+}
+
+#[cfg(windows)]
 /// Accept an empty inventory only after a second, independent observation.
 ///
 /// # Errors
@@ -24,7 +36,6 @@ pub fn inventory_result<T>(
     result: Result<Vec<T>, refineid_pcsc::PcscError>,
 ) -> Result<Vec<T>, refineid_pcsc::PcscError> {
     match result {
-        #[cfg(windows)]
         Err(refineid_pcsc::PcscError::Pcsc(error)) if readerless(error) => Ok(Vec::new()),
         result => result,
     }

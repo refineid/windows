@@ -197,7 +197,7 @@ pub const fn browser_entries() -> Vec<BrowserEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pairing::test_records::PAIR;
+    use crate::pairing::TEST_PAIR as PAIR;
 
     #[test]
     fn only_a_complete_remote_slot_is_a_phone_key() {

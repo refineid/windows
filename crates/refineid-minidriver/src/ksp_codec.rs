@@ -68,21 +68,23 @@ pub(crate) enum KeyKind {
     Rsa(RsaKeySize),
 }
 
+// NIST SP 800-186, widths of the Windows ECDSA profiles.
+const P256_BITS: usize = 256;
+const P384_BITS: usize = 384;
+const ECDSA_SCALARS: usize = 2;
+const UNCOMPRESSED_POINT: u8 = 0x04; // SEC 1 §2.3.3
+
 impl KeyKind {
     /// Field element length in bytes for an EC key, modulus length for RSA.
     pub(crate) const fn element_bytes(self) -> usize {
-        match self {
-            Self::EcP256 => 32,
-            Self::EcP384 => 48,
-            Self::Rsa(size) => size.bits().div_ceil(BITS_PER_BYTE),
-        }
+        self.bits().div_ceil(BITS_PER_BYTE)
     }
 
     /// Length of one signature as CNG receives it: `r || s` for ECDSA, the
     /// big-endian modulus-sized integer for RSA.
     pub(crate) const fn signature_bytes(self) -> usize {
         match self {
-            Self::EcP256 | Self::EcP384 => self.element_bytes() * 2,
+            Self::EcP256 | Self::EcP384 => self.element_bytes() * ECDSA_SCALARS,
             Self::Rsa(_) => self.element_bytes(),
         }
     }
@@ -90,8 +92,8 @@ impl KeyKind {
     /// Key length in bits, as `NCRYPT_LENGTH_PROPERTY` reports it.
     pub(crate) const fn bits(self) -> usize {
         match self {
-            Self::EcP256 => 256,
-            Self::EcP384 => 384,
+            Self::EcP256 => P256_BITS,
+            Self::EcP384 => P384_BITS,
             Self::Rsa(size) => size.bits(),
         }
     }
@@ -132,10 +134,10 @@ impl Digest {
     /// The digest a hash of `length` bytes must be, if any.
     pub(crate) const fn from_length(length: usize) -> Option<Self> {
         match length {
-            28 => Some(Self::Sha224),
-            32 => Some(Self::Sha256),
-            48 => Some(Self::Sha384),
-            64 => Some(Self::Sha512),
+            refineid_digest::SHA224_LEN => Some(Self::Sha224),
+            refineid_digest::SHA256_LEN => Some(Self::Sha256),
+            refineid_digest::SHA384_LEN => Some(Self::Sha384),
+            refineid_digest::SHA512_LEN => Some(Self::Sha512),
             _ => None,
         }
     }
@@ -152,20 +154,20 @@ impl Digest {
 }
 
 /// `BCRYPT_ECCPUBLIC_BLOB` for an uncompressed SEC 1 point
-/// (`0x04 || X || Y`), or `None` when the point is not a P-256 or P-384 one.
+/// (`UNCOMPRESSED_POINT || X || Y`), or `None` when the point is not a P-256 or P-384 one.
 pub(crate) fn ecc_public_blob(point: &[u8]) -> Option<Vec<u8>> {
-    let (magic, element) = match point.len() {
-        65 => (ECDSA_PUBLIC_P256_MAGIC, 32usize),
-        97 => (ECDSA_PUBLIC_P384_MAGIC, 48usize),
-        _ => return None,
-    };
-    if point.first() != Some(&0x04) {
-        return None;
-    }
-    let mut blob = Vec::with_capacity(8 + element * 2);
+    let coordinates = point.strip_prefix(&[UNCOMPRESSED_POINT])?;
+    let (kind, magic) = [
+        (KeyKind::EcP256, ECDSA_PUBLIC_P256_MAGIC),
+        (KeyKind::EcP384, ECDSA_PUBLIC_P384_MAGIC),
+    ]
+    .into_iter()
+    .find(|(kind, _)| coordinates.len() == kind.element_bytes() + kind.element_bytes())?;
+    let element = kind.element_bytes();
+    let mut blob = Vec::new();
     blob.extend_from_slice(&magic.to_le_bytes());
     blob.extend_from_slice(&u32::try_from(element).ok()?.to_le_bytes());
-    blob.extend_from_slice(&point[1..]);
+    blob.extend_from_slice(coordinates);
     Some(blob)
 }
 
@@ -175,8 +177,8 @@ pub(crate) fn rsa_public_blob(modulus: &[u8], exponent: &[u8]) -> Option<Vec<u8>
     if modulus.is_empty() || exponent.is_empty() {
         return None;
     }
-    let bits = u32::try_from(modulus.len() * 8).ok()?;
-    let mut blob = Vec::with_capacity(24 + exponent.len() + modulus.len());
+    let bits = u32::try_from(modulus.len().checked_mul(BITS_PER_BYTE)?).ok()?;
+    let mut blob = Vec::new();
     blob.extend_from_slice(&RSAPUBLIC_MAGIC.to_le_bytes());
     blob.extend_from_slice(&bits.to_le_bytes());
     blob.extend_from_slice(&u32::try_from(exponent.len()).ok()?.to_le_bytes());
@@ -206,52 +208,53 @@ mod tests {
         ecc_public_blob, rsa_public_blob, rsa_signature_to_width,
     };
 
-    #[test]
-    fn an_ecc_blob_carries_the_magic_and_the_coordinates() {
-        let mut point = vec![0x04];
-        point.extend((1u8..=96).collect::<Vec<u8>>());
-        let blob = ecc_public_blob(&point).expect("P-384 point");
-        assert_eq!(&blob[..4], b"ECS3");
-        assert_eq!(&blob[4..8], &48u32.to_le_bytes());
-        assert_eq!(&blob[8..], &point[1..]);
-        assert_eq!(blob.len(), 104);
-    }
+    const P256_RAW: usize = 64;
+    const P384_RAW: usize = 96;
 
     #[test]
-    fn a_p256_point_gets_its_own_magic() {
-        let mut point = vec![0x04];
-        point.extend(core::iter::repeat_n(7u8, 64));
-        let blob = ecc_public_blob(&point).expect("P-256 point");
-        assert_eq!(&blob[..4], b"ECS1");
-        assert_eq!(&blob[4..8], &32u32.to_le_bytes());
+    fn public_blobs_preserve_the_coordinates() {
+        // BCRYPT_ECCKEY_BLOB (bcrypt.h), little-endian magic and cbKey.
+        const P256_HEADER: &[u8] = b"ECS1\x20\0\0\0";
+        const P384_HEADER: &[u8] = b"ECS3\x30\0\0\0";
+        const SEC1_UNCOMPRESSED: u8 = 0x04;
+        for (length, header) in [(P256_RAW, P256_HEADER), (P384_RAW, P384_HEADER)] {
+            let coordinates = (1..=u8::try_from(length).expect("fixture")).collect::<Vec<_>>();
+            let point = [&[SEC1_UNCOMPRESSED][..], &coordinates].concat();
+            assert_eq!(
+                ecc_public_blob(&point),
+                Some([header, &coordinates].concat())
+            );
+        }
     }
 
     #[test]
     fn compressed_or_odd_points_are_rejected() {
-        assert!(ecc_public_blob(&[0x02; 65]).is_none());
-        assert!(ecc_public_blob(&[0x04; 66]).is_none());
-        assert!(ecc_public_blob(&[]).is_none());
+        const WRONG_FORM: [u8; P256_RAW + 1] = [0x02; P256_RAW + 1];
+        const EXTRA_OCTET: &[u8] = &[0x04; P256_RAW + 2];
+        for point in [&WRONG_FORM[..], EXTRA_OCTET, &[]] {
+            assert!(ecc_public_blob(point).is_none());
+        }
     }
 
     #[test]
     fn an_rsa_blob_carries_the_header_then_e_then_n() {
-        let modulus = [0xC1u8; 384];
-        let exponent = [0x01u8, 0x00, 0x01];
-        let blob = rsa_public_blob(&modulus, &exponent).expect("rsa blob");
-        assert_eq!(&blob[..4], b"RSA1");
-        assert_eq!(&blob[4..8], &3072u32.to_le_bytes());
-        assert_eq!(&blob[8..12], &3u32.to_le_bytes());
-        assert_eq!(&blob[12..16], &384u32.to_le_bytes());
-        assert_eq!(&blob[16..24], &[0u8; 8]);
-        assert_eq!(&blob[24..27], &exponent);
-        assert_eq!(&blob[27..], &modulus);
-        assert!(rsa_public_blob(&[], &exponent).is_none());
+        // BCRYPT_RSAKEY_BLOB (bcrypt.h), RSA1, bits, cbPublicExp, cbModulus, no primes.
+        const HEADER: &[u8] = &[
+            b'R', b'S', b'A', b'1', 0, 12, 0, 0, 3, 0, 0, 0, 128, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        const MODULUS: &[u8] = &[0xC1; 384];
+        const EXPONENT: &[u8] = &[1, 0, 1];
+        assert_eq!(
+            rsa_public_blob(MODULUS, EXPONENT),
+            Some([HEADER, EXPONENT, MODULUS].concat())
+        );
+        assert!(rsa_public_blob(&[], EXPONENT).is_none());
     }
 
     #[test]
     fn signature_widths_follow_the_key_kind() {
-        assert_eq!(KeyKind::EcP256.signature_bytes(), 64);
-        assert_eq!(KeyKind::EcP384.signature_bytes(), 96);
+        assert_eq!(KeyKind::EcP256.signature_bytes(), P256_RAW);
+        assert_eq!(KeyKind::EcP384.signature_bytes(), P384_RAW);
         assert_eq!(
             KeyKind::Rsa(RsaKeySize::Bits3072).signature_bytes(),
             RSA_3072_MODULUS_BITS / BITS_PER_BYTE
@@ -266,6 +269,12 @@ mod tests {
 
     #[test]
     fn only_the_profiled_rsa_moduli_are_keys() {
+        const UNPROFILED: &[usize] = &[
+            RSA_2048_MODULUS_BITS / 2,
+            RSA_2048_MODULUS_BITS - 1,
+            RSA_3072_MODULUS_BITS + 1,
+            RSA_2048_MODULUS_BITS * 2,
+        ];
         assert_eq!(
             RsaKeySize::from_bits(RSA_2048_MODULUS_BITS),
             Some(RsaKeySize::Bits2048)
@@ -274,13 +283,7 @@ mod tests {
             RsaKeySize::from_bits(RSA_3072_MODULUS_BITS),
             Some(RsaKeySize::Bits3072)
         );
-        let unprofiled = [
-            RSA_2048_MODULUS_BITS / 2,
-            RSA_2048_MODULUS_BITS - 1,
-            RSA_3072_MODULUS_BITS + 1,
-            RSA_2048_MODULUS_BITS * 2,
-        ];
-        for bits in unprofiled {
+        for &bits in UNPROFILED {
             assert_eq!(RsaKeySize::from_bits(bits), None);
         }
         for size in [RsaKeySize::Bits2048, RsaKeySize::Bits3072] {
@@ -293,15 +296,26 @@ mod tests {
 
     #[test]
     fn short_rsa_signatures_are_left_padded_and_long_ones_rejected() {
-        assert_eq!(rsa_signature_to_width(&[1, 2], 4), Some(vec![0, 0, 1, 2]));
-        assert_eq!(rsa_signature_to_width(&[1, 2, 3], 3), Some(vec![1, 2, 3]));
-        assert!(rsa_signature_to_width(&[1, 2, 3, 4], 3).is_none());
+        const PADDED: &[u8] = &[0, 0, b'A', b'B'];
+        let exact = b"ABC";
+        assert_eq!(
+            rsa_signature_to_width(b"AB", PADDED.len()),
+            Some(PADDED.to_vec())
+        );
+        assert_eq!(
+            rsa_signature_to_width(exact, exact.len()),
+            Some(exact.to_vec())
+        );
+        assert!(rsa_signature_to_width(b"ABCD", exact.len()).is_none());
     }
 
     #[test]
     fn digests_are_told_apart_by_length_and_cng_name() {
-        assert_eq!(Digest::from_length(48), Some(Digest::Sha384));
-        assert_eq!(Digest::from_length(20), None);
+        assert_eq!(
+            Digest::from_length(refineid_digest::SHA384_LEN),
+            Some(Digest::Sha384)
+        );
+        assert_eq!(Digest::from_length(refineid_digest::SHA1_LEN), None);
         assert_eq!(Digest::from_cng_algorithm("SHA256"), Some(Digest::Sha256));
         assert_eq!(Digest::from_cng_algorithm("SHA1"), None);
     }

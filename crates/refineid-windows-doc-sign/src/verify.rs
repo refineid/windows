@@ -653,6 +653,7 @@ mod tests {
 
     #[test]
     fn control_characters_stay_on_their_line() {
+        const ESCAPED_SIGNER_LINE: &str = "signer: SURNAME\\x0aGIVEN\\x0d\\x00\n";
         let view = SignatureView {
             signer: NAME_WITH_CONTROLS.to_owned(),
             countersigns: None,
@@ -660,7 +661,7 @@ mod tests {
             stale_trust_lists: None,
         };
         let text = view.record(FILE).0;
-        assert!(text.contains("signer: SURNAME\\x0aGIVEN\\x0d\\x00\n"));
+        assert!(text.contains(ESCAPED_SIGNER_LINE));
         assert_eq!(
             text.lines().count(),
             signed(valid()).record(FILE).0.lines().count()

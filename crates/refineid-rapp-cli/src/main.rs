@@ -78,6 +78,7 @@ const MOCK_DIAL_WINDOW: Duration = Duration::from_secs(10);
 const MOCK_DIAL_RETRY: Duration = Duration::from_millis(100);
 
 fn main() {
+    const USAGE_ERROR: i32 = 2;
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let outcome = match arguments.first().map(String::as_str) {
         Some("pair-demo") => pair_demo(&arguments[1..]),
@@ -122,7 +123,7 @@ fn main() {
                 eprintln!("  refineid-rapp ble-pair --code <code> [--auto-confirm]");
                 eprintln!("  refineid-rapp ble-session");
             }
-            std::process::exit(2);
+            std::process::exit(USAGE_ERROR);
         }
     };
     if let Err(message) = outcome {

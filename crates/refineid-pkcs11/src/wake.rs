@@ -252,6 +252,7 @@ mod tests {
 
     #[test]
     fn a_dial_that_reads_nothing_keeps_no_certificate_and_a_forgotten_one_goes() {
+        const DIALS_BEFORE_FORGET: usize = 2;
         let wake = Arc::new(TestWake::new());
         let dials = Arc::new(AtomicUsize::new(0));
         wake.ask(PAIRING, WAIT, phone(&dials, ANSWERS_AFTER, false));
@@ -260,7 +261,7 @@ mod tests {
         assert_eq!(wake.learned(PAIRING).as_deref(), Some(CERTIFICATE));
         wake.forget();
         assert_eq!(wake.learned(PAIRING), None);
-        assert_eq!(dials.load(Ordering::SeqCst), 2);
+        assert_eq!(dials.load(Ordering::SeqCst), DIALS_BEFORE_FORGET);
         wake.finish();
     }
 }

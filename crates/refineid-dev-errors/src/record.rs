@@ -237,6 +237,8 @@ mod tests {
 
     use super::{Component, Entry, REPEAT_WINDOW, observe};
 
+    const REPEATED_TWICE: u32 = 2;
+
     const FIRST: &str = "phone session closed: TransportLoss";
     const SECOND: &str = "Bluetooth scan failed: RadioUnavailable";
     const PEER: &str = "pk-phone";
@@ -292,7 +294,7 @@ mod tests {
             FIRST.to_owned(),
             start + REPEAT_WINDOW + MOMENT,
         );
-        assert_eq!(written, vec![entry(FIRST, 2)]);
+        assert_eq!(written, vec![entry(FIRST, REPEATED_TWICE)]);
     }
 
     #[test]
@@ -308,7 +310,10 @@ mod tests {
             SECOND.to_owned(),
             start + MOMENT,
         );
-        assert_eq!(written, vec![entry(FIRST, 2), entry(SECOND, 1)]);
+        assert_eq!(
+            written,
+            vec![entry(FIRST, REPEATED_TWICE), entry(SECOND, 1)]
+        );
     }
 
     #[test]

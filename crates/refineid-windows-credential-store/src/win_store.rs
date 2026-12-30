@@ -886,7 +886,7 @@ mod tests {
 
             // A non-null pbCertEncoded with cbCertEncoded == 0 is also empty.
             let mut zero_len_context: CERT_CONTEXT = unsafe { core::mem::zeroed() };
-            let dummy_byte = 0x42_u8;
+            let dummy_byte = b'B';
             zero_len_context.pbCertEncoded = (&raw const dummy_byte).cast_mut();
             zero_len_context.cbCertEncoded = 0;
             // SAFETY: `zero_len_context` is live on the stack.

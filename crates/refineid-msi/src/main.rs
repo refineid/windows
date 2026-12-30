@@ -10,8 +10,9 @@
 
 #[cfg(not(windows))]
 fn main() {
+    const UNSUPPORTED_HOST: i32 = 2;
     eprintln!("refineid-msi builds a Windows Installer package and runs on Windows only.");
-    std::process::exit(2);
+    std::process::exit(UNSUPPORTED_HOST);
 }
 
 #[cfg(windows)]

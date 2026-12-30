@@ -11,8 +11,7 @@
 
 use std::path::Path;
 
-/// The separators of a Windows path.
-const PATH_SEPARATORS: [char; 2] = ['\\', '/'];
+use super::PATH_SEPARATORS;
 /// The separator of a file's extension.
 const EXTENSION_SEPARATOR: char = '.';
 /// The most bytes of a program's display name a description carries; a

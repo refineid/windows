@@ -73,7 +73,7 @@ const IMPL_TYPE: u32 = NCRYPT_IMPL_HARDWARE_FLAG | NCRYPT_IMPL_REMOVABLE_FLAG;
 /// Longest wide string this module reads from a caller.
 const MAX_WIDE_UNITS: usize = NCRYPT_MAX_KEY_NAME_LENGTH as usize;
 /// The CNG algorithm identifiers this provider signs with.
-const ALGORITHMS: [&str; 3] = ["ECDSA_P256", "ECDSA_P384", "RSA"];
+const ALGORITHMS: &[&str] = &["ECDSA_P256", "ECDSA_P384", "RSA"];
 
 /// One key the caller has opened: the pairing whose phone signs and the
 /// public half to describe and verify it with.
@@ -479,7 +479,11 @@ unsafe extern "system" fn EnumAlgorithms(
     // One allocation: the entry array, then the names it points into.
     let names: Vec<Vec<u16>> = ALGORITHMS.iter().map(|name| wide_units(name)).collect();
     let header = size_of::<NCryptAlgorithmName>() * ALGORITHMS.len();
-    let total = header + names.iter().map(|name| name.len() * 2).sum::<usize>();
+    let total = header
+        + names
+            .iter()
+            .map(|name| size_of_val(name.as_slice()))
+            .sum::<usize>();
     let buffer = heap_alloc(total);
     if buffer.is_null() {
         return NTE_NO_MEMORY;
@@ -547,7 +551,8 @@ unsafe extern "system" fn EnumKeys(
     let name = wide_units(&key.name);
     let algorithm = wide_units(key.kind.algorithm_name());
     let header = size_of::<NCryptKeyName>();
-    let buffer = heap_alloc(header + (name.len() + algorithm.len()) * 2);
+    let buffer =
+        heap_alloc(header + size_of_val(name.as_slice()) + size_of_val(algorithm.as_slice()));
     if buffer.is_null() {
         return NTE_NO_MEMORY;
     }
