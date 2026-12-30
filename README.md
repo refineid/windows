@@ -10,10 +10,10 @@ stack to a FINEID card through PC/SC.
 ```text
 Edge / Chrome / VPN / RDP                    Firefox / Thunderbird
 Firefox x64 (OS Client Certs)                   (direct PKCS#11)
+            |                                refineid_pkcs11.dll
+ Microsoft Base CSP/KSP <--- local key via KSP -------|
             |                                         |
- Microsoft Base CSP/KSP                               |
-            |                                         |
- refineid_minidriver.dll                     refineid_pkcs11.dll
+ refineid_minidriver.dll                       token discovery
             \                                         /
              +───────────────+───────────────────────+
                              |
@@ -78,9 +78,10 @@ The profile entry is shared by cards of the same model.
 
 On an ACS ACR1581, PICC is the NFC pad and ICC is the contact slot.
 The internal SAM is not a document reader. The Windows smart card
-provider and watcher use Core's protected read path. Direct Firefox
-PKCS#11 is a separate path. Contactless browser acceptance is still
-in progress. Keep the card on the pad through authentication.
+provider, watcher and Firefox module use Core's protected read path.
+Save the citizen card CAN in RefineID before opening Firefox. Keep the
+card on the pad through authentication. Windows Security requests PIN 1
+when the browser needs the local key.
 
 ### PINs
 
@@ -155,6 +156,11 @@ tracks that intermittent failure and the separate 32-bit Firefox test.
 #### Native ARM64 Firefox
 
 Register the RefineID PKCS#11 module once per profile.
+For supported local FINEID cards, Windows Security handles the PIN through
+Microsoft Smart Card KSP. Directory-discovered cards such as Estonian eID
+use this path when Windows already links the same certificate to that
+provider. Other directory cards retain the direct login path. Paired
+phones continue to handle their own approval.
 [Firefox 162.0.2 excludes Windows ARM64 from OS Client Certs](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/security/certverifier/NSSCertDBTrustDomain.cpp#L1683-L1696).
 Changing `security.osclientcerts.autoload` cannot enable it there.
 
