@@ -28,6 +28,7 @@ refineid-doc-sign = { workspace = true, features = ["testkit"] }
 refineid-rapp.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+refineid-web-eid.workspace = true
 base64ct = { version = "1", features = ["alloc"] }
 windows-sys = { workspace = true, features = [
     "Win32_Devices_DeviceAndDriverInstallation",

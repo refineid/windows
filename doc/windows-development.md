@@ -261,10 +261,11 @@ The current-user opt-in is separate from the driver MSI and Store app.
    Close earlier browser sessions if an extension cached a failed status.
 3. For an activated Estonian contact card, first check its Windows key link.
    Choose ID-card login on [eesti.ee](https://www.eesti.ee/). Check the
-   relying party shown at the identity provider. Verify cancellation before
-   approving an intended login. Record extension discovery, site approval,
-   Windows Security and the service result separately. Never record the
-   challenge, token, personal details or codes.
+   relying party shown at the identity provider. Windows Security must show
+   the expected HTTPS origin with the PIN field. Cancel once and check that
+   there is no second prompt or sign-in. Start a new login and approve it.
+   Repeat in the same browser session to confirm a fresh PIN prompt.
+   Never record the challenge, token, personal details or codes.
 4. To undo the opt-in, run `./scripts/register-dev-web-eid.ps1 -Remove`.
    Use this before reverting to a desktop without the host or installing
    another provider. Remove the extensions through the browsers if desired.
@@ -277,7 +278,13 @@ host checks the expected arguments and requires the same installed
 browser on both pipes in the user's session. This rejects direct calls
 from other applications. It cannot attest to an extension independently
 of the browser or protect a compromised profile or Windows account.
-The holder approves the HTTPS origin locally or on the paired phone.
+Each host process handles one request and exits. The Microsoft smart-card
+provider's [normal PIN cache](https://learn.microsoft.com/en-us/windows-hardware/drivers/smartcard/card-pin-operations)
+is per process and logon. Do not pool hosts or reuse their keys. The host
+sets [the use context](https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers#ncrypt_use_context_property)
+on the verified key so Windows Security displays the bound HTTPS origin
+with the PIN prompt. If setting it fails, the host stops before signing.
+Phone approval remains on the phone.
 Core selects a single registry credential, binds the site and nonce,
 and verifies the proof. A failed operation cannot switch sources or trigger a
 second PIN attempt. A phone login requires an existing live authentication

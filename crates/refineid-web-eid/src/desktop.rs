@@ -2,30 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Windows consent and native authentication for one validated login.
-#![expect(
-    unsafe_code,
-    reason = "per-session mutex and a modal Windows consent prompt"
-)]
+#![expect(unsafe_code, reason = "per-session mutex for interactive requests")]
 
 use crate::{browser, phone};
-use refineid_agent_pipe::{
-    OPERATION_LIFETIME, calling_program::InterfaceLanguage, identity::interface_language,
-};
+use refineid_agent_pipe::OPERATION_LIFETIME;
 use refineid_atr::fineid::CitizenNfc;
 use refineid_card_ops::document::{DocumentKind, RemoteOffer, RemoteSource};
-use refineid_cms::x509::OwnedCert;
 use refineid_pace::Can;
-use refineid_pcsc::CardInsertion;
 use refineid_rapp_core::{clock::continuous_ms, operations::CardOperation};
-use refineid_web_eid::Origin;
-use refineid_web_eid_host::{Failure, LoginDigest, Platform};
+use refineid_web_eid_host::{Failure, LocalLogin, LoginDigest, Platform};
 use refineid_windows_credential_store::{
     card_reading::{AuthenticationKey, KeyOpenError},
     card_signing::ProviderDigest,
     read_can,
 };
 use std::cell::OnceCell;
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -35,7 +27,6 @@ use windows_sys::Win32::{
         SCARD_E_CANCELLED, SCARD_W_CANCELLED_BY_USER,
     },
     System::Threading::CreateMutexW,
-    UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_SETFOREGROUND, MB_YESNO, MessageBoxW},
 };
 use windows_sys::core::w;
 
@@ -130,47 +121,14 @@ impl Platform for Desktop {
         phone::current()
     }
 
-    fn consent(&self, origin: Origin<'_>) -> Result<(), Failure> {
+    fn sign_local(&self, login: LocalLogin<'_>, output: &mut [u8]) -> Result<(), Failure> {
         self.claim()?;
-        let title = match interface_language() {
-            InterfaceLanguage::English => "Sign in with your ID card?",
-            InterfaceLanguage::Finnish => "Kirjaudutaanko henkilökortilla?",
-            InterfaceLanguage::Swedish => "Logga in med id-kort?",
-            InterfaceLanguage::Estonian => "Kas logida sisse ID-kaardiga?",
-        };
-        let question: Vec<u16> = format!("{title}\n\n{}", origin.as_str())
-            .encode_utf16()
-            .chain([0])
-            .collect();
-        // SAFETY: the title and complete canonical origin stay alive for
-        // this synchronous modal question. No is the default.
-        let choice = unsafe {
-            MessageBoxW(
-                null_mut(),
-                question.as_ptr(),
-                w!("RefineID"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND,
-            )
-        };
-        if choice == IDYES {
-            Ok(())
-        } else {
-            Err(Failure::Cancelled)
-        }
-    }
-
-    fn sign_local(
-        &self,
-        source: &CardInsertion,
-        kind: DocumentKind,
-        leaf: &OwnedCert,
-        digest: LoginDigest,
-        output: &mut [u8],
-    ) -> Result<(), Failure> {
-        if self.interactive.get().is_none() || !self.active() {
+        if !self.active() {
             return Err(Failure::Cancelled);
         }
-        let key = match kind {
+        let source = login.insertion();
+        let leaf = login.certificate();
+        let key = match login.kind() {
             DocumentKind::EstonianId2018 | DocumentKind::EstonianId2025 => {
                 AuthenticationKey::directory(source, leaf)
             }
@@ -183,12 +141,16 @@ impl Platform for Desktop {
         if !self.active() {
             return Err(Failure::Cancelled);
         }
+        let digest = login.digest();
         let input = match &digest {
             LoginDigest::Rs256(hash) => ProviderDigest::RsaSha256(hash),
             LoginDigest::Es256(hash) => ProviderDigest::P256(hash),
             LoginDigest::Es384(hash) => ProviderDigest::P384(hash.as_bytes()),
         };
-        key.sign_once(input, output).map_err(key_error)
+        // Each host process handles one browser frame. Windows' normal
+        // per-process PIN cache cannot carry over to another login.
+        key.sign_for_site(login.origin(), input, output)
+            .map_err(key_error)
     }
 
     fn sign_phone(

@@ -23,13 +23,10 @@ refineid-stamp.workspace = true
 refineid-agent-pipe.workspace = true
 refineid-atr.workspace = true
 refineid-card-ops.workspace = true
-refineid-cms.workspace = true
 refineid-pace.workspace = true
-refineid-pcsc.workspace = true
 refineid-rapp-ble.workspace = true
 refineid-rapp-core.workspace = true
 refineid-remote.workspace = true
-refineid-web-eid.workspace = true
 refineid-web-eid-host.workspace = true
 refineid-windows-credential-store.workspace = true
 windows-sys = { workspace = true, features = [
@@ -37,5 +34,4 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Console",
     "Win32_System_Pipes",
     "Win32_System_Threading",
-    "Win32_UI_WindowsAndMessaging",
 ] }

@@ -5,11 +5,13 @@
 
 use super::card_reading::{AuthenticationKey, KeyOpenError};
 use refineid_digest::{SHA384_LEN, Sha256};
+use refineid_web_eid::Origin;
 use windows_sys::Win32::{
     Foundation::S_OK,
     Security::Cryptography::{
         BCRYPT_PKCS1_PADDING_INFO, BCRYPT_PSS_PADDING_INFO, BCRYPT_SHA256_ALGORITHM,
-        NCRYPT_PAD_PKCS1_FLAG, NCRYPT_PAD_PSS_FLAG, NCryptSignHash,
+        NCRYPT_PAD_PKCS1_FLAG, NCRYPT_PAD_PSS_FLAG, NCRYPT_USE_CONTEXT_PROPERTY, NCryptSetProperty,
+        NCryptSignHash,
     },
 };
 
@@ -44,6 +46,38 @@ const fn completed(status: i32, expected: u32, written: u32) -> Result<(), KeyOp
 }
 
 impl AuthenticationKey {
+    /// Display the Web eID site in Windows Security for this key use only.
+    /// Call from a fresh single-request process with no cached PIN.
+    ///
+    /// # Errors
+    /// Never sign if Windows refuses the context. Propagate cancellation.
+    #[allow(unsafe_code, reason = "set a transient CNG key property")]
+    pub fn sign_for_site(
+        self,
+        origin: Origin<'_>,
+        input: ProviderDigest<'_>,
+        output: &mut [u8],
+    ) -> Result<(), KeyOpenError> {
+        let context: Vec<u16> = origin.as_str().encode_utf16().chain([0]).collect();
+        let bytes = u32::try_from(size_of_val(context.as_slice()))
+            .map_err(|_| KeyOpenError::Unavailable)?;
+        // SAFETY: the live key and NUL-terminated UTF-16 context outlive
+        // both calls. The byte count includes the terminator. No persistence.
+        let status = unsafe {
+            NCryptSetProperty(
+                self.handle(),
+                NCRYPT_USE_CONTEXT_PROPERTY,
+                context.as_ptr().cast(),
+                bytes,
+                0,
+            )
+        };
+        if status != S_OK {
+            return Err(KeyOpenError::Native(status));
+        }
+        self.sign_once(input, output)
+    }
+
     /// Request one native signature, without a size query or retry.
     /// CNG returns big-endian RSA or raw ECDSA r || s.
     ///

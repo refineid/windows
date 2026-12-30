@@ -421,8 +421,8 @@ It handles ID-card login only. Installations that use ID-software for
 Web eID should keep their existing provider. Registering another host
 under the same name can interrupt browser document signing.
 
-Choose ID-card login on the service. Check the address in the RefineID
-prompt, then use PIN 1 in Windows Security. With an eligible paired phone,
+Choose ID-card login on the service. Check the address in Windows Security
+before entering PIN 1. With an eligible paired phone,
 review and approve on the phone. Keep SCS off unless a separate service
 needs it. Web eID needs no local HTTPS certificate.
 
