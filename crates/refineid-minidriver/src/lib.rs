@@ -808,12 +808,11 @@ fn lock_session(session: &Mutex<CardSessionSlot>) -> MutexGuard<'_, CardSessionS
 #[cfg(windows)]
 const INVALID_SCARD_HANDLE: SCARDHANDLE = 0;
 
-/// The Base CSP may reconnect and hand a different `SCARDHANDLE`
-/// between entry points. Refresh the transport handle from the live
-/// `CARD_DATA` and drop in-process PIN state (including any sealed
-/// `QualifiedSignSession`) on change -- a new handle means the card's
-/// security state was reset, so any prior PIN verification no longer
-/// holds card-side (legacy parity).
+/// A PC/SC handle identifies a connection, not a protected session.
+/// Even when it stays open, another client can select the card between
+/// transactions and invalidate secure messaging. Reopen an idle NFC
+/// channel under the transaction before processing any credential.
+/// A sealed one-use signing session must instead succeed as is or fail.
 #[cfg(windows)]
 fn sync_transport_handle(
     slot: &mut CardSessionSlot,
@@ -825,7 +824,9 @@ fn sync_transport_handle(
         slot.invalidate_handle();
         return Err(SCARD_E_INVALID_HANDLE);
     }
-    if slot.h_card() == live_h_card {
+    if slot.h_card() == live_h_card
+        && !matches!(slot, CardSessionSlot::Idle(tx) if tx.is_protected())
+    {
         return Ok(false);
     }
 
@@ -1612,10 +1613,10 @@ fn verify_card_pin(
 ) -> (DWORD, Option<DWORD>) {
     let live_h_card = cd.hScard;
     let mut session = lock_session(&ctx.session);
-    // Any new explicit PIN operation invalidates previous positive state and
-    // disarms any previously armed qualified session before fallible steps.
+    // Retire prior authentication even if beginning the transaction or
+    // reopening PACE fails. A new explicit PIN replaces the old one.
     let _ = session.disarm_qualified();
-    reset_card_state(&mut ctx.pin1_authenticated);
+    clear_pin_state(&mut ctx.pin1_authenticated);
     let pcsc_tx = match prepare_local_transaction(
         &mut session,
         &mut ctx.pin1_authenticated,
@@ -1625,8 +1626,8 @@ fn verify_card_pin(
         Ok(guard) => guard,
         Err(error) => return (error, None),
     };
-    // Clear the shared positive cache and capture its generation INSIDE the
-    // PC/SC transaction so the generation covers the entire card sequence.
+    // Another context could verify while this call waited for the card.
+    // Invalidate that result and capture the generation under the transaction.
     let pin1_generation = match with_pin_safety(|cache| {
         cache.clear_positive();
         cache.generation()

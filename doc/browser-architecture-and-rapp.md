@@ -400,7 +400,10 @@ The per-user watcher supplies the enrolled CAN to Core's
 The minidriver uses the handle supplied by the Base CSP and Core's
 `open_citizen`. On replacement it checks the original slot, generation
 and protected serial before it adopts the channel. The initial lookup
-uses the proximity profile. The replacement lookup uses the serial only.
+uses the proximity profile. Later idle operations reopen with the serial
+inside their own PC/SC transaction. Another public read can replace PACE
+without changing the card handle. A sealed one-use PIN 2 operation
+cannot be reopened or retried.
 A contact read failure cannot switch an operation to PACE. The separate
 Firefox PKCS#11 module does not consume these Windows registrations.
 
