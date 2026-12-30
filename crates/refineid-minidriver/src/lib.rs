@@ -143,9 +143,7 @@ use refineid_card_ops::document::{
 #[cfg(windows)]
 use refineid_cms::x509::{EcCurve, OwnedCert};
 #[cfg(windows)]
-use refineid_pace::{Can, OpenedByCan, PaceError, PaceSession, read_card_access, run_pace};
-#[cfg(windows)]
-use refineid_pkcs15::{ChipSerial, Pkcs15Ops, render_chip_serial};
+use refineid_pkcs15::ChipSerial;
 #[cfg(windows)]
 use refineid_sign::commands::DecipherAlgRef;
 #[cfg(windows)]
@@ -154,8 +152,6 @@ use refineid_sign::dispatch::SigningKeyProfile;
 use refineid_sign::{
     KeyRef, QualifiedUnlockError, RSA_3072_MODULUS_BYTES, RsaCryptogram, SignOps, SignScheme,
 };
-#[cfg(windows)]
-use refineid_windows_credential_store::{read_can, read_can_for_serial};
 #[cfg(windows)]
 use transport::{
     CardSessionSlot, CardSessionTransport, QualifiedOpenFailure, SCARD_ATTR_CURRENT_PROTOCOL_TYPE,
@@ -356,7 +352,10 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
         refineid_dev_errors::report!(CardModule, "CardAcquireContext failed", "ATR too long");
         return SCARD_E_INVALID_PARAMETER;
     }
-    let atr = unsafe { core::slice::from_raw_parts(cd.pbAtr, atr_len) }.to_vec();
+    let Ok(atr) = refineid_atr::Atr::new(unsafe { core::slice::from_raw_parts(cd.pbAtr, atr_len) })
+    else {
+        return SCARD_E_INVALID_PARAMETER;
+    };
 
     let mut proto_buf = [0_u8; size_of::<u32>()];
     let Some(mut proto_len) = try_dword_len(proto_buf.len()) else {
@@ -380,6 +379,7 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
     let (transport, mut card) = {
         let mut raw_transport = WinScardTransport {
             h_card: cd.hScard,
+            context: cd.hSCardCtx,
             atr,
             protocol,
         };
@@ -393,74 +393,35 @@ unsafe fn card_acquire_context_inner(pCardData: *mut CARD_DATA, _dwFlags: DWORD)
         };
 
         refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Primary);
-        let arrival = raw_transport.reader_state(cd.hSCardCtx).ok();
-        let (mut transport, authentication) =
-            match LocalAuthentication::read(&mut raw_transport, AuthenticationFile::Primary) {
-                Ok(cert) => (CardSessionTransport::plain(raw_transport), cert),
+        let (mut transport, arrival) = if let transport::ContactStartup::Citizen(profile) = startup
+        {
+            match CardSessionTransport::protected(
+                raw_transport,
+                transport::NfcAccess::Initial(profile),
+            ) {
+                Ok(protected) => (protected, None),
+                Err(status) => return status,
+            }
+        } else {
+            let arrival = raw_transport.reader_state(cd.hSCardCtx).ok();
+            (CardSessionTransport::plain(raw_transport), arrival)
+        };
+        let authentication =
+            match LocalAuthentication::read(&mut transport, AuthenticationFile::Primary) {
+                Ok(cert) => cert,
                 Err(
-                    AuthenticationReadError::Interrupted
-                    | AuthenticationReadError::File(
+                    AuthenticationReadError::File(
                         refineid_pkcs15::Pkcs15Error::Transport(_)
                         | refineid_pkcs15::Pkcs15Error::Outcome(_),
-                    ),
+                    )
+                    | AuthenticationReadError::Interrupted,
                 ) => return SCARD_F_INTERNAL_ERROR,
                 Err(AuthenticationReadError::File(_))
                     if matches!(startup, transport::ContactStartup::CosmoX) =>
                 {
                     return SCARD_E_COMM_DATA_LOST;
                 }
-                Err(AuthenticationReadError::File(_)) => {
-                    let can = match read_can(&raw_transport.atr) {
-                        Ok(Some(can)) => can,
-                        Ok(None) => {
-                            refineid_dev_errors::report!(
-                                CardModule,
-                                "CardAcquireContext failed",
-                                "the certificate is sealed and no card access number is saved"
-                            );
-                            return SCARD_F_INTERNAL_ERROR;
-                        }
-                        Err(error) => {
-                            refineid_dev_errors::report!(
-                                CardModule,
-                                "card access number not read",
-                                error
-                            );
-                            return SCARD_F_INTERNAL_ERROR;
-                        }
-                    };
-                    let pace_session = match open_minidriver_pace(&mut raw_transport, &can) {
-                        Ok(session) => session,
-                        Err(error) => {
-                            refineid_dev_errors::report!(
-                                CardModule,
-                                "contactless PACE failed",
-                                error
-                            );
-                            return SCARD_F_INTERNAL_ERROR;
-                        }
-                    };
-                    let mut protected =
-                        CardSessionTransport::protected(raw_transport, pace_session);
-                    if protected.select_pkcs15_application().is_ok()
-                        && let Ok(token) = protected.read_token_info()
-                        && let Some(serial_hex) = token.serial_number_hex().cloned()
-                    {
-                        let serial = render_chip_serial(serial_hex);
-                        protected.set_chip_serial(serial);
-                    }
-                    let Ok(cert) =
-                        LocalAuthentication::read(&mut protected, AuthenticationFile::Primary)
-                    else {
-                        refineid_dev_errors::report!(
-                            CardModule,
-                            "authentication certificate not read",
-                            "local document or readiness probe failed"
-                        );
-                        return SCARD_F_INTERNAL_ERROR;
-                    };
-                    (protected, cert)
-                }
+                Err(AuthenticationReadError::File(_)) => return SCARD_F_INTERNAL_ERROR,
             };
         refineid_dev_errors::insertion::mark(refineid_dev_errors::insertion::Stage::Model);
         let insertion = match (&transport, arrival) {
@@ -847,27 +808,11 @@ fn lock_session(session: &Mutex<CardSessionSlot>) -> MutexGuard<'_, CardSessionS
 #[cfg(windows)]
 const INVALID_SCARD_HANDLE: SCARDHANDLE = 0;
 
-/// Select the Master File, read `EF.CardAccess`, and establish a PACE session
-/// using the stored Card Access Number.
-#[cfg(windows)]
-fn open_minidriver_pace<K>(
-    raw: &mut WinScardTransport,
-    can: &Can<K>,
-) -> Result<PaceSession<OpenedByCan>, PaceError<transport::TransportError>>
-where
-    Can<K>: refineid_pace::PacePassword<OpenedBy = OpenedByCan>,
-{
-    let _master_file_selection = raw.select_mf();
-    let card_access = read_card_access(raw)?;
-    run_pace(raw, &card_access, can)
-}
-
-/// The Base CSP may reconnect and hand a different `SCARDHANDLE`
-/// between entry points. Refresh the transport handle from the live
-/// `CARD_DATA` and drop in-process PIN state (including any sealed
-/// `QualifiedSignSession`) on change -- a new handle means the card's
-/// security state was reset, so any prior PIN verification no longer
-/// holds card-side (legacy parity).
+/// A PC/SC handle identifies a connection, not a protected session.
+/// Even when it stays open, another client can select the card between
+/// transactions and invalidate secure messaging. Reopen an idle NFC
+/// channel under the transaction before processing any credential.
+/// A sealed one-use signing session must instead succeed as is or fail.
 #[cfg(windows)]
 fn sync_transport_handle(
     slot: &mut CardSessionSlot,
@@ -879,7 +824,9 @@ fn sync_transport_handle(
         slot.invalidate_handle();
         return Err(SCARD_E_INVALID_HANDLE);
     }
-    if slot.h_card() == live_h_card {
+    if slot.h_card() == live_h_card
+        && !matches!(slot, CardSessionSlot::Idle(tx) if tx.is_protected())
+    {
         return Ok(false);
     }
 
@@ -887,44 +834,10 @@ fn sync_transport_handle(
     let tx = slot.disarm_qualified()?;
 
     if tx.is_protected() {
-        let serial_lookup = match tx.chip_serial() {
-            Some(serial) => match read_can_for_serial(serial.as_str().as_bytes()) {
-                Ok(found) => found,
-                Err(error) => {
-                    refineid_dev_errors::report!(
-                        CardModule,
-                        "card access number not read by serial",
-                        error
-                    );
-                    return Err(SCARD_F_INTERNAL_ERROR);
-                }
-            },
-            None => None,
-        };
-        let can = if let Some(can) = serial_lookup {
-            can
-        } else {
-            match read_can(tx.atr_bytes()) {
-                Ok(Some(can)) => can,
-                Ok(None) => {
-                    refineid_dev_errors::report!(
-                        CardModule,
-                        "card handle refresh failed",
-                        "no card access number is saved"
-                    );
-                    return Err(SCARD_F_INTERNAL_ERROR);
-                }
-                Err(error) => {
-                    refineid_dev_errors::report!(CardModule, "card access number not read", error);
-                    return Err(SCARD_F_INTERNAL_ERROR);
-                }
-            }
-        };
-        tx.refresh_protected(live_h_card, |raw| open_minidriver_pace(raw, &can))
-            .map_err(|error| {
-                refineid_dev_errors::report!(CardModule, "contactless PACE failed", error);
-                SCARD_F_INTERNAL_ERROR
-            })?;
+        if let Err(status) = tx.refresh_protected(live_h_card) {
+            *slot = CardSessionSlot::Retired;
+            return Err(status);
+        }
     } else {
         tx.set_plain_h_card(live_h_card);
     }
@@ -1700,10 +1613,10 @@ fn verify_card_pin(
 ) -> (DWORD, Option<DWORD>) {
     let live_h_card = cd.hScard;
     let mut session = lock_session(&ctx.session);
-    // Any new explicit PIN operation invalidates previous positive state and
-    // disarms any previously armed qualified session before fallible steps.
+    // Retire prior authentication even if beginning the transaction or
+    // reopening PACE fails. A new explicit PIN replaces the old one.
     let _ = session.disarm_qualified();
-    reset_card_state(&mut ctx.pin1_authenticated);
+    clear_pin_state(&mut ctx.pin1_authenticated);
     let pcsc_tx = match prepare_local_transaction(
         &mut session,
         &mut ctx.pin1_authenticated,
@@ -1713,8 +1626,8 @@ fn verify_card_pin(
         Ok(guard) => guard,
         Err(error) => return (error, None),
     };
-    // Clear the shared positive cache and capture its generation INSIDE the
-    // PC/SC transaction so the generation covers the entire card sequence.
+    // Another context could verify while this call waited for the card.
+    // Invalidate that result and capture the generation under the transaction.
     let pin1_generation = match with_pin_safety(|cache| {
         cache.clear_positive();
         cache.generation()
@@ -3951,7 +3864,8 @@ mod tests {
         fn test_ctx(pin1_authenticated: bool) -> Ctx {
             let transport = WinScardTransport {
                 h_card: Default::default(),
-                atr: Vec::new(),
+                context: Default::default(),
+                atr: refineid_atr::Atr::new(refineid_atr::MINIMAL_DIRECT_ATR).expect("ATR"),
                 protocol: ScardProtocol::T1,
             };
             Ctx {

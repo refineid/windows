@@ -6,18 +6,15 @@ namespace RefineID;
 using System.Globalization;
 using System.IO;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Windows.Graphics;
 
 // The selected card or scanner must remain available for the life of the view.
 internal sealed partial class TravelWindow : Window
 {
-    private static readonly SizeInt32 ExpandedSize = new(420, 554);
     private const double DetailVerticalMargin = 6;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -78,52 +75,15 @@ internal sealed partial class TravelWindow : Window
         this.window.Closed += this.OnWindowClosed;
         this.Activated += this.OnActivation;
         this.Surface.Loaded += this.Open;
-        this.Place(expanded: this.source is PhoneTravelSource);
+        CardWindowLayout.Place(
+            this,
+            this.window,
+            this.Surface,
+            expanded: this.source is PhoneTravelSource
+        );
         this.CanPrompt.Visibility = Visibility.Collapsed;
         this.Activate();
         return this.closed.Task;
-    }
-
-    private void Place(bool expanded)
-    {
-        var parent = this.window.AppWindow;
-        var area = DisplayArea.GetFromWindowId(parent.Id, DisplayAreaFallback.Nearest).WorkArea;
-        double scale = this.window.Content.XamlRoot.RasterizationScale;
-        static int Centered(int origin, int extent, int length)
-        {
-            const int OpposingMargins = 2;
-            return origin + (extent - length) / OpposingMargins;
-        }
-
-        int width = Math.Min(area.Width, (int)Math.Ceiling(ExpandedSize.Width * scale));
-        int height = Math.Min(
-            area.Height,
-            expanded
-                ? (int)Math.Ceiling(ExpandedSize.Height * scale)
-                : this.PromptHeight(width, scale)
-        );
-        int x = Math.Clamp(
-            Centered(parent.Position.X, parent.Size.Width, width),
-            area.X,
-            area.X + area.Width - width
-        );
-        int y = Math.Clamp(
-            Centered(parent.Position.Y, parent.Size.Height, height),
-            area.Y,
-            area.Y + area.Height - height
-        );
-        this.AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
-    }
-
-    private int PromptHeight(int width, double scale)
-    {
-        var outer = this.AppWindow.Size;
-        var client = this.AppWindow.ClientSize;
-        double available = Math.Max(0, width - (outer.Width - client.Width)) / scale;
-        this.Surface.Measure(new Windows.Foundation.Size(available, double.PositiveInfinity));
-        return (int)Math.Ceiling(this.Surface.DesiredSize.Height * scale)
-            + outer.Height
-            - client.Height;
     }
 
     private async void Open(object sender, RoutedEventArgs args)
@@ -356,7 +316,7 @@ internal sealed partial class TravelWindow : Window
     {
         if (this.source is LocalTravelSource)
         {
-            this.Place(expanded: true);
+            CardWindowLayout.Place(this, this.window, this.Surface, expanded: true);
         }
         this.details = value;
         this.Holder.Text = value.Heading;

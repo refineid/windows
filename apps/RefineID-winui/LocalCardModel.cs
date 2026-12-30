@@ -109,6 +109,9 @@ internal sealed class CardPageNavigation
 /// <summary>Snapshot of a local card returned by card-manager inspection.</summary>
 internal sealed class LocalCardSnapshot
 {
+    [JsonPropertyName("saved_can")]
+    public bool SavedCan { get; init; }
+
     [JsonPropertyName("travel_events")]
     public uint? TravelEvents { get; init; }
 
@@ -341,6 +344,7 @@ internal sealed class MutationResult
 
 /// <summary>Reflection-free serialization metadata for the Local Card boundary.</summary>
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = false)]
+[JsonSerializable(typeof(NativeEnvelope<bool>))]
 [JsonSerializable(typeof(NativeEnvelope<ReaderList>))]
 [JsonSerializable(typeof(NativeEnvelope<LocalCardSnapshot>))]
 [JsonSerializable(typeof(NativeEnvelope<LocalCardSupport>))]

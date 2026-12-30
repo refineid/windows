@@ -10,7 +10,7 @@
 //! Process). These registrations are the package's product; the Device
 //! Manager names in [`crate::inf`] are derived from them.
 
-use refineid_atr::fineid::FineidCardModel;
+use refineid_atr::fineid::{CitizenNfc, FineidCardModel};
 
 /// Where Windows keeps per-card Smart Card Crypto Provider registrations.
 pub const CALAIS: &str = r"SOFTWARE\Microsoft\Cryptography\Calais\SmartCards";
@@ -101,9 +101,8 @@ pub struct CardRegistration {
     pub atr: &'static [u8],
     /// Which answer-to-reset bytes must match. A zero byte is a wildcard.
     pub mask: &'static [u8],
-    /// The card model whose field-observed answers to reset this
-    /// registration binds, or `None` when no reader presents the card
-    /// today.
+    /// Contact profiles supply the INF device name. NFC shares the same
+    /// historical bytes and device ID, so only needs a Calais binding.
     pub model: Option<FineidCardModel>,
 }
 
@@ -128,6 +127,12 @@ const COSMO_X_CONTACT: &[u8] = &[
     0x3B, 0xDD, 0x96, 0x00, 0x80, 0x31, 0xFE, 0x45, 0x00, 0x31, 0xB8, 0x64, 0x04, 0x29, 0xEC, 0xC1,
     0x73, 0x94, 0x01, 0x80, 0x83, 0x49,
 ];
+
+// The PC/SC proximity interface changes the envelope and adds a
+// checksum. Register exactly the known variants, including TCK.
+const GEMALTO: &[u8] = &CitizenNfc::Gemalto.pcsc_atr();
+const THALES_FIRST: &[u8] = &CitizenNfc::ThalesRev1.pcsc_atr();
+const THALES_SECOND: &[u8] = &CitizenNfc::ThalesRev2.pcsc_atr();
 
 /// FINEID S4-1 v3.1 answers to reset identically on every card, so the
 /// mask requires all twenty bytes. The v4.0 family carries card-specific
@@ -159,6 +164,24 @@ pub const CARDS: &[CardRegistration] = &[
         atr: COSMO_X_CONTACT,
         mask: &[u8::MAX; COSMO_X_CONTACT.len()],
         model: Some(FineidCardModel::IdemiaCosmoX),
+    },
+    CardRegistration {
+        name: "FINEID-S4-1-v3.1-NFC",
+        atr: GEMALTO,
+        mask: &[u8::MAX; GEMALTO.len()],
+        model: None,
+    },
+    CardRegistration {
+        name: "FINEID-S4-1-v4.0-NFC-r1",
+        atr: THALES_FIRST,
+        mask: &[u8::MAX; THALES_FIRST.len()],
+        model: None,
+    },
+    CardRegistration {
+        name: "FINEID-S4-1-v4.0-NFC-r2",
+        atr: THALES_SECOND,
+        mask: &[u8::MAX; THALES_SECOND.len()],
+        model: None,
     },
 ];
 
@@ -219,6 +242,21 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_known_citizen_pads_bind_and_each_has_one_exact_registration() {
+        for profile in super::CitizenNfc::ALL {
+            let wire = profile.pcsc_atr();
+            let mut matching = CARDS.iter().filter(|card| card.binds(&wire));
+            let registration = matching.next().expect("registered citizen NFC interface");
+            assert!(registration.model.is_none());
+            assert!(registration.mask.iter().all(|&b| b == u8::MAX));
+            assert!(matching.next().is_none());
+        }
+        for atr in super::FineidCardModel::FinnishPassport.contactless_atrs() {
+            assert!(CARDS.iter().all(|card| !card.binds(&atr.to_wire_bytes())));
         }
     }
 

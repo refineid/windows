@@ -124,6 +124,25 @@ internal sealed partial class MainWindow : Window
         }
     }
 
+    private void SettingsOpening(object sender, object args)
+    {
+        this.ForgetCan.Tag = (this.RootFrame.Content as MainPage)?.EnrolledCard;
+        this.ForgetCan.Visibility = this.ForgetCan.Tag is null
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private void SettingsClosed(object sender, object args) => this.ForgetCan.Tag = null;
+
+    private async void ForgetCan_Click(object sender, RoutedEventArgs args)
+    {
+        if (this.RootFrame.Content is MainPage page && this.ForgetCan.Tag is LocalCardSnapshot card)
+        {
+            this.SettingsFlyout.Hide();
+            await page.ForgetCanAsync(card).ConfigureAwait(true);
+        }
+    }
+
     internal bool MonitorsSession { get; }
     internal event Action? SessionChanged;
 

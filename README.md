@@ -60,24 +60,27 @@ boundary is documented below.
 
 ### Contactless NFC status
 
-The browser and Windows KSP acceptance tests above currently use the contact
-interface. The repository now contains an experimental end-to-end contactless
-path:
+For a supported Finnish citizen card, put the card on the NFC pad and
+choose **Enter card CAN**. **Save CAN in Windows** checks the printed
+number on the card before saving it in your Windows Credential Manager.
+With the enrolled card on the pad, open Settings and choose **Forget
+this card's CAN** to remove its two local entries. The initial lookup
+uses the exact proximity profile. A replacement handle requires the
+protected chip serial. Enrolling another card of the same model changes
+which card can open automatically. No PIN, PUK or document image is
+saved by this feature.
 
-- the PIN page proves the printed six-digit CAN with the Apple-reference
-  `SELECT MF`, PACE, and protected PKCS #15 sequence before saving it;
-- only the CAN is stored in the current Windows user's Credential Manager,
-  keyed by the complete PC/SC contactless ATR; no PIN or PUK is stored;
-- the minidriver retrieves that CAN before certificate discovery and opens a
-  fresh PACE secure-messaging session whenever Windows replaces the PC/SC
-  handle; and
-- the development installer can register the exact observed contactless ATR
-  with an all-bytes mask.
+An upgrade keeps existing personal card credentials from the experimental
+Windows minidriver. To remove an older entry without presenting the card,
+open **Credential Manager → Windows Credentials** and remove the relevant
+RefineID generic credentials (`RefineID_NFC_SERIAL_` and `RefineID_NFC_ATR_`).
+The profile entry is shared by cards of the same model.
 
-The FINEID S4-1 v4.0 PACE and protected-read sequence has passed separately with
-an ACS ACR1581 PICC reader. The new Windows Credential Manager-to-minidriver
-handoff still needs real-reader acceptance before contactless browser use can be
-called supported. Contact mode remains the supported path meanwhile.
+On an ACS ACR1581, PICC is the NFC pad and ICC is the contact slot.
+The internal SAM is not a document reader. The Windows smart card
+provider and watcher use Core's protected read path. Direct Firefox
+PKCS#11 is a separate path. Contactless browser acceptance is still
+in progress. Keep the card on the pad through authentication.
 
 ### PINs
 
@@ -91,7 +94,7 @@ connected, opens the PIN page, a narrow C# UI over the Rust card-service DLL
 - activate a new card while binding every modifying command to the inspected
   reader and card serial: a card that still waits for its activation opens
   the PIN page with the activation section alone as soon as it is seen; and
-- prove and save the printed CAN for the experimental contactless path.
+- verify and save a personal card’s printed CAN for the NFC pad.
 
 PIN, recovery, and activation values cross the FFI as bounded byte arrays, are
 zeroized in the Rust domain types, and never enter the JSON response or event
@@ -355,9 +358,9 @@ powershell -NoProfile -ExecutionPolicy Bypass `
   -AllowUnsigned
 ```
 
-For an experimental contactless install, first read the complete ATR reported
-for the ACR1581 PICC interface with `certutil -scinfo`. Register that exact
-value rather than a family-wide mask:
+The MSI registers the exact citizen NFC profiles supported by Core. For
+the standalone development script only, read the full ATR reported by
+the ACR1581 PICC interface with `certutil -scinfo` and use that value.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `
@@ -367,8 +370,8 @@ powershell -NoProfile -ExecutionPolicy Bypass `
   -AllowUnsigned
 ```
 
-Then open Settings in RefineID once to prove and save the card's printed CAN. The
-CAN argument is deliberately not accepted by the installer or command line.
+Choose **Enter card CAN** in RefineID and confirm **Save CAN in Windows**.
+The installer and command line do not take a CAN.
 
 Validate with a reader and card:
 

@@ -46,6 +46,7 @@ internal sealed partial class CardPage : Page
     private bool polling;
     private bool modalDialogOpen;
     private string? lastInspectedReader;
+    private ReaderList inventory = new();
     private string? declinedAccessNumberReader;
     private string? requestedReader;
     private LocalCardSnapshot? handedOver;
@@ -130,15 +131,12 @@ internal sealed partial class CardPage : Page
         this.polling = true;
         try
         {
-            IReadOnlyList<string> readers = await Task.Run(LocalCardService.PresentReaders)
-                .ConfigureAwait(true);
-            IReadOnlyList<string> shown =
-                this.ReaderComboBox.ItemsSource as IReadOnlyList<string> ?? [];
+            ReaderList observed = await Task.Run(LocalCardService.Inventory).ConfigureAwait(true);
             if (
                 this.isLoaded
                 && !this.busy
                 && !this.modalDialogOpen
-                && !readers.SequenceEqual(shown, StringComparer.Ordinal)
+                && !observed.SameSlots(this.inventory)
             )
             {
                 await this.RefreshReadersAsync(fromPoll: true).ConfigureAwait(true);
@@ -469,8 +467,9 @@ internal sealed partial class CardPage : Page
         await this.RunCardOperationAsync(
                 async () =>
                 {
-                    IReadOnlyList<string> readers = await Task.Run(LocalCardService.PresentReaders)
+                    this.inventory = await Task.Run(LocalCardService.Inventory)
                         .ConfigureAwait(true);
+                    var readers = this.inventory.Readers;
                     if (
                         this.declinedAccessNumberReader is string declined
                         && !readers.Contains(declined, StringComparer.Ordinal)
@@ -1071,9 +1070,9 @@ internal sealed partial class CardPage : Page
         this.modalDialogOpen = true;
         try
         {
-            var dialog = new AccessNumberDialog(reader) { XamlRoot = this.XamlRoot };
-            _ = await dialog.ShowAsync();
-            primed = dialog.Primed;
+            primed = await AccessNumberWindow
+                .ShowAsync(reader, this.inventory.Observations.GetValueOrDefault(reader))
+                .ConfigureAwait(true);
         }
         catch (Exception error)
         {

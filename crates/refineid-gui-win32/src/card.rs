@@ -12,6 +12,11 @@ pub fn list_readers() -> Result<Vec<String>, String> {
         .map_err(|error| format!("{error:?}"))?;
     Ok(names
         .iter()
+        .filter(|name| {
+            !name
+                .to_str()
+                .is_ok_and(refineid_pcsc::ReaderStatus::is_internal_slot)
+        })
         .map(|name| name.to_string_lossy().into_owned())
         .collect())
 }
