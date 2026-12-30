@@ -41,9 +41,12 @@ try {
     }
     & dotnet build "$root/apps/RefineID-winui/RefineID.csproj" -c Release "-p:Platform=$cpu" `
         "-p:RefineIdVersion=$version" -p:WindowsPackageType=None -p:EnableMsixTooling=false `
-        -p:WindowsAppSDKSelfContained=false -p:GenerateAppxPackageOnBuild=false `
+        -p:RefineIdWebEid=true -p:WindowsAppSDKSelfContained=false -p:GenerateAppxPackageOnBuild=false `
         -p:AppxPackageSigningEnabled=false -p:SelfContained=false -o "$desktop\" | Out-Host
     if ($LASTEXITCODE) { throw 'Desktop build failed.' }
+    if ([version](Get-Item -LiteralPath "$desktop/refineid-web-eid.exe").VersionInfo.FileVersion -ne $version) {
+        throw 'Web eID host version does not match the desktop and drivers.'
+    }
     if ($TransferTo) {
         New-DevTransfer $bundle $ref $version $TransferTo $cpu
         & "$PSScriptRoot/send-dev-build.ps1" -Bundle $bundle -Target $TransferTo

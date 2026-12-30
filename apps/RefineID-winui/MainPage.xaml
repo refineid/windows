@@ -150,15 +150,24 @@
                                     Orientation="Horizontal"
                                     Spacing="4"
                                 >
-                                    <ComboBox
-                                        x:Name="ReaderSelectorBox"
-                                        x:Uid="ReaderSelectorBox"
-                                        MaxWidth="160"
-                                        AutomationProperties.AutomationId="MainReaderComboBox"
-                                        AutomationProperties.Name="Card reader"
-                                        SelectionChanged="ReaderSelectorBox_SelectionChanged"
-                                        Visibility="Collapsed"
-                                    />
+                                    <Grid Width="30" Height="30">
+                                        <Button
+                                            x:Name="ReaderSelectorBox"
+                                            x:Uid="ReaderSelectorBox"
+                                            Padding="0"
+                                            HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch"
+                                            AutomationProperties.AutomationId="MainReaderMenuButton"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Visibility="Collapsed"
+                                        >
+                                            <Button.Flyout>
+                                                <MenuFlyout x:Name="ReaderChoices" />
+                                            </Button.Flyout>
+                                            <FontIcon FontSize="14" Glyph="&#xE70D;" />
+                                        </Button>
+                                    </Grid>
                                     <Button
                                         x:Name="ForgetIdentityButton"
                                         x:Uid="ForgetIdentityButton"

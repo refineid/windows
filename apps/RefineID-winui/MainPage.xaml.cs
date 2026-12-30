@@ -84,7 +84,6 @@ internal sealed partial class MainPage : Page
     private string? selectedReader;
     private bool started;
     private bool isLoaded;
-    private bool updatingReaders;
     private bool updatingFormat;
     private bool documentBusy;
     private bool modalDialogOpen;
@@ -310,17 +309,14 @@ internal sealed partial class MainPage : Page
         "CA1031:Do not catch general exception types",
         Justification = "An exception leaving an async void selection handler terminates the process; errors are surfaced in the status bar."
     )]
-    private async void ReaderSelectorBox_SelectionChanged(
-        object sender,
-        SelectionChangedEventArgs args
-    )
+    private async void SelectReader_Click(object sender, RoutedEventArgs args)
     {
-        if (this.updatingReaders || this.documentBusy)
-        {
-            return;
-        }
-
-        if (this.ReaderSelectorBox.SelectedItem is string reader)
+        if (
+            !this.documentBusy
+            && sender is RadioMenuFlyoutItem { Text: string reader }
+            && this.inventory.Readers.Contains(reader, StringComparer.Ordinal)
+            && !string.Equals(reader, this.selectedReader, StringComparison.Ordinal)
+        )
         {
             this.selectedReader = reader;
             this.inspectionGeneration++;
@@ -1079,17 +1075,31 @@ internal sealed partial class MainPage : Page
 
     private void UpdateReaderSelector(IReadOnlyList<string> readers, string? activeReader = null)
     {
-        this.updatingReaders = true;
-        try
+        if (this.ReaderChoices.IsOpen)
         {
-            this.ReaderSelectorBox.ItemsSource = readers;
-            this.ReaderSelectorBox.SelectedItem = activeReader;
-            this.ReaderSelectorBox.Visibility =
-                readers.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            this.ReaderChoices.Hide();
         }
-        finally
+        this.ReaderChoices.Items.Clear();
+        this.ReaderSelectorBox.Visibility =
+            readers.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (readers.Count <= 1)
         {
-            this.updatingReaders = false;
+            return;
+        }
+
+        ToolTipService.SetToolTip(
+            this.ReaderSelectorBox,
+            AutomationProperties.GetName(this.ReaderSelectorBox)
+        );
+        foreach (var reader in readers)
+        {
+            var choice = new RadioMenuFlyoutItem
+            {
+                Text = reader,
+                IsChecked = string.Equals(reader, activeReader, StringComparison.Ordinal),
+            };
+            choice.Click += this.SelectReader_Click;
+            this.ReaderChoices.Items.Add(choice);
         }
     }
 

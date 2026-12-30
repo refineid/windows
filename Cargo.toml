@@ -16,6 +16,7 @@ members = [
     "crates/refineid-rapp-ffi",
     "crates/refineid-settings-ffi",
     "crates/refineid-stamp",
+    "crates/refineid-web-eid",
     "crates/refineid-windows-credential-store",
     "crates/refineid-windows-doc-sign",
     "tools/xtask",
@@ -60,6 +61,8 @@ refineid-remote = { path = "core/crates/remote" }
 refineid-scs = { path = "core/crates/scs" }
 refineid-scs-local = { path = "core/crates/scs-local" }
 refineid-sign = { path = "core/crates/sign" }
+refineid-web-eid = { path = "core/crates/web-eid" }
+refineid-web-eid-host = { path = "core/crates/web-eid-host" }
 
 getrandom = "0.4"
 hex = "0.4"

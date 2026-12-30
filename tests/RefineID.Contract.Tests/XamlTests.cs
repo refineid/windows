@@ -91,6 +91,28 @@ public sealed class XamlTests
     }
 
     [Fact]
+    public void The_reader_menu_has_reserved_space_and_a_localized_name()
+    {
+        var menu = Assert.Single(
+            Elements("MainPage.xaml"),
+            e => e.Attribute(AutomationId)?.Value == "MainReaderMenuButton"
+        );
+        Assert.Equal("Button", menu.Name.LocalName);
+        Assert.Equal("Collapsed", menu.Attribute("Visibility")?.Value);
+        Assert.Single(menu.Descendants(), e => e.Name.LocalName == "MenuFlyout");
+        var slot = Assert.IsType<XElement>(menu.Parent);
+        Assert.NotNull(slot.Attribute("Width"));
+        Assert.NotNull(slot.Attribute("Height"));
+        Assert.Null(slot.Attribute("Visibility"));
+        foreach (var language in Repository.Languages)
+        {
+            Assert.NotEmpty(
+                Repository.Resources(language)["ReaderSelectorBox.AutomationProperties.Name"]
+            );
+        }
+    }
+
+    [Fact]
     public void The_identity_icon_and_name_share_one_action_without_a_separate_travel_button()
     {
         var elements = Elements("MainPage.xaml").ToList();
