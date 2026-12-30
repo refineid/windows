@@ -12,7 +12,7 @@ public sealed class TravelTests
         "document_type":"TD3","issuing_country":"UTO","document_number":"SAMPLE"
         """;
     private const string Holder = """
-        ,"surname":"SAMPLE","sex":"X","nationality":"UTO","date_of_birth":"2000-02-29","date_of_expiry":"2032-01-02","signature_available":true
+        ,"surname":"SAMPLE","sex":"X","nationality":"UTO","date_of_expiry":"2032-01-02","signature_available":true
         """;
 
     private static TravelDisclosure Read(string fields) =>
@@ -80,9 +80,8 @@ public sealed class TravelTests
         var details = Read(key + Holder);
         Assert.Equal(kind, details.Kind.ToString());
         Assert.Equal(TravelSex.Unspecified, details.Sex);
-        Assert.Equal(new DateOnly(2000, 2, 29), details.Birth);
+        Assert.Equal(new DateOnly(2032, 1, 2), details.Expiry);
         Assert.Null(details.GivenNames);
-        Assert.Null(details.PersonalNumber);
         var other = Read(key.Replace("SAMPLE", "OTHER", StringComparison.Ordinal));
         var issuer = Read(key.Replace("UTO", "FIN", StringComparison.Ordinal));
         var type = Read(
@@ -132,7 +131,7 @@ public sealed class TravelTests
     [Theory]
     [InlineData("signature_available", "missing")]
     [InlineData("TD3", "TD2")]
-    [InlineData("2000-02-29", "1999-02-29")]
+    [InlineData("2032-01-02", "2031-02-29")]
     [InlineData("surname", "missing")]
     [InlineData("sex", "missing")]
     [InlineData("issuing_country", "missing")]

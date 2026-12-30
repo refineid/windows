@@ -70,14 +70,8 @@ internal sealed class TravelDisclosure : IJsonOnDeserialized
     [JsonPropertyName("given_names")]
     public string? GivenNames { get; init; }
 
-    [JsonPropertyName("date_of_birth")]
-    public DateOnly? Birth { get; init; }
-
     [JsonPropertyName("sex")]
     public string? SexCode { get; init; }
-
-    [JsonPropertyName("personal_number")]
-    public string? PersonalNumber { get; init; }
 
     [JsonPropertyName("nationality")]
     public string? Nationality { get; init; }
@@ -111,14 +105,11 @@ internal sealed class TravelDisclosure : IJsonOnDeserialized
         if (
             string.IsNullOrEmpty(this.Issuer)
             || string.IsNullOrEmpty(this.Number)
-            || this.HasDetails != (this.Birth is not null)
             || this.HasDetails != (this.Sex is not null)
             || this.HasDetails != (this.Nationality is not null)
             || this.HasDetails != (this.Expiry is not null)
             || this.HasDetails != this.SignatureAvailable.HasValue
-            || (
-                !this.HasDetails && (this.GivenNames is not null || this.PersonalNumber is not null)
-            )
+            || (!this.HasDetails && this.GivenNames is not null)
         )
         {
             throw new JsonException();

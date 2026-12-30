@@ -48,6 +48,8 @@ impl Part {
         const DOCUMENT: u16 =
             Field::DOCUMENT_TYPE | Field::ISSUING_COUNTRY | Field::DOCUMENT_NUMBER;
         let fields = match self {
+            // RAPP includes signature availability only with DETAILS. Keep the
+            // birth date and personal number out of the WinUI projection.
             Self::Details => Field::DETAILS,
             Self::Portrait => DOCUMENT | Field::PORTRAIT,
             Self::Signature => DOCUMENT | Field::SIGNATURE,
@@ -261,9 +263,7 @@ struct Disclosure<'a> {
     document_number: Option<&'a str>,
     surname: Option<&'a str>,
     given_names: Option<&'a str>,
-    date_of_birth: Option<&'a str>,
     sex: Option<&'a str>,
-    personal_number: Option<&'a str>,
     nationality: Option<&'a str>,
     date_of_expiry: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -272,21 +272,23 @@ struct Disclosure<'a> {
 
 impl Serialize for Reply {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let fields = self.0.fields();
+        Disclosure::from(self.0.fields()).serialize(serializer)
+    }
+}
+
+impl<'a> From<&'a refineid_rapp::RappTravelDocument> for Disclosure<'a> {
+    fn from(fields: &'a refineid_rapp::RappTravelDocument) -> Self {
         Disclosure {
             document_type: fields.document_type.as_deref(),
             issuing_country: fields.issuing_country.as_deref(),
             document_number: fields.document_number.as_deref(),
             surname: fields.surname.as_deref(),
             given_names: fields.given_names.as_deref(),
-            date_of_birth: fields.date_of_birth.as_deref(),
             sex: fields.sex.as_deref(),
-            personal_number: fields.personal_number.as_deref(),
             nationality: fields.nationality.as_deref(),
             date_of_expiry: fields.date_of_expiry.as_deref(),
             signature_available: fields.signature_available,
         }
-        .serialize(serializer)
     }
 }
 
@@ -374,6 +376,22 @@ pub unsafe extern "C" fn refineid_rapp_read_travel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn winui_omits_personal_identifiers_and_keeps_signature_availability() {
+        for available in [false, true] {
+            let fields = refineid_rapp::RappTravelDocument {
+                date_of_birth: Some("2000-02-29".into()),
+                personal_number: Some("SAMPLE".into()),
+                signature_available: Some(available),
+                ..Default::default()
+            };
+            let json = serde_json::to_value(Disclosure::from(&fields)).expect("projection");
+            assert!(json.get("date_of_birth").is_none());
+            assert!(json.get("personal_number").is_none());
+            assert_eq!(json["signature_available"], available);
+        }
+    }
+
     #[test]
     fn each_tap_requests_only_its_fields_and_the_shared_document_key() {
         let details = Part::Details.request(None).expect("details");

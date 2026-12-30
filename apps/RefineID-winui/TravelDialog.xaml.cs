@@ -243,7 +243,6 @@ internal sealed partial class TravelDialog : ContentDialog
         this.Media.Visibility = Visibility.Visible;
         this.AddField("TravelSurname", value.Surname);
         this.AddField("TravelGivenNames", value.GivenNames);
-        this.AddField("TravelBirth", value.Birth?.ToString("D", CultureInfo.CurrentCulture));
         this.AddField(
             "TravelSex",
             Strings.Get(
@@ -255,7 +254,6 @@ internal sealed partial class TravelDialog : ContentDialog
                 }
             )
         );
-        this.AddField("TravelPersonalNumber", value.PersonalNumber);
         if (value.Nationality == value.Issuer)
         {
             this.AddField("TravelNationalityIssuer", value.Issuer);

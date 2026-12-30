@@ -222,9 +222,6 @@
   <data name="TravelSurname" xml:space="preserve">
     <value>Perekonnanimi</value>
   </data>
-  <data name="TravelBirth" xml:space="preserve">
-    <value>Sünniaeg</value>
-  </data>
   <data name="TravelSex" xml:space="preserve">
     <value>Sugu</value>
   </data>
@@ -236,9 +233,6 @@
   </data>
   <data name="TravelUnspecified" xml:space="preserve">
     <value>Määramata</value>
-  </data>
-  <data name="TravelPersonalNumber" xml:space="preserve">
-    <value>Isikukood</value>
   </data>
   <data name="TravelNationality" xml:space="preserve">
     <value>Kodakondsus</value>

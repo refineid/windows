@@ -222,9 +222,6 @@
   <data name="TravelSurname" xml:space="preserve">
     <value>Efternamn</value>
   </data>
-  <data name="TravelBirth" xml:space="preserve">
-    <value>Födelsedatum</value>
-  </data>
   <data name="TravelSex" xml:space="preserve">
     <value>Kön</value>
   </data>
@@ -236,9 +233,6 @@
   </data>
   <data name="TravelUnspecified" xml:space="preserve">
     <value>Ej angivet</value>
-  </data>
-  <data name="TravelPersonalNumber" xml:space="preserve">
-    <value>Personbeteckning</value>
   </data>
   <data name="TravelNationality" xml:space="preserve">
     <value>Medborgarskap</value>

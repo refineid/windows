@@ -222,9 +222,6 @@
   <data name="TravelSurname" xml:space="preserve">
     <value>Surname</value>
   </data>
-  <data name="TravelBirth" xml:space="preserve">
-    <value>Date of birth</value>
-  </data>
   <data name="TravelSex" xml:space="preserve">
     <value>Sex</value>
   </data>
@@ -236,9 +233,6 @@
   </data>
   <data name="TravelUnspecified" xml:space="preserve">
     <value>Unspecified</value>
-  </data>
-  <data name="TravelPersonalNumber" xml:space="preserve">
-    <value>Personal number</value>
   </data>
   <data name="TravelNationality" xml:space="preserve">
     <value>Nationality</value>
