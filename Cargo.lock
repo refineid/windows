@@ -937,6 +937,7 @@ dependencies = [
  "curve25519-dalek",
  "getrandom",
  "hmac",
+ "refineid-web-eid",
  "sha2",
  "snow",
  "subtle",
@@ -1104,6 +1105,13 @@ dependencies = [
 [[package]]
 name = "refineid-stamp"
 version = "26.12.30"
+
+[[package]]
+name = "refineid-web-eid"
+version = "26.12.30"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "refineid-windows-credential-store"
