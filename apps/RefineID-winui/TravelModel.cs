@@ -114,6 +114,23 @@ internal sealed partial class TravelDisclosure : IJsonOnDeserialized
     [GeneratedRegex(@"\p{L}[\p{L}\p{M}]*")]
     private static partial Regex NameWord();
 
+    // Android export order is surname first. Never include a document number.
+    internal string ExportName(TravelPart part)
+    {
+        string kind = part switch
+        {
+            TravelPart.Portrait => "Portrait",
+            TravelPart.Signature => "Signature",
+            _ => throw new ArgumentOutOfRangeException(nameof(part)),
+        };
+        var name = $"{this.Surname} {this.GivenNames}".Trim();
+        if (name.Length == 0 || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
+        {
+            name = "RefineID";
+        }
+        return $"{name} - {kind}.png";
+    }
+
     internal string Heading =>
         NameWord()
             .Replace(

@@ -35,6 +35,9 @@ internal sealed class DocumentSignReport
 /// <summary>Reader list result from settings FFI.</summary>
 internal sealed class ReaderList
 {
+    [JsonPropertyName("suggest_remote_reader")]
+    public bool SuggestRemoteReader { get; init; }
+
     [JsonPropertyName("readers")]
     public IReadOnlyList<string> Readers { get; init; } = [];
 }

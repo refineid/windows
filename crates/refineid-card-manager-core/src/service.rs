@@ -9,10 +9,20 @@ use crate::card_pin::{
     UnblockPinOptions, UnblockPinReport,
 };
 use refineid_atr::{Atr, Convention, TdByte};
+pub use refineid_card_ops::inspect::ReaderInventory;
 pub use refineid_card_ops::inspect::{CardSnapshot, ContactlessSnapshot};
 use refineid_card_ops::{ChipSerial, document::DocumentRegistry, inspect as cards, pin};
 use refineid_pace::Can;
-pub use refineid_pcsc::ReaderFilter;
+pub use refineid_pcsc::{ReaderFilter, ReaderInfo};
+
+/// Take one inventory before filtering out empty slots.
+///
+/// # Errors
+/// Returns inventory failures from PC/SC.
+pub fn local_slots() -> Result<Vec<ReaderInfo>, PcscError> {
+    use refineid_pcsc::ReaderBackend as _;
+    PcscBackend.enumerate()
+}
 use refineid_pcsc::{PcscBackend, PcscError, ReaderId, ReaderPickError};
 
 /// Return the current card readers for the picker.

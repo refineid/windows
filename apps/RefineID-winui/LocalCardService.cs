@@ -217,22 +217,24 @@ internal static partial class LocalCardService
     internal static bool CardInAReader() => CardInAReaderNative();
 
     /// <summary>Lists the readers that currently hold a card; empty on failure.</summary>
-    internal static IReadOnlyList<string> PresentReaders()
+    internal static IReadOnlyList<string> PresentReaders() => Inventory().Readers;
+
+    internal static ReaderList Inventory()
     {
         try
         {
             return Invoke(
                 PresentReadersNative,
                 LocalCardJsonContext.Default.NativeEnvelopeReaderList
-            ).Readers;
+            );
         }
         catch (NativeRappException)
         {
-            return [];
+            return new();
         }
         catch (JsonException)
         {
-            return [];
+            return new();
         }
     }
 

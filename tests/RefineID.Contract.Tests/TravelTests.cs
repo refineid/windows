@@ -12,6 +12,20 @@ public sealed class TravelTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void Empty_slot_and_no_reader_remain_distinct_over_the_native_boundary(bool suggest)
+    {
+        string payload = suggest
+            ? """{"readers":[],"suggest_remote_reader":true}"""
+            : """{"readers":[],"suggest_remote_reader":false}""";
+        var result = JsonSerializer.Deserialize<ReaderList>(payload);
+        Assert.NotNull(result);
+        Assert.Empty(result.Readers);
+        Assert.Equal(suggest, result.SuggestRemoteReader);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void Only_a_session_monitored_local_card_can_survive_a_window_switch(bool monitored)
     {
         var local = new LocalTravelSource("Reader", "SAMPLE", 0);
@@ -77,6 +91,24 @@ public sealed class TravelTests
                 RappJsonContext.Default.NativeEnvelopeTravelDisclosure
             )!
             .Data!;
+
+    [Fact]
+    public void Image_export_uses_verified_surname_first_and_omits_document_identifiers()
+    {
+        var document = Read(Document + Holder + ""","given_names":"ÄNNE-LIISA McKay" """);
+        Assert.Equal(
+            "SAMPLE ÄNNE-LIISA McKay - Portrait.png",
+            document.ExportName(TravelPart.Portrait)
+        );
+        Assert.Equal(
+            "SAMPLE ÄNNE-LIISA McKay - Signature.png",
+            document.ExportName(TravelPart.Signature)
+        );
+        Assert.Equal(
+            "SAMPLE - Portrait.png",
+            Read(Document + Holder).ExportName(TravelPart.Portrait)
+        );
+    }
 
     [Fact]
     public void Travel_heading_formats_chip_names_only_for_display()

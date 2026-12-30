@@ -28,6 +28,22 @@ internal sealed class LocalTravelRead : IDisposable
 
 internal static partial class NativeRappService
 {
+    [LibraryImport(Library, EntryPoint = "refineid_local_travel_clear")]
+    internal static partial void ClearLocalTravel();
+
+    [LibraryImport(Library, EntryPoint = "refineid_local_travel_monitor")]
+    internal static partial byte MonitorLocalTravel();
+
+    [LibraryImport(Library, EntryPoint = "refineid_travel_preview")]
+    internal static partial byte Preview(
+        [In, Out] byte[] image,
+        nuint length,
+        nuint width,
+        nuint height,
+        byte part,
+        uint ink
+    );
+
     [LibraryImport(Library, EntryPoint = "refineid_local_travel_current")]
     private static partial byte LocalCurrentNative(byte[] reader, nuint length, uint events);
 

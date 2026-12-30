@@ -101,6 +101,7 @@ struct ApiEnvelope<'a, T> {
 
 #[derive(Serialize)]
 struct ReaderList {
+    suggest_remote_reader: bool,
     readers: Vec<String>,
 }
 
@@ -354,8 +355,14 @@ pub unsafe extern "C" fn refineid_settings_string_free(json: *mut c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn refineid_settings_present_readers() -> *mut c_char {
     reply_json(|| {
-        refineid_windows_credential_store::routing::inventory_result(service::present_readers())
-            .map(|readers| ReaderList { readers })
+        refineid_windows_credential_store::routing::inventory_result(service::local_slots())
+            .map(|slots| {
+                let inventory = service::ReaderInventory::from_slots(slots);
+                ReaderList {
+                    suggest_remote_reader: inventory.suggest_remote_reader(),
+                    readers: inventory.into_occupied(),
+                }
+            })
             .map_err(|error| ApiFailure::new("reader_enumeration_failed", error.to_string()))
     })
 }

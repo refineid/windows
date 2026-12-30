@@ -424,11 +424,16 @@ See the [Windows acceptance checks](doc/windows-release-checks.md#scs).
 Select the name or icon of a Finnish citizen card in a Windows reader.
 Enter the printed CAN in **Travel details** and choose **Read**. The app
 reads the fields, portrait and available handwritten signature in one
-protected session. Copy or save an image from its menu. The view stays
-open when you switch windows or cancel Save As. Close it with **Close**
-or Esc. Removing the card, locking Windows or disconnecting the session
-clears the view. If Windows cannot report session changes, switching
-windows also clears it. The key button opens PIN management.
+protected session. Close the travel window with its title-bar **X** or
+Esc. Reopen it with the same card inserted to see the checked result
+without another CAN prompt. Core keeps the CAN and result in memory
+until card or reader removal, session lock, disconnect or exit. If Windows
+cannot report session changes, closing or leaving the view clears it.
+
+Use either image's menu to copy or save its original pixels as PNG.
+Only the preview adapts the backdrop and ink to the current theme.
+With an empty local reader, the home page prompts for a card. It suggests
+a phone reader only when no local reader is attached.
 
 ## Remote authorization (RAPP)
 

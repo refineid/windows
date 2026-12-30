@@ -210,7 +210,7 @@
   <data name="TravelUseNfc" xml:space="preserve">
     <value>Prova en NFC-läsare.</value>
   </data>
-  <data name="TravelDialog.Title" xml:space="preserve">
+  <data name="TravelTitle" xml:space="preserve">
     <value>Resedokument</value>
   </data>
   <data name="PortraitButton.Content" xml:space="preserve">
@@ -246,8 +246,8 @@
   <data name="TravelSaveFailed" xml:space="preserve">
     <value>Det gick inte att spara bilden.</value>
   </data>
-  <data name="TravelDialog.CloseButtonText" xml:space="preserve">
-    <value>Stäng</value>
+  <data name="InsertCard" xml:space="preserve">
+    <value>Sätt i kortet</value>
   </data>
   <data name="TravelMeter.AutomationProperties.Name" xml:space="preserve">
     <value>Läser resehandling</value>
