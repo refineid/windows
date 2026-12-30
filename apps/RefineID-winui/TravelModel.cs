@@ -9,7 +9,13 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 // A dialog owns exactly one source. A local read cannot use a phone ticket.
-internal abstract class TravelSource;
+internal abstract class TravelSource
+{
+    // RAPP §9.4 limits disclosures to the foreground. A local view can instead
+    // follow the card insertion if Windows reports lock and disconnect events.
+    internal bool CanStayOpenOnDeactivation(bool monitorsSession) =>
+        monitorsSession && this is LocalTravelSource;
+}
 
 internal sealed class PhoneTravelSource(ulong handle, ulong ticket) : TravelSource
 {

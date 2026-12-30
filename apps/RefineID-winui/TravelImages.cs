@@ -97,14 +97,16 @@ internal sealed partial class TravelDialog
             }
             if (saveAs)
             {
-                // Hand only the chosen PNG to the picker, even if it leaves our window active.
-                this.encoding = null;
-                this.Hide();
-                this.Clear();
+                if (!this.KeepOpenOnDeactivation)
+                {
+                    // A foreground-only view hands off just the chosen PNG.
+                    this.encoding = null;
+                    this.Dismiss();
+                }
                 var name = ReferenceEquals(button, this.PortraitButton)
                     ? "Photo.png"
                     : "Signature.png";
-                await this.SaveAsync(png, name).ConfigureAwait(true);
+                await this.SaveAsync(png, name, lifetime.Token).ConfigureAwait(true);
             }
             else
             {
@@ -140,14 +142,7 @@ internal sealed partial class TravelDialog
                         or NotSupportedException
             )
         {
-            if (this.active)
-            {
-                this.ShowMessage(failure);
-            }
-            else
-            {
-                this.exportError(Strings.Get(failure));
-            }
+            this.ReportExportError(failure);
         }
         finally
         {
@@ -180,7 +175,19 @@ internal sealed partial class TravelDialog
         png.Seek(0);
     }
 
-    private async Task SaveAsync(IRandomAccessStream png, string name)
+    private void ReportExportError(string key)
+    {
+        if (this.active)
+        {
+            this.ShowMessage(key);
+        }
+        else
+        {
+            this.exportError(Strings.Get(key));
+        }
+    }
+
+    private async Task SaveAsync(IRandomAccessStream png, string name, CancellationToken token)
     {
         AppPickers.FileSavePicker picker = new(this.window.AppWindow.Id)
         {
@@ -189,8 +196,12 @@ internal sealed partial class TravelDialog
             ShowOverwritePrompt = false,
         };
         picker.FileTypeChoices.Add("PNG", new List<string> { ".png" });
-        var file = await picker.PickSaveFileAsync();
+        var file = await picker.PickSaveFileAsync().AsTask(token).ConfigureAwait(true);
         if (file is null)
+        {
+            return;
+        }
+        if (this.KeepOpenOnDeactivation && !await this.CheckSourceAsync().ConfigureAwait(true))
         {
             return;
         }
@@ -200,15 +211,9 @@ internal sealed partial class TravelDialog
         {
             throw new IOException();
         }
-        if (!await SaveNewAsync(png, file.Path).ConfigureAwait(true))
-        {
-            this.exportError(Strings.Get("FileAlreadyExists"));
-        }
-    }
-
-    private static async Task<bool> SaveNewAsync(IRandomAccessStream png, string path)
-    {
+        string path = file.Path;
         var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(path)!);
+        token.ThrowIfCancellationRequested();
         StorageFile target;
         try
         {
@@ -219,11 +224,22 @@ internal sealed partial class TravelDialog
         }
         catch (Exception error) when ((error is IOException or COMException) && File.Exists(path))
         {
-            return false;
+            this.ReportExportError("FileAlreadyExists");
+            return;
         }
-        using var transaction = await target.OpenTransactedWriteAsync();
-        await RandomAccessStream.CopyAsync(png, transaction.Stream);
+        using var transaction = await target
+            .OpenTransactedWriteAsync()
+            .AsTask(token)
+            .ConfigureAwait(true);
+        await RandomAccessStream
+            .CopyAsync(png, transaction.Stream)
+            .AsTask(token)
+            .ConfigureAwait(true);
+        if (this.KeepOpenOnDeactivation && !await this.CheckSourceAsync().ConfigureAwait(true))
+        {
+            return;
+        }
+        token.ThrowIfCancellationRequested();
         await transaction.CommitAsync();
-        return true;
     }
 }
