@@ -122,6 +122,12 @@
                                     Click="IdentityAction_Click"
                                     Visibility="Collapsed"
                                 >
+                                    <Button.Resources>
+                                        <SolidColorBrush
+                                            x:Key="ButtonBackgroundPointerOver"
+                                            Color="Transparent"
+                                        />
+                                    </Button.Resources>
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
