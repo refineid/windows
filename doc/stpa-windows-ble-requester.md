@@ -274,13 +274,19 @@ counter binds the field to a slot. The operation checks the live profile
 before PACE and the selected chip serial on the same protected channel
 before selecting eMRTD. Only Finnish TD1 data checked against EF.SOD can
 reach the view. This checks data group integrity, not the issuer's trust
-chain. The CAN is neither saved by this action nor sent to a phone.
-Cancellation, removal or a Windows session change discards the result.
-While Windows reports session changes, switching windows keeps the local
-view open. Polling continues and the app checks the insertion again after
-Save As returns. If session notification setup fails, losing focus clears
-the view. Public card inspection never starts PACE for travel. The
-protected transaction ends with a reset to close its secure channel.
+chain. The protected transaction ends with a reset. Core retains the
+completed document and zeroizing CAN in process memory for that insertion.
+An empty lookup cannot replay the credential. The main window monitors
+the slot after the travel window closes. Removal, replacement, Windows
+session change or exit ends custody. A revoked read cannot overwrite its
+successor. Without session notifications the local result is view-scoped
+and losing focus clears it.
+
+Opening the view alone never writes a file or changes the clipboard.
+Only explicit Copy or Save As exports the selected image, without preview
+effects. The app checks the insertion again after the picker returns.
+Public inspection never starts travel PACE. The local cache accepts no
+phone ticket or remote result.
 
 ### Foreground travel document from a phone (W-R-29)
 

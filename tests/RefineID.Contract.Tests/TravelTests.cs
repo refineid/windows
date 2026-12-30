@@ -9,6 +9,36 @@ using Xunit;
 
 public sealed class TravelTests
 {
+    [Fact]
+    public void Same_reader_reinspects_on_power_up_or_reinsertion_only()
+    {
+        static ReaderList Scan(uint events, bool mute) =>
+            new()
+            {
+                Readers = ["contact"],
+                Observations = new() { ["contact"] = new(events, mute) },
+            };
+        var idle = Scan(1, true);
+        Assert.True(idle.SameSlots(Scan(1, true)));
+        Assert.False(idle.SameSlots(Scan(1, false)));
+        Assert.False(idle.SameSlots(Scan(3, true)));
+        Assert.False(idle.SameSlots(new ReaderList()));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Empty_slot_and_no_reader_remain_distinct_over_the_native_boundary(bool suggest)
+    {
+        string payload = suggest
+            ? """{"readers":[],"suggest_remote_reader":true}"""
+            : """{"readers":[],"suggest_remote_reader":false}""";
+        var result = JsonSerializer.Deserialize<ReaderList>(payload);
+        Assert.NotNull(result);
+        Assert.Empty(result.Readers);
+        Assert.Equal(suggest, result.SuggestRemoteReader);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -77,6 +107,24 @@ public sealed class TravelTests
                 RappJsonContext.Default.NativeEnvelopeTravelDisclosure
             )!
             .Data!;
+
+    [Fact]
+    public void Image_export_uses_verified_surname_first_and_omits_document_identifiers()
+    {
+        var document = Read(Document + Holder + ""","given_names":"ÄNNE-LIISA McKay" """);
+        Assert.Equal(
+            "SAMPLE ÄNNE-LIISA McKay - Portrait.png",
+            document.ExportName(TravelPart.Portrait)
+        );
+        Assert.Equal(
+            "SAMPLE ÄNNE-LIISA McKay - Signature.png",
+            document.ExportName(TravelPart.Signature)
+        );
+        Assert.Equal(
+            "SAMPLE - Portrait.png",
+            Read(Document + Holder).ExportName(TravelPart.Portrait)
+        );
+    }
 
     [Fact]
     public void Travel_heading_formats_chip_names_only_for_display()

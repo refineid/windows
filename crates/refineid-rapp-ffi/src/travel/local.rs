@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Local sibling of the phone image receiver. No requester, pairing or
-//! network fallback. The CAN exists only for this one foreground read.
+//! network fallback. Core owns the local insertion and credential.
 
-use std::ffi::c_char;
+use std::{
+    ffi::c_char,
+    sync::{Arc, LazyLock},
+};
 
-use refineid_card_manager_core::travel::{ChipSerial, Failure, LocalTravel};
+use refineid_card_manager_core::travel::{ChipSerial, Failure, LocalTravel, LocalTravelCache};
 use refineid_emrtd::{MrzSex, TravelDocument};
 use refineid_pace::{CAN_DIGITS, Can, UnvalidatedCan};
 use serde::Serialize;
@@ -19,6 +22,7 @@ const MAX_SERIAL_BYTES: usize = 256;
 
 fn failure(error: Failure) -> ApiFailure {
     match error {
+        Failure::Required => ApiFailure::new("travel_can_required", "Access number required."),
         Failure::Changed => ApiFailure::new("travel_changed", "Selection expired."),
         Failure::Pace => ApiFailure::new("travel_pace", "Could not open the card."),
         Failure::Access => ApiFailure::new("travel_access", "No access on this interface."),
@@ -50,7 +54,26 @@ pub unsafe extern "C" fn refineid_local_travel_current(
     )
 }
 
-struct Reply(TravelDocument);
+static TRAVEL: LazyLock<LocalTravelCache> = LazyLock::new(LocalTravelCache::default);
+
+/// End custody independently of the view lifetime.
+#[unsafe(no_mangle)]
+pub extern "C" fn refineid_local_travel_clear() {
+    TRAVEL.clear();
+}
+
+/// Called only while a result is retained, including with the view closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn refineid_local_travel_monitor() -> u8 {
+    u8::from(
+        std::panic::catch_unwind(|| TRAVEL.retain_current()).unwrap_or_else(|_| {
+            TRAVEL.clear();
+            false
+        }),
+    )
+}
+
+struct Reply(Arc<TravelDocument>);
 
 impl Serialize for Reply {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -106,18 +129,25 @@ pub unsafe extern "C" fn refineid_local_travel_read(
             let selection = target(reader, reader_size, events)?;
             let serial = copy_bytes(serial, serial_size, MAX_SERIAL_BYTES, "serial")?;
             let serial = ChipSerial::new(String::from_utf8(serial).map_err(|_| failed())?);
-            if digits.is_null() || size != CAN_DIGITS {
-                return Err(failed());
-            }
-            let input = std::str::from_utf8(std::slice::from_raw_parts(digits, size))
-                .map_err(|_| failed())?;
-            let can = Can::reconstruct(UnvalidatedCan::from_owned_text(input.to_owned()))
-                .map_err(|_| failed())?;
+            let can = match size {
+                0 => None, // lookup only
+                CAN_DIGITS if !digits.is_null() => {
+                    let input = std::str::from_utf8(std::slice::from_raw_parts(digits, size))
+                        .map_err(|_| failed())?;
+                    Some(
+                        Can::reconstruct(UnvalidatedCan::from_owned_text(input.to_owned()))
+                            .map_err(|_| failed())?,
+                    )
+                }
+                _ => return Err(failed()),
+            };
             (selection, serial, can)
         };
         // SAFETY: the callback borrows only the still-live context.
         let live = || unsafe { receive(context, 0, 0, 0, std::ptr::null(), 0) != 0 };
-        let document = selection.read(&serial, &can, live).map_err(failure)?;
+        let document = TRAVEL
+            .open(selection.clone(), serial, can, live)
+            .map_err(failure)?;
         for (part, image) in [(b'P', document.portrait()), (b'S', document.signature())] {
             let Some(image) = image else { continue };
             if !live() {

@@ -9,10 +9,20 @@ use crate::card_pin::{
     UnblockPinOptions, UnblockPinReport,
 };
 use refineid_atr::{Atr, Convention, TdByte};
+pub use refineid_card_ops::inspect::ReaderInventory;
 pub use refineid_card_ops::inspect::{CardSnapshot, ContactlessSnapshot};
 use refineid_card_ops::{ChipSerial, document::DocumentRegistry, inspect as cards, pin};
 use refineid_pace::Can;
-pub use refineid_pcsc::ReaderFilter;
+pub use refineid_pcsc::{ReaderFilter, ReaderInfo};
+
+/// Take one inventory before filtering out empty slots.
+///
+/// # Errors
+/// Returns inventory failures from PC/SC.
+pub fn local_slots() -> Result<Vec<ReaderInfo>, PcscError> {
+    use refineid_pcsc::ReaderBackend as _;
+    PcscBackend.enumerate()
+}
 use refineid_pcsc::{PcscBackend, PcscError, ReaderId, ReaderPickError};
 
 /// Return the current card readers for the picker.
@@ -28,8 +38,18 @@ pub fn present_readers() -> Result<Vec<String>, PcscError> {
 /// # Errors
 /// Returns Core selection and inspection failures.
 pub fn inspect(reader_filter: Option<&ReaderFilter>) -> Result<CardSnapshot, CardPinError> {
-    DocumentRegistry::default()
-        .inspect_contact(&PcscBackend, reader_filter)
+    let inspect = || DocumentRegistry::default().inspect_contact(&PcscBackend, reader_filter);
+    let result = inspect();
+    if let Err(CardPinError::ReaderPick(ReaderPickError::CardMute { .. })) = &result
+        && let Some(filter) = reader_filter
+        && let Ok(slots) = local_slots()
+        && let Some(slot) = slots.iter().find(|s| s.id.as_str() == filter.as_str())
+        && PcscBackend.wake_mute_for_inspection(slot).unwrap_or(false)
+    {
+        // A successful power-up is not evidence of identity.
+        return inspect();
+    }
+    result
         .inspect_err(|error| refineid_dev_errors::report!(CardService, "inspection failed", error))
 }
 

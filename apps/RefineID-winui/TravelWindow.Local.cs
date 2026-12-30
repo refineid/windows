@@ -7,9 +7,10 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using VirtualKey = Windows.System.VirtualKey;
 
-internal sealed partial class TravelDialog
+internal sealed partial class TravelWindow
 {
     private LocalTravelRead? localRead;
     private bool polling;
@@ -57,31 +58,41 @@ internal sealed partial class TravelDialog
     private void TravelCan_Changed(object sender, RoutedEventArgs args)
     {
         var input = this.TravelCan.Password;
-        this.IsPrimaryButtonEnabled =
+        this.ReadButton.IsEnabled =
             input.Length == this.TravelCan.MaxLength && input.All(char.IsAsciiDigit);
     }
 
-    private async void ReadLocal(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    private void TravelCan_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        args.Cancel = true;
+        if (args.Key == VirtualKey.Enter && this.ReadButton.IsEnabled)
+        {
+            args.Handled = true;
+            this.ReadLocal(sender, args);
+        }
+    }
+
+    private async void ReadLocal(object sender, RoutedEventArgs args)
+    {
         if (
-            !this.active
-            || this.reading
-            || this.source is not LocalTravelSource local
-            || !this.IsPrimaryButtonEnabled
+            this.active
+            && !this.reading
+            && this.ReadButton.IsEnabled
+            && this.source is LocalTravelSource local
         )
         {
-            return;
+            await this.ReadLocalAsync(local, Encoding.ASCII.GetBytes(this.TravelCan.Password))
+                .ConfigureAwait(true);
         }
+    }
 
+    private async Task ReadLocalAsync(LocalTravelSource local, byte[] digits)
+    {
         using var read = new LocalTravelRead();
         this.localRead = read;
         this.Status.Visibility = Visibility.Collapsed;
         this.SetReading(true);
-        byte[] digits = Encoding.ASCII.GetBytes(this.TravelCan.Password);
         this.TravelCan.Password = string.Empty;
-        this.TravelCan.Visibility = Visibility.Collapsed;
-        this.PrimaryButtonText = string.Empty;
+        this.CanPrompt.Visibility = Visibility.Collapsed;
         try
         {
             var fields = await Task.Run(() =>
@@ -106,11 +117,14 @@ internal sealed partial class TravelDialog
                 this.Dismiss();
                 return;
             }
-            if (error.Code == "travel_pace")
+            if (error.Code is "travel_pace" or "travel_can_required")
             {
-                this.TravelCan.Visibility = Visibility.Visible;
-                this.PrimaryButtonText = Strings.Get("TravelRead");
+                this.CanPrompt.Visibility = Visibility.Visible;
                 _ = this.TravelCan.Focus(FocusState.Programmatic);
+                if (error.Code == "travel_can_required")
+                {
+                    return;
+                }
             }
             this.ShowMessage(
                 error.Code switch
@@ -139,8 +153,20 @@ internal sealed partial class TravelDialog
         finally
         {
             CryptographicOperations.ZeroMemory(digits);
+            if (digits.Length != 0 && this.window.MonitorsSession)
+            {
+                this.window.MonitorLocalTravel();
+            }
             this.localRead = null;
             this.SetReading(false);
+            if (
+                this.active
+                && this.CanPrompt.Visibility == Visibility.Visible
+                && this.Status.Visibility == Visibility.Visible
+            )
+            {
+                this.Place(expanded: false);
+            }
         }
     }
 }

@@ -5,6 +5,7 @@
 //! insufficient. RAPP §9.4 limits each axis before allocating the raster.
 
 use hayro_jpeg2000::{DecodeSettings, DecoderContext, Image};
+use refineid_emrtd::preview::{Bgra, Preview};
 use zeroize::Zeroizing;
 use zune_jpeg::{
     JpegDecoder,
@@ -39,6 +40,52 @@ impl Extent {
             pixels: width * height,
         })
     }
+}
+
+/// Apply a presentation mask to a disposable copy. The export source stays opaque.
+///
+/// # Safety
+/// Caller lends exclusive access to `length` initialized BGRA bytes until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn refineid_travel_preview(
+    pixels: *mut Bgra,
+    length: usize,
+    width: usize,
+    height: usize,
+    part: u8,
+    ink: u32,
+) -> u8 {
+    let Some(size) = Extent::new(width, height) else {
+        return 0;
+    };
+    if pixels.is_null() || size.pixels * size_of::<Bgra>() != length {
+        return 0;
+    }
+    u8::from(
+        std::panic::catch_unwind(|| {
+            // SAFETY: Bgra has byte alignment and four u8 fields. The caller
+            // supplies a writable, exact-sized, exclusively borrowed raster.
+            let data = unsafe { std::slice::from_raw_parts_mut(pixels, size.pixels) };
+            let Some(preview) = Preview::new(data, width, height) else {
+                return false;
+            };
+            match part {
+                b'P' => preview.portrait(),
+                b'S' => {
+                    let [blue, green, red, alpha] = ink.to_le_bytes();
+                    preview.signature(Bgra {
+                        blue,
+                        green,
+                        red,
+                        alpha,
+                    });
+                }
+                _ => return false,
+            }
+            true
+        })
+        .unwrap_or(false),
+    )
 }
 
 /// A complete opaque bitmap. Neither partial pixels nor the original
@@ -157,6 +204,24 @@ impl Raster {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_takes_only_a_complete_image_copy() {
+        let mut white = Bgra {
+            blue: u8::MAX,
+            green: u8::MAX,
+            red: u8::MAX,
+            alpha: u8::MAX,
+        };
+        let mut apply = |length, part| {
+            // SAFETY: this is one initialized exclusively held BGRA pixel.
+            unsafe { refineid_travel_preview(&raw mut white, length, 1, 1, part, u32::MAX) }
+        };
+        assert_eq!(apply(PIXEL_BYTES - 1, b'S'), 0);
+        assert_eq!(apply(PIXEL_BYTES, b'D'), 0);
+        assert_eq!(apply(PIXEL_BYTES, b'S'), 1);
+        assert_eq!(white.alpha, 0);
+    }
+
     #[test]
     fn both_dimensions_are_bounded_before_allocating() {
         for invalid in [0, MAX_AXIS + 1, usize::MAX] {

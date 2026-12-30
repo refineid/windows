@@ -32,9 +32,29 @@ internal sealed class DocumentSignReport
     public string? DevelopmentBuild { get; init; }
 }
 
+internal sealed record ReaderObservation(
+    [property: JsonPropertyName("events")] uint Events,
+    [property: JsonPropertyName("mute")] bool Mute
+);
+
 /// <summary>Reader list result from settings FFI.</summary>
 internal sealed class ReaderList
 {
+    [JsonPropertyName("observations")]
+    public Dictionary<string, ReaderObservation> Observations { get; init; } =
+        new(StringComparer.Ordinal);
+
+    internal bool SameSlots(ReaderList previous) =>
+        this.SuggestRemoteReader == previous.SuggestRemoteReader
+        && this.Readers.SequenceEqual(previous.Readers, StringComparer.Ordinal)
+        && this.Readers.All(name =>
+            this.Observations.GetValueOrDefault(name)
+            == previous.Observations.GetValueOrDefault(name)
+        );
+
+    [JsonPropertyName("suggest_remote_reader")]
+    public bool SuggestRemoteReader { get; init; }
+
     [JsonPropertyName("readers")]
     public IReadOnlyList<string> Readers { get; init; } = [];
 }
