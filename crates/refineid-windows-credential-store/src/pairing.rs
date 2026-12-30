@@ -31,14 +31,10 @@
 //! this process last kept house at: at its first load, after every change,
 //! and once after another process changed the set, never at every load or
 //! [`ProtectedPairingStore::follow`] of an unchanged set, since a process
-//! loads the store for each operation. It deletes the unprotected copies
-//! and what earlier builds left, removes each entry this user's personal
-//! certificate store holds for a pairing whose phone no session heard
-//! within the grace, and each card sighting file that bounds no offer.
-//! Between housekeepings a look holds no such sighting in memory either. A
-//! store value reads and decrypts the set again only when its file changed
-//! since it last read it, and the personal store is listed before the set
-//! is read, so one decryption serves the read and its judgement.
+//! loads the store for each operation. It removes unprotected copies,
+//! obsolete files and sightings that no longer bound an offer. The agent
+//! alone reconciles browser certificates. Opening a pairing for a key
+//! operation must never change another process's Windows key link.
 //!
 //! The keys stay in `Zeroizing` buffers, are wiped from every intermediate
 //! buffer, and are never logged. The store deletes, unread, every
@@ -82,9 +78,6 @@ use refineid_rapp_core::store::{
 use zeroize::Zeroizing;
 
 use crate::CredentialStoreError;
-use crate::certstore::{
-    BrowserEntry, browser_entries, remove_browser_entries, stale_browser_entries,
-};
 
 /// The wall clock the store judges its bounds by: milliseconds since the
 /// Unix epoch.
@@ -101,9 +94,6 @@ pub struct ProtectedPairingStore {
     sightings: Vec<(PairId, CardSighting)>,
     directory: PathBuf,
     clock: Clock,
-    /// Whether this store judges this user's personal certificate store. A
-    /// test's store, in a directory of its own, leaves it alone.
-    judges_browser_entries: bool,
     /// Whether a pairing stored by an earlier build was removed and no
     /// pairing has been stored since.
     earlier_pairing_removed: bool,
@@ -132,10 +122,7 @@ impl ProtectedPairingStore {
     /// written back without it. A set this build cannot decode, and that no
     /// later build wrote, is deleted with its card sightings. Either way the
     /// user is told to pair again ([`Self::earlier_pairing_removed`]).
-    /// The revocation notice's bound is applied to what is left, and the
-    /// personal certificate store and the card sightings beside it are
-    /// judged. What earlier
-    /// builds left in the directory and this build never reads is removed.
+    /// Drop expired revocation notices, obsolete files and stale sightings.
     ///
     /// # Errors
     ///
@@ -147,25 +134,16 @@ impl ProtectedPairingStore {
         Self::load_with(
             profile_directory()?,
             refineid_rapp_core::clock::unix_time_ms,
-            true,
         )
     }
 
     /// Loads the pairing set kept in `directory`, judged by `clock`.
-    fn load_with(
-        directory: PathBuf,
-        clock: Clock,
-        judges_browser_entries: bool,
-    ) -> Result<Self, CredentialStoreError> {
+    fn load_with(directory: PathBuf, clock: Clock) -> Result<Self, CredentialStoreError> {
         let housekeeping = housekeeping_due(&directory, set_stamp(&directory));
         if housekeeping {
             remove_unprotected_copies(&directory)?;
             remove_earlier_build_files(&directory);
         }
-        // Listed before the set is read: the program that offers a
-        // certificate writes its record before it installs the entry, so an
-        // entry listed here has its record in the set read next.
-        let entries = (housekeeping && judges_browser_entries).then(browser_entries);
         // Keep the lock through cleanup. A concurrent pairing must be
         // read here or written after cleanup, never deleted by this load.
         let lock = lock_set(&directory);
@@ -199,7 +177,6 @@ impl ProtectedPairingStore {
             sightings,
             directory,
             clock,
-            judges_browser_entries,
             earlier_pairing_removed,
             followed: Some(if set_removed { None } else { followed }),
         };
@@ -217,10 +194,8 @@ impl ProtectedPairingStore {
         } else if bounded && lock.is_ok() {
             store.persist_bound();
         }
-        if lock.is_ok() && housekeeping {
-            store.judge_beside(entries);
-        } else if lock.is_ok() && (rewritten || bounded || set_removed) {
-            store.judge_what_lies_beside();
+        if lock.is_ok() && (housekeeping || rewritten || bounded || set_removed) {
+            store.prune_sightings_and_writes();
         } else {
             store.hold_bounding_sightings();
         }
@@ -293,9 +268,16 @@ impl ProtectedPairingStore {
             {
                 self.persist_bound();
             }
-            self.judge_what_lies_beside();
+            self.prune_sightings_and_writes();
         }
         Ok(())
+    }
+
+    /// Cheap session-loop check. Changes include forgetting or replacing
+    /// a pairing in another process. This does not read or decrypt the set.
+    #[must_use]
+    pub fn pairing_changed(&self) -> bool {
+        self.followed != Some(set_stamp(&self.directory))
     }
 
     /// Brings the card sightings and records held here up to what is
@@ -316,7 +298,6 @@ impl ProtectedPairingStore {
             return Ok(());
         }
         let housekeeping = housekeeping_due(&self.directory, stamp);
-        let entries = (housekeeping && self.judges_browser_entries).then(browser_entries);
         let bounded = self.reread()?;
         if bounded
             && let Ok(_lock) = lock_set(&self.directory)
@@ -325,7 +306,7 @@ impl ProtectedPairingStore {
             self.persist_bound();
         }
         if housekeeping || bounded {
-            self.judge_beside(entries);
+            self.prune_sightings_and_writes();
         } else {
             self.hold_bounding_sightings();
         }
@@ -360,28 +341,8 @@ impl ProtectedPairingStore {
         }
     }
 
-    /// Brings what lies beside the set in line with the records: the card
-    /// sightings, what a stopped write left, and the entries of this user's
-    /// personal certificate store.
-    ///
-    /// The personal store is listed first and the set read again after: the
-    /// program that offers a certificate writes its record before it installs
-    /// the entry, so an entry listed here has its record in what is read next.
-    fn judge_what_lies_beside(&mut self) {
-        self.judge_beside(None);
-    }
-
-    /// [`Self::judge_what_lies_beside`], with the personal store's entries
-    /// `listed` before the records held here were read, or listed here and
-    /// the set read again after when `None`.
-    fn judge_beside(&mut self, listed: Option<Vec<BrowserEntry>>) {
-        self.judge_beside_unrecorded(listed);
-        housekeeping_done(&self.directory);
-    }
-
-    /// [`Self::judge_beside`], without recording that this process kept
-    /// house.
-    fn judge_beside_unrecorded(&mut self, listed: Option<Vec<BrowserEntry>>) {
+    /// Prune stale sightings and incomplete writes in this profile.
+    fn prune_sightings_and_writes(&mut self) {
         let now_ms = (self.clock)();
         let records = &self.records;
         keep_sightings(&self.directory, now_ms, &|pair_id, sighting| {
@@ -389,33 +350,7 @@ impl ProtectedPairingStore {
         });
         self.sightings = read_sightings(&self.directory);
         remove_stopped_writes(&self.directory, now_ms);
-        if !self.judges_browser_entries {
-            return;
-        }
-        let entries = if let Some(entries) = listed {
-            entries
-        } else {
-            let entries = browser_entries();
-            if entries.is_empty() || self.reread().is_err() {
-                return;
-            }
-            entries
-        };
-        if entries.is_empty() {
-            return;
-        }
-        let records: Vec<&PairingRecord> = self.records.iter().collect();
-        let sightings = &self.sightings;
-        let sighting = |pair_id: PairId| {
-            sightings
-                .iter()
-                .find(|(sighted, _)| *sighted == pair_id)
-                .map(|(_, sighting)| *sighting)
-        };
-        let stale = stale_browser_entries(&entries, &records, &sighting, now_ms);
-        if !stale.is_empty() {
-            remove_browser_entries(&stale);
-        }
+        housekeeping_done(&self.directory);
     }
 
     /// Holds only the card sightings that bound an offer, as a judgement
@@ -449,7 +384,7 @@ impl ProtectedPairingStore {
             drop_outlived_revocations(&mut self.records, (self.clock)());
             self.persist().map_err(|_error| StoreError::WriteRefused)?;
         }
-        self.judge_what_lies_beside();
+        self.prune_sightings_and_writes();
         Ok(())
     }
 }
@@ -499,8 +434,7 @@ impl PairingStore for ProtectedPairingStore {
             .collect()
     }
 
-    /// Removes the record; the judgement after the change takes its card
-    /// sighting and its entry in the personal certificate store.
+    /// Removing a pairing also drops its card sighting.
     fn remove(&mut self, pair_id: PairId) -> Result<(), StoreError> {
         self.change(|records| {
             let before = records.len();
@@ -704,6 +638,80 @@ pub fn profile_directory() -> Result<PathBuf, CredentialStoreError> {
     std::env::var_os("LOCALAPPDATA")
         .map(|local| PathBuf::from(local).join(PROFILE_DIRECTORY))
         .ok_or(CredentialStoreError::ProfileUnavailable)
+}
+
+/// Windows directory notification for the current pairing and sightings.
+///
+/// The pairing set and its sighting files
+/// are replaced atomically. Watch names, including the sighting subdirectory.
+/// A notification is only a wake-up. Always re-read the protected store.
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct PairingChanges(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl PairingChanges {
+    /// Arm before checking the store to cover a concurrent replace or delete.
+    #[must_use]
+    pub fn arm() -> Option<Self> {
+        Self::watch(&profile_directory().ok()?)
+    }
+
+    fn watch(directory: &Path) -> Option<Self> {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FindFirstChangeNotificationW,
+        };
+        if !is_real_directory(directory) {
+            return None;
+        }
+        let path: Vec<_> = directory.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: NUL-terminated path lives through the call and Windows
+        // does not retain its address. Only success produces an owner.
+        let handle = unsafe {
+            FindFirstChangeNotificationW(
+                path.as_ptr(),
+                1,
+                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            None
+        } else {
+            Some(Self(handle))
+        }
+    }
+
+    /// Return true on a rearmed change, false at the deadline. Errors require a new watch.
+    ///
+    /// # Errors
+    /// Returns the Windows error if waiting or rearming the notification fails.
+    pub fn wait(&mut self, bound: std::time::Duration) -> std::io::Result<bool> {
+        use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::Storage::FileSystem::FindNextChangeNotification;
+        use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+        let millis = u32::try_from(bound.as_millis())
+            .unwrap_or(INFINITE)
+            .min(INFINITE - 1);
+        // SAFETY: this object exclusively owns the open change handle.
+        match unsafe { WaitForSingleObject(self.0, millis) } {
+            WAIT_TIMEOUT => Ok(false),
+            // SAFETY: re-arm only after receiving this handle's signal.
+            WAIT_OBJECT_0 if unsafe { FindNextChangeNotification(self.0) != 0 } => Ok(true),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PairingChanges {
+    fn drop(&mut self) {
+        // SAFETY: the uniquely owned notification handle is closed once.
+        unsafe {
+            windows_sys::Win32::Storage::FileSystem::FindCloseChangeNotification(self.0);
+        }
+    }
 }
 
 /// Overwrites `path` with zeroes (when it is a regular non-reparse file) and
@@ -1357,14 +1365,12 @@ mod tests {
         sighting_file_name, unprotect, write_pairing_set, write_sighting,
     };
 
-    /// The store in `directory` with today's clock, as a process that just
-    /// started loads it, leaving this user's personal certificate store
-    /// alone.
+    /// Load from a fresh process with today's clock.
     fn load_from(
         directory: std::path::PathBuf,
     ) -> Result<ProtectedPairingStore, crate::CredentialStoreError> {
         forget_housekeeping(&directory);
-        ProtectedPairingStore::load_with(directory, refineid_rapp_core::clock::unix_time_ms, false)
+        ProtectedPairingStore::load_with(directory, refineid_rapp_core::clock::unix_time_ms)
     }
 
     /// The store in `directory`, its clock reading `clock`, as a process
@@ -1377,7 +1383,7 @@ mod tests {
     /// The store in `directory`, its clock reading `clock`, loaded again by
     /// a process that loaded it before.
     fn reload_at(directory: &std::path::Path, clock: super::Clock) -> ProtectedPairingStore {
-        ProtectedPairingStore::load_with(directory.to_path_buf(), clock, false).expect("load")
+        ProtectedPairingStore::load_with(directory.to_path_buf(), clock).expect("load")
     }
 
     const fn at_creation() -> u64 {
@@ -1559,6 +1565,51 @@ mod tests {
         assert!(load_from(directory.0.clone()).is_err());
         assert!(directory.0.join(PAIRING_SET_FILE).exists());
         assert!(!directory.0.join(EARLIER_PAIRING_NOTICE).exists());
+    }
+
+    #[test]
+    fn directory_observation_reports_replacement_and_forgetting_between_processes() {
+        // Use the same binary as a second Windows user-process with a
+        // throwaway profile. No generated record crosses the command line.
+        const PARENT_PID: &str = "REFINEID_TEST_OBSERVED_PROCESS";
+        if let Ok(parent) = std::env::var(PARENT_PID) {
+            let pid = parent.parse::<u32>().expect("test parent");
+            let path =
+                std::env::temp_dir().join(format!("refineid-pairing-store-test-changes-{pid}"));
+            let mut writer = load_from(path.clone()).expect("writer");
+            if writer.usable_pairing().is_none() {
+                writer
+                    .insert(record_created_at(
+                        FIRST_PAIR,
+                        refineid_rapp_core::clock::unix_time_ms(),
+                    ))
+                    .expect("pair");
+            } else {
+                delete_pairing_set_in(&path).expect("forget");
+            }
+            return;
+        }
+        let directory = TestDirectory::new("changes");
+        let mut reader = load_from(directory.0.clone()).expect("reader");
+        for paired in [true, false] {
+            let mut watch = super::PairingChanges::watch(&directory.0).expect("notification");
+            assert!(!watch.wait(std::time::Duration::ZERO).expect("timeout"));
+            let child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .arg("directory_observation_reports_replacement_and_forgetting_between_processes")
+                .env(PARENT_PID, std::process::id().to_string())
+                .output()
+                .expect("run second process");
+            assert!(child.status.success());
+            assert!(
+                watch
+                    .wait(std::time::Duration::from_secs(1))
+                    .expect("change")
+            );
+            assert!(reader.pairing_changed());
+            reader.follow().expect("follow");
+            assert!(!reader.pairing_changed());
+            assert_eq!(reader.usable_pairing().is_some(), paired);
+        }
     }
 
     #[test]

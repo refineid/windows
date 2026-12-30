@@ -46,6 +46,7 @@ mod certstore;
 mod pairing;
 #[cfg(windows)]
 pub mod phone_issuers;
+pub mod routing;
 #[cfg(any(windows, test))]
 mod win_store;
 
@@ -55,8 +56,11 @@ pub use certstore::{
 };
 #[cfg(windows)]
 pub use certstore::{
-    install_browser_certificate, offered_phone_certificate, remove_browser_certificates,
+    BrowserLink, install_browser_certificate, offered_phone_certificate,
+    remove_browser_certificates,
 };
+#[cfg(windows)]
+pub use pairing::PairingChanges;
 pub use pairing::{ProtectedPairingStore, delete_pairing_set};
 
 /// Maximum PC/SC ATR size accepted by the shared credential namespace.

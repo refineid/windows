@@ -21,7 +21,8 @@ use refineid_card_ops::document::{
 };
 use refineid_dev_errors::insertion::{Stage, mark};
 use refineid_pcsc::{
-    DocumentSession as _, PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId, ReaderStatus,
+    DocumentSession as _, PcscBackend, ReaderAccessCap, ReaderBackend as _, ReaderId, ReaderInfo,
+    ReaderStatus,
 };
 use refineid_windows_credential_store::card_certificates::{
     AnswerToReset, CardCertificate, CardRead, CardReaders, Pass, PersonalCardEntries, ReaderName,
@@ -124,6 +125,7 @@ pub fn watch() {
                 continue;
             };
             let Err(Interrupted) = watch_connected(&context);
+            crate::session::readers(None);
         }
         // No context, certificate store or reader handle survives this wait.
         sleep(READING_INTERVAL);
@@ -756,6 +758,14 @@ fn service_loss_interrupts_the_wait_without_reporting_departure() {
 /// Every reader's state now, touching no card, with the states it was
 /// read from; `None` when a reader's state is not known.
 fn read_states(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>)> {
+    let snapshot = read_inventory(context);
+    if snapshot.is_none() {
+        crate::session::readers(None);
+    }
+    snapshot
+}
+
+fn read_inventory(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>)> {
     mark(Stage::Inventory);
     let names = reader_names(context.list_readers_owned())?;
     let mut states: Vec<ReaderState> = names
@@ -775,10 +785,17 @@ fn read_states(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>)> 
     // Keep every native state in the PC/SC wait set. Only Core's physical
     // slots belong to the inventory used for selection and reconciliation.
     let mut readers = Vec::with_capacity(states.len());
+    let mut slots = Vec::with_capacity(states.len());
     for state in &states {
         let Some(slot) = ReaderStatus::from_pcsc(state, answered).ok()? else {
             continue;
         };
+        slots.push(ReaderInfo {
+            id: ReaderId::new(state.name().to_str().ok()?.to_owned()),
+            card_present: slot.card_present(),
+            card_mute: state.event_state().contains(State::MUTE),
+            card_events: slot.card_events(),
+        });
         let card = if slot.card_present() {
             Some(match state.atr() {
                 [] => AnswerToReset::Missing,
@@ -793,6 +810,11 @@ fn read_states(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>)> 
             card_events: slot.card_events(),
             card,
         });
+    }
+    // Give local cards precedence even before a returning-card fast path
+    // touches the Personal store. No second PC/SC call or card connection.
+    if !crate::session::readers(Some(&slots)) {
+        return None;
     }
     Some((ReadersReading::new(readers), states))
 }

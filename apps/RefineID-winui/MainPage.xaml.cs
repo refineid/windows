@@ -479,18 +479,9 @@ internal sealed partial class MainPage : Page
             {
                 this.OnPairingRevoked();
             }
-            else if (!quiet)
+            else if (PhoneNotice.ForFailure(error.Code, quiet) is string message)
             {
-                var message = error.Code switch
-                {
-                    "card_unavailable" or "no_certificate" => "PhoneCardUnavailable",
-                    "denied" or "cancelled" => null,
-                    _ => "PhoneConnectionFailed",
-                };
-                if (message is not null)
-                {
-                    this.ShowStatusError(Strings.Get(message));
-                }
+                this.ShowStatusError(Strings.Get(message));
             }
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
@@ -619,9 +610,9 @@ internal sealed partial class MainPage : Page
                 }
             }
         }
-        catch (NativeRappException error)
+        catch (NativeRappException)
         {
-            this.ShowStatusError(error.Message);
+            this.ShowStatusError(Strings.Get("ForgetPairingFailed"));
             return;
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)

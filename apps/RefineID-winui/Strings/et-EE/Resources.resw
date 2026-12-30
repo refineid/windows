@@ -183,6 +183,12 @@
   <data name="PairingVersionMismatch" xml:space="preserve">
     <value>Uuenda RefineID-d mõlemas seadmes.</value>
   </data>
+  <data name="PhoneCheckUpdates" xml:space="preserve">
+    <value>Ühendamine ebaõnnestus. Kontrolli RefineID värskendusi arvutis ja telefonis.</value>
+  </data>
+  <data name="ForgetPairingFailed" xml:space="preserve">
+    <value>Seadmete sidumist ei saanud eemaldada.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
     <value>Sidumiskatse ebaõnnestus.</value>
   </data>

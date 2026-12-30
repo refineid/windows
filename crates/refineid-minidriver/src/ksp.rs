@@ -38,11 +38,11 @@ use refineid_agent_pipe::client::request_signature;
 use refineid_agent_pipe::wire::{SignAnswer, SignRequest};
 use refineid_agent_pipe::{PipeError, SIGNATURE_DEADLINE};
 use refineid_card_ops::document::{AuthenticationKey, AuthenticationLeaf};
-use refineid_cms::x509::{EcCurve, OwnedCert};
+use refineid_cms::x509::EcCurve;
 use refineid_rapp_core::ids::PairId;
 use refineid_rapp_core::operations::{KeyProfile, SignatureAlgorithm};
 use refineid_windows_credential_store::{
-    BrowserEntry, KEY_STORAGE_PROVIDER, browser_entries, browser_key_pair_id,
+    BrowserEntry, KEY_STORAGE_PROVIDER, browser_entries, browser_key_name, browser_key_pair_id,
 };
 use windows_sys::Win32::Foundation::{
     HANDLE, NTE_BAD_FLAGS, NTE_BAD_KEYSET, NTE_BAD_SIGNATURE, NTE_BUFFER_TOO_SMALL,
@@ -137,12 +137,11 @@ fn key_kind(key: &AuthenticationKey) -> Option<KeyKind> {
 /// names no pairing or whose certificate holds no key this provider signs
 /// with.
 fn key_from_entry(entry: BrowserEntry) -> Option<OpenKey> {
-    let pair_id = browser_key_pair_id(&entry.name)?;
-    let certificate = OwnedCert::from_der(&entry.certificate).ok()?;
+    let (pair_id, certificate) = entry.into_parts();
     let leaf = AuthenticationLeaf::from_certificate(certificate);
     let kind = key_kind(leaf.key()?)?;
     Some(OpenKey {
-        name: entry.name,
+        name: browser_key_name(pair_id),
         pair_id,
         leaf,
         kind,

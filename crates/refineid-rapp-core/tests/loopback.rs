@@ -256,8 +256,7 @@ fn proxy_pair_confirming<T: FrameTransport>(
         )
         .unwrap();
     transport.send_frame(proxy_hello.as_bytes()).unwrap();
-    let requester_confirmation =
-        BinaryFrame::reconstruct(transport.receive_frame().unwrap()).unwrap();
+    let requester_confirmation = BinaryFrame::reconstruct(transport.receive_frame().ok()?).unwrap();
     let granted = confirmation
         .receive_confirmation(&requester_confirmation, now_ms)
         .unwrap()
@@ -430,6 +429,32 @@ fn pairing_stores_matching_records_on_both_sides() {
 }
 
 #[test]
+fn a_reader_arriving_while_confirming_does_not_replace_the_pairing() {
+    let withdrawal = Withdrawal::new();
+    let mut requester = withdrawing_requester(&withdrawal);
+    let (existing, _) = paired(&mut requester, &[ProfileName::CardStatus]);
+    let (local, phone) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let peer = std::thread::spawn(move || {
+        assert!(proxy_pair_confirming(phone, SHOWN_CODE, true).is_none());
+    });
+    let outcome = requester.pair_with_code(
+        SHOWN_CODE,
+        &mut OpenedConnection::new(local),
+        |_, offered| {
+            withdrawal.raise();
+            Some(offered.to_vec())
+        },
+    );
+    peer.join().unwrap();
+    assert_eq!(
+        outcome,
+        Err(PairingSearchError::Ceremony(PairingError::DeniedLocally))
+    );
+    assert_eq!(requester.store().pair_ids(), [existing]);
+    assert!(requester.store().get(existing).unwrap().serves());
+}
+
+#[test]
 fn a_custodian_that_never_confirms_storage_leaves_nothing_stored() {
     let mut requester = test_requester();
     let (requester_transport, proxy_transport) = MemoryTransport::pair(CANDIDATE, DEADLINE);
@@ -528,6 +553,76 @@ fn a_card_reported_absent_leaves_the_last_sighting_as_it_was() {
     // Absence is never recorded: the offer ages out over the grace from the
     // last time the card was heard (section 8.4 item 3).
     assert_eq!(requester.store().card_sighting(pair_id), Some(earlier));
+}
+
+#[test]
+fn confirmation_survives_only_its_own_sighting_and_serving_pair() {
+    let mut requester = test_requester();
+    let (pair, keys) = paired(&mut requester, &[ProfileName::Authentication]);
+    let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let proxy = std::thread::spawn(move || {
+        let mut peer = proxy_accept_session_with_card(&keys, there, card_present());
+        let request = peer.receive_request();
+        peer.send(&TypedMessage::OperationResult(
+            OperationResultMessage::completed(
+                request.operation_id,
+                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
+            ),
+        ));
+        peer.receive_close()
+    });
+    let mut session = requester.connect(pair, here).unwrap();
+    assert_eq!(
+        requester.await_card_report(&mut session),
+        Some(card_present())
+    );
+    let identity = requester
+        .confirm_authentication(&mut session, OPERATION_LIFETIME_MS)
+        .unwrap();
+    let lapse = requester
+        .store()
+        .card_sighting(pair)
+        .unwrap()
+        .offer_lapses_at_ms();
+    assert!(identity.stands(requester.store(), lapse - 1));
+    assert!(!identity.stands(requester.store(), lapse));
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+    assert!(session.observation().is_none());
+    requester.forget_pairing(pair).unwrap();
+    assert!(!identity.stands(requester.store(), lapse - 1));
+}
+
+#[test]
+fn a_matching_leaf_does_not_confirm_a_card_removed_and_returned_during_the_read() {
+    let mut requester = test_requester();
+    let (pair, keys) = paired(&mut requester, &[ProfileName::Authentication]);
+    let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let proxy = std::thread::spawn(move || {
+        let mut peer = proxy_accept_session_with_card(&keys, there, card_present());
+        let request = peer.receive_request();
+        peer.send(&TypedMessage::CardStatus(card_absent(CardReader::Absent)));
+        peer.send(&TypedMessage::CardStatus(card_present()));
+        peer.send(&TypedMessage::OperationResult(
+            OperationResultMessage::completed(
+                request.operation_id,
+                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
+            ),
+        ));
+        peer.receive_close()
+    });
+    let mut session = requester.connect(pair, here).unwrap();
+    assert_eq!(
+        requester.await_card_report(&mut session),
+        Some(card_present())
+    );
+    assert!(
+        requester
+            .confirm_authentication(&mut session, OPERATION_LIFETIME_MS)
+            .is_none()
+    );
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
 }
 
 #[test]
@@ -761,6 +856,63 @@ fn a_queued_withdrawal_is_observed_before_sending_a_qualified_read() {
         OperationOutcome::Rejected(ResultError::CardError)
     );
     assert_eq!(session.document_card(), None);
+    requester.disconnect(&mut session, CloseReason::UserDisconnect);
+    assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
+}
+
+#[test]
+fn scanner_changes_never_rebind_an_old_request_or_interrupt_the_same_authentication_card() {
+    let mut requester = test_requester();
+    let (pair, keys) = paired(
+        &mut requester,
+        &[ProfileName::CardStatus, ProfileName::Authentication],
+    );
+    let ready = CardStatusMessage {
+        travel: true,
+        ..card_present()
+    };
+    let (here, there) = MemoryTransport::pair(CANDIDATE, DEADLINE);
+    let proxy = std::thread::spawn(move || {
+        let mut peer = proxy_accept_session_with_card(&keys, there, ready);
+        let request = peer.receive_request();
+        peer.send(&TypedMessage::CardStatus(card_present()));
+        peer.send(&TypedMessage::CardStatus(ready));
+        peer.send(&TypedMessage::OperationResult(
+            OperationResultMessage::completed(
+                request.operation_id,
+                &CardOperationResult::Certificate(CARD_CERTIFICATE.to_vec()),
+            ),
+        ));
+        peer.receive_close()
+    });
+    let mut session = requester.connect(pair, here).unwrap();
+    assert_eq!(requester.await_card_report(&mut session), Some(ready));
+    let scan = session.scanner().unwrap();
+    let card = session.observation().unwrap();
+    assert!(
+        requester
+            .confirm_authentication(&mut session, OPERATION_LIFETIME_MS)
+            .is_some()
+    );
+    assert_eq!(session.observation(), Some(card));
+    assert_ne!(session.scanner(), Some(scan));
+    let fields = refineid_rapp::TravelRequest::reconstruct(
+        refineid_rapp::TravelRequest::DOCUMENT_TYPE,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        requester
+            .execute_selected(
+                &mut session,
+                scan,
+                &CardOperation::ReadTravelDocument(fields),
+                OPERATION_LIFETIME_MS,
+                &mut |_| {}
+            )
+            .unwrap(),
+        OperationOutcome::Lost
+    );
     requester.disconnect(&mut session, CloseReason::UserDisconnect);
     assert_eq!(proxy.join().unwrap(), CloseReason::UserDisconnect);
 }

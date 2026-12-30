@@ -161,3 +161,18 @@ internal sealed class CardIdentity
 [JsonSerializable(typeof(SigningBatch))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]
 internal sealed partial class RappJsonContext : JsonSerializerContext;
+
+internal static class PhoneNotice
+{
+    // Only a version mismatch is conclusive during quiet startup.
+    internal static string? ForFailure(string code, bool quiet) =>
+        code switch
+        {
+            "version_mismatch" => "PairingVersionMismatch",
+            "denied" or "cancelled" => null,
+            _ when quiet => null,
+            "handshake_failed" or "protocol_failure" => "PhoneCheckUpdates",
+            "card_unavailable" or "no_certificate" => "PhoneCardUnavailable",
+            _ => "PhoneConnectionFailed",
+        };
+}

@@ -183,6 +183,12 @@
   <data name="PairingVersionMismatch" xml:space="preserve">
     <value>Update RefineID on both devices.</value>
   </data>
+  <data name="PhoneCheckUpdates" xml:space="preserve">
+    <value>Couldn’t connect. Check for RefineID updates on this PC and your phone.</value>
+  </data>
+  <data name="ForgetPairingFailed" xml:space="preserve">
+    <value>Couldn’t remove the pairing.</value>
+  </data>
   <data name="PairingFailed" xml:space="preserve">
     <value>The pairing attempt failed.</value>
   </data>

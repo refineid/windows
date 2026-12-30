@@ -149,4 +149,20 @@ public sealed class PairingTests
                 RappJsonContext.Default.NativeEnvelopePairingState
             )!
             .Data!;
+
+    [Theory]
+    [InlineData("version_mismatch", true, "PairingVersionMismatch")]
+    [InlineData("protocol_failure", true, null)]
+    [InlineData("protocol_failure", false, "PhoneCheckUpdates")]
+    [InlineData("handshake_failed", false, "PhoneCheckUpdates")]
+    [InlineData("handshake_failed", true, null)]
+    [InlineData("session_failed", false, "PhoneConnectionFailed")]
+    [InlineData("session_failed", true, null)]
+    [InlineData("card_unavailable", false, "PhoneCardUnavailable")]
+    [InlineData("denied", false, null)]
+    public void Phone_errors_keep_discovery_separate_from_version_evidence(
+        string code,
+        bool quiet,
+        string? resource
+    ) => Assert.Equal(resource, PhoneNotice.ForFailure(code, quiet));
 }

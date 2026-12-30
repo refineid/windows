@@ -121,6 +121,100 @@ pub fn last_certificate_store_error() -> CredentialStoreError {
     CredentialStoreError::CertificateStore { code }
 }
 
+/// A leaf and its provider link are made visible together, only if the
+/// destination has no certificate with this issuer and serial.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Publication {
+    Added,
+    AlreadyLinked,
+    Occupied,
+    Interrupted,
+}
+
+#[cfg(windows)]
+pub struct KeyLink<'a> {
+    pub provider: &'a str,
+    pub container: &'a str,
+    pub friendly_name: Option<&'a str>,
+}
+
+#[cfg(windows)]
+impl KeyLink<'_> {
+    fn owns(&self, context: CertContext<'_>) -> bool {
+        context
+            .key_provider_info()
+            .is_some_and(|(provider, container)| {
+                provider == self.provider && container == self.container
+            })
+    }
+
+    fn bind(&self, context: &OwnedContext) -> Result<(), CredentialStoreError> {
+        use windows_sys::Win32::Security::Cryptography::{
+            CERT_FRIENDLY_NAME_PROP_ID, CRYPT_INTEGER_BLOB, CertSetCertificateContextProperty,
+        };
+
+        let mut provider = encode_wide(self.provider);
+        let mut container = encode_wide(self.container);
+        let info = CRYPT_KEY_PROV_INFO {
+            pwszContainerName: container.as_mut_ptr(),
+            pwszProvName: provider.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: the context is live. Windows copies the structure and both
+        // NUL-terminated strings before returning.
+        if unsafe {
+            CertSetCertificateContextProperty(
+                context.0.as_ptr(),
+                CERT_KEY_PROV_INFO_PROP_ID,
+                0,
+                (&raw const info).cast(),
+            )
+        } == 0
+        {
+            return Err(last_certificate_store_error());
+        }
+        if let Some(label) = self.friendly_name {
+            let mut friendly = encode_wide(label);
+            let blob = CRYPT_INTEGER_BLOB {
+                cbData: encoded_length(size_of_val(friendly.as_slice()))?,
+                pbData: friendly.as_mut_ptr().cast(),
+            };
+            // SAFETY: the blob borrows the entire terminated string for the
+            // call. A missing display label does not affect the key binding.
+            unsafe {
+                CertSetCertificateContextProperty(
+                    context.0.as_ptr(),
+                    CERT_FRIENDLY_NAME_PROP_ID,
+                    0,
+                    (&raw const blob).cast(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn encoded_length(size: usize) -> Result<u32, CredentialStoreError> {
+    u32::try_from(size).map_err(|_| CredentialStoreError::CertificateStore {
+        code: windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
+    })
+}
+
+#[cfg(windows)]
+struct OwnedContext(core::ptr::NonNull<CERT_CONTEXT>);
+
+#[cfg(windows)]
+impl Drop for OwnedContext {
+    fn drop(&mut self) {
+        // SAFETY: owns exactly one reference returned by Create or Add.
+        unsafe {
+            CertFreeCertificateContext(self.0.as_ptr());
+        }
+    }
+}
+
 /// An open Windows `HCERTSTORE`, closed on drop.
 #[cfg(windows)]
 pub struct CertStore(HCERTSTORE);
@@ -134,6 +228,82 @@ impl core::fmt::Debug for CertStore {
 
 #[cfg(windows)]
 impl CertStore {
+    pub(crate) fn add_linked(
+        &self,
+        leaf: &refineid_cms::x509::OwnedCert,
+        link: &KeyLink<'_>,
+        unchanged: &mut impl FnMut() -> bool,
+    ) -> Result<Publication, CredentialStoreError> {
+        use windows_sys::Win32::Foundation::{CRYPT_E_EXISTS, ERROR_INVALID_DATA};
+        use windows_sys::Win32::Security::Cryptography::{
+            CERT_STORE_ADD_NEW, CertAddCertificateContextToStore, CertCreateCertificateContext,
+            X509_ASN_ENCODING,
+        };
+        if leaf.declares_ca() {
+            return Err(CredentialStoreError::CertificateStore {
+                code: ERROR_INVALID_DATA,
+            });
+        }
+        let der = leaf.to_der();
+        let size = encoded_length(der.len())?;
+        // SAFETY: Windows copies exactly the supplied DER slice.
+        let raw = unsafe { CertCreateCertificateContext(X509_ASN_ENCODING, der.as_ptr(), size) };
+        let detached =
+            OwnedContext(core::ptr::NonNull::new(raw).ok_or_else(last_certificate_store_error)?);
+        link.bind(&detached)?;
+        if !unchanged() {
+            return Ok(Publication::Interrupted);
+        }
+        let mut added = core::ptr::null_mut();
+        // SAFETY: both handles are live and added is an out-parameter.
+        // ADD_NEW never changes a concurrent publisher's key association.
+        if unsafe {
+            CertAddCertificateContextToStore(
+                self.as_raw(),
+                detached.0.as_ptr(),
+                CERT_STORE_ADD_NEW,
+                &raw mut added,
+            )
+        } == 0
+        {
+            let error = last_certificate_store_error();
+            if !matches!(error, CredentialStoreError::CertificateStore { code } if code == CRYPT_E_EXISTS.cast_unsigned())
+            {
+                return Err(error);
+            }
+            let mut matching = false;
+            self.for_each(|ctx| {
+                if link.owns(ctx)
+                    && refineid_cms::x509::OwnedCert::from_der(ctx.encoded_der())
+                        .is_ok_and(|candidate| &candidate == leaf)
+                {
+                    matching = true;
+                }
+            });
+            return Ok(if matching && unchanged() {
+                Publication::AlreadyLinked
+            } else {
+                Publication::Occupied
+            });
+        }
+        let owned = OwnedContext(core::ptr::NonNull::new(added).ok_or(
+            CredentialStoreError::CertificateStore {
+                code: UNSPECIFIED_STORE_ERROR_CODE,
+            },
+        )?);
+        if unchanged() {
+            return Ok(Publication::Added);
+        }
+        let inserted = CertContext {
+            raw: owned.0.as_ptr(),
+            _lifetime: core::marker::PhantomData,
+        };
+        if link.owns(inserted) {
+            inserted.delete_duplicated()?;
+        }
+        Ok(Publication::Interrupted)
+    }
+
     /// Opens an existing `CurrentUser` system store named `store_name` (such as
     /// `"My"` or `"CA"`).
     pub fn open_current_user(store_name: &str) -> Result<Self, CredentialStoreError> {

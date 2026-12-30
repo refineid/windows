@@ -29,7 +29,7 @@ use refineid_rapp_core::view;
 
 use crate::gatt::{BleLink, BleLinkError};
 use crate::link::AdvertiserAddress;
-use crate::scan::{ScanError, ScannedAdvertiser, scan};
+use crate::scan::{ScanError, ScannedAdvertiser, scan_until};
 
 /// One scan for advertisers before each round of dials.
 const SCAN_WINDOW: Duration = Duration::from_secs(4);
@@ -89,7 +89,13 @@ pub fn reach_session<Store: PairingStore>(
     cause: DialCause,
     progress: impl FnMut(Attempt<'_>),
 ) -> Result<Session<BleLink>, ReachError> {
-    reach(pair_id, key, window, cause, progress, |link| {
+    let withdrawal = requester.withdrawal();
+    let stopped = || {
+        withdrawal
+            .as_ref()
+            .is_some_and(refineid_rapp_core::engine::Withdrawal::is_raised)
+    };
+    reach(pair_id, key, window, cause, progress, &stopped, |link| {
         requester.connect(pair_id, link)
     })
 }
@@ -103,12 +109,18 @@ fn reach<T>(
     window: Duration,
     cause: DialCause,
     mut progress: impl FnMut(Attempt<'_>),
+    stopped: &dyn Fn() -> bool,
     mut open: impl FnMut(BleLink) -> Result<T, SessionError>,
 ) -> Result<T, ReachError> {
     let deadline = Instant::now() + window;
     let mut refused: BTreeSet<AdvertiserAddress> = BTreeSet::new();
     while Instant::now() < deadline {
-        let advertisers = scan(SCAN_WINDOW).map_err(ReachError::Scan)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let advertisers =
+            scan_until(SCAN_WINDOW.min(remaining), stopped).map_err(ReachError::Scan)?;
+        if stopped() {
+            return Err(ReachError::Pairing(SessionError::Withdrawn));
+        }
         view::look(
             pair_id,
             advertisers
@@ -124,6 +136,9 @@ fn reach<T>(
         }
         let mut dialed = false;
         for advertiser in &advertisers {
+            if stopped() {
+                return Err(ReachError::Pairing(SessionError::Withdrawn));
+            }
             if refused.contains(&advertiser.address) {
                 continue;
             }

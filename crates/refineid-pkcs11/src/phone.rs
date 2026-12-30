@@ -32,19 +32,17 @@ use refineid_rapp_core::clock::unix_time_ms;
 use refineid_rapp_core::engine::{
     OperationOutcome, Requester, RequesterConfig, SessionError, Withdrawal,
 };
+use refineid_rapp_core::identity::ReportedCard;
 use refineid_rapp_core::ids::PairId;
-use refineid_rapp_core::message::{
-    CardPresence, CardStatusMessage, CertificateFingerprint, CloseReason, ResultError,
-};
-use refineid_rapp_core::operations::{
-    CardKeyProfile, CardOperation, CardOperationResult, CertificateKind, SignatureAlgorithm,
-};
+use refineid_rapp_core::message::{CertificateFingerprint, CloseReason, ResultError};
+use refineid_rapp_core::operations::{CardKeyProfile, CardOperationResult, SignatureAlgorithm};
 use refineid_rapp_core::store::{PairingRecord, PairingStore as _, offer_stands};
-use refineid_rapp_core::stream::{DialCause, dial_session};
+use refineid_rapp_core::stream::{DialCause, dial_session_until};
 use refineid_remote::{
     DigestLength, DisplayText, RemoteKeyProfile, RsaPkcs1Hash, Sha2Alg, SignatureRequest,
     SignatureScheme,
 };
+use refineid_windows_credential_store::routing::{check_session, phone_window};
 use refineid_windows_credential_store::{ProtectedPairingStore, offered_phone_certificate};
 
 use crate::wake::Wake;
@@ -58,11 +56,6 @@ const BROWSE_WINDOW: Duration = Duration::from_secs(2);
 
 /// The context when this computer has no name: the product's.
 const FALLBACK_CONTEXT: &str = "RefineID";
-
-/// How long a dial's fresh session waits for the phone's first card report
-/// (RAPP v26.11.2 section 8.4 item 1): the phone sends it right after
-/// `session.ready`.
-const FIRST_CARD_REPORT_WAIT: Duration = Duration::from_secs(5);
 
 /// The operation lifetime sent on the wire, in milliseconds.
 const OPERATION_LIFETIME_MS: u64 = OPERATION_LIFETIME.as_secs() * 1_000;
@@ -111,6 +104,8 @@ impl PhoneSource {
                 // as they were.
                 if let Err(error) = store.follow() {
                     refineid_dev_errors::report!(Pkcs11, "pairing store not followed", error);
+                    self.wake.forget();
+                    return None;
                 }
             }
             None => match ProtectedPairingStore::load() {
@@ -213,46 +208,29 @@ fn confirmed_certificate(pair_id: PairId, withdrawal: &Withdrawal) -> Option<Own
         .usable_pairing()
         .filter(|record| record.pair_id() == pair_id)
         .and_then(PairingRecord::serving_record)?;
-    let transport = dial_session(keys, &[], BROWSE_WINDOW, DialCause::ConsumerRequest).ok()?;
-    let mut requester =
-        Requester::new(RequesterConfig::this_computer(), store).following(withdrawal.clone());
-    let mut session = requester.connect(pair_id, transport).ok()?;
-    let reported = Instant::now();
-    while session.end().is_none()
-        && session.card_status().is_none()
-        && reported.elapsed() < FIRST_CARD_REPORT_WAIT
-    {
-        // An ended session is noticed by the loop.
-        let _ = requester.keep_alive(&mut session);
+    let stopped = withdrawal.clone();
+    let access = phone_window(move || stopped.is_raised());
+    if access.is_raised() {
+        return None;
     }
-    let certificate = match session.card_status() {
-        Some(CardStatusMessage {
-            card: CardPresence::Present(fingerprint, ..),
-            ..
-        }) if session.end().is_none() => {
-            let operation = CardOperation::ReadCertificate {
-                kind: CertificateKind::Authentication,
-            };
-            match requester.execute(&mut session, &operation, OPERATION_LIFETIME_MS) {
-                Ok(OperationOutcome::Completed(CardOperationResult::Certificate(der)))
-                    if CertificateFingerprint::of_certificate(&der) == fingerprint =>
-                {
-                    OwnedCert::from_der(&der).ok()
-                }
-                _ => {
-                    refineid_dev_errors::report!(
-                        Pkcs11,
-                        "certificate not read",
-                        "the session confirmed no card"
-                    );
-                    None
-                }
-            }
-        }
-        _ => None,
-    };
+    let transport = dial_session_until(
+        keys,
+        &[],
+        BROWSE_WINDOW,
+        DialCause::ConsumerRequest,
+        &|| access.is_raised(),
+    )
+    .ok()?;
+    let mut requester = Requester::new(RequesterConfig::this_computer(), store).following(access);
+    let mut session = requester.connect(pair_id, transport).ok()?;
+    check_session(&mut requester, &mut session).ok()?;
+    let certificate = requester
+        .await_card_report(&mut session)
+        .and_then(|_| requester.confirm_authentication(&mut session, OPERATION_LIFETIME_MS))
+        .map(|identity| identity.certificate().clone());
     // A session the phone already closed is not closed again (section 4.6
     // item 4).
+    check_session(&mut requester, &mut session).ok()?;
     requester.disconnect(&mut session, CloseReason::UserDisconnect);
     certificate
 }
@@ -329,9 +307,19 @@ fn run_signature(
         request.digest().to_vec(),
     )
     .ok_or(RemoteSignError::Unsupported)?;
-    let transport = dial_session(keys, &[], BROWSE_WINDOW, DialCause::ConsumerRequest)
-        .map_err(|_| RemoteSignError::Unreachable)?;
-    let mut requester = Requester::new(RequesterConfig::this_computer(), store);
+    let access = phone_window(|| false);
+    if access.is_raised() {
+        return Err(RemoteSignError::Withdrawn);
+    }
+    let transport = dial_session_until(
+        keys,
+        &[],
+        BROWSE_WINDOW,
+        DialCause::ConsumerRequest,
+        &|| access.is_raised(),
+    )
+    .map_err(|_| RemoteSignError::Unreachable)?;
+    let mut requester = Requester::new(RequesterConfig::this_computer(), store).following(access);
     let mut session = match requester.connect(pair_id, transport) {
         Ok(session) => session,
         Err(SessionError::ClosedByPeer(CloseReason::PairingRevoked)) => {
@@ -339,9 +327,25 @@ fn run_signature(
         }
         Err(_) => return Err(RemoteSignError::Unreachable),
     };
+    let _ = requester.await_card_report(&mut session);
+    check_session(&mut requester, &mut session).map_err(|_| RemoteSignError::Withdrawn)?;
+    let live = ReportedCard::current(&session);
+    if !live.is_some_and(|card| {
+        card.pair() == pair_id
+            && card.fingerprint() == CertificateFingerprint::of_certificate(&certificate.to_der())
+    }) {
+        requester.disconnect(&mut session, CloseReason::UserDisconnect);
+        return Err(RemoteSignError::Withdrawn);
+    }
     let lifetime = u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX);
-    let outcome = requester.execute(&mut session, &operation, lifetime);
-    // A session the phone already closed is not closed again (section 4.6
+    let selected = session.observation().ok_or(RemoteSignError::Withdrawn)?;
+    let outcome =
+        requester.execute_selected(&mut session, selected, &operation, lifetime, &mut |_| {});
+    check_session(&mut requester, &mut session).map_err(|_| RemoteSignError::Withdrawn)?;
+    if ReportedCard::current(&session) != live {
+        requester.disconnect(&mut session, CloseReason::ServiceWithdrawn);
+        return Err(RemoteSignError::Withdrawn);
+    }
     // item 4).
     requester.disconnect(&mut session, CloseReason::UserDisconnect);
     match outcome.map_err(|_| RemoteSignError::Ambiguous)? {
