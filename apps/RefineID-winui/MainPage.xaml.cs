@@ -1152,6 +1152,36 @@ internal sealed partial class MainPage : Page
             : PinCodeTask.ChangePin1;
     }
 
+    internal LocalCardSnapshot? EnrolledCard =>
+        !this.modalDialogOpen
+        && !this.documentBusy
+        && this.localCard is { SavedCan: true, TravelEvents: not null }
+            ? this.localCard
+            : null;
+
+    internal async Task ForgetCanAsync(LocalCardSnapshot selected)
+    {
+        if (!ReferenceEquals(this.EnrolledCard, selected))
+        {
+            return;
+        }
+        try
+        {
+            if (await Task.Run(() => LocalCardService.ForgetCan(selected)).ConfigureAwait(true))
+            {
+                this.inspectedReaders = null;
+                if (this.isLoaded)
+                {
+                    await this.InspectLocalCardOnChangeAsync().ConfigureAwait(true);
+                }
+            }
+        }
+        catch (NativeRappException)
+        {
+            this.ShowStatusError(Strings.Get("UnexpectedOperationError"));
+        }
+    }
+
     private async Task PromptAccessNumberAsync(string reader)
     {
         if (
@@ -1165,18 +1195,20 @@ internal sealed partial class MainPage : Page
             return;
         }
 
-        var dialog = new AccessNumberDialog(reader) { XamlRoot = this.XamlRoot };
+        bool primed;
         this.modalDialogOpen = true;
         try
         {
-            _ = await dialog.ShowAsync();
+            primed = await AccessNumberWindow
+                .ShowAsync(reader, this.inventory.Observations.GetValueOrDefault(reader))
+                .ConfigureAwait(true);
         }
         finally
         {
             this.modalDialogOpen = false;
         }
 
-        if (dialog.Primed && this.isLoaded)
+        if (primed && this.isLoaded)
         {
             this.inspectedReaders = null;
             await this.InspectLocalCardOnChangeAsync().ConfigureAwait(true);

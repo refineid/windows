@@ -527,7 +527,7 @@ impl<'a> PcscReaders<'a> {
         if !registered.is_empty() {
             mark(Stage::Discovery);
             discovery
-                .refresh_bundles(
+                .refresh_bundles_with_can(
                     |id| {
                         // Core calls this after its inventory, immediately before
                         // opening each reader. Do not start a public selection
@@ -541,6 +541,11 @@ impl<'a> PcscReaders<'a> {
                             *name == id.as_str()
                                 && card.atr().is_ok_and(|observed| *atr == &observed)
                         })
+                    },
+                    |profile| {
+                        refineid_windows_credential_store::read_can(&profile.pcsc_atr())
+                            .ok()
+                            .flatten()
                     },
                 )
                 .ok()?;
@@ -777,6 +782,7 @@ fn read_inventory(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>
     let names = reader_names(context.list_readers_owned())?;
     let mut states: Vec<ReaderState> = names
         .into_iter()
+        .filter(|name| !name.to_str().is_ok_and(ReaderStatus::is_internal_slot))
         .map(|name| ReaderState::new(name, State::UNAWARE))
         .collect();
     // A zero wait that timed out leaves a state Windows did not report as
@@ -789,7 +795,7 @@ fn read_inventory(context: &Context) -> Option<(ReadersReading, Vec<ReaderState>
             Err(_) => return None,
         }
     }
-    // Keep every native state in the PC/SC wait set. Only Core's physical
+    // Keep the remaining states in the PC/SC wait set. Only Core's physical
     // slots belong to the inventory used for selection and reconciliation.
     let mut readers = Vec::with_capacity(states.len());
     let mut slots = Vec::with_capacity(states.len());

@@ -382,10 +382,27 @@ Framework card identifier (`GET DATA` tag `7F68` under the SC PnP AID),
 which the card itself must carry. The install sections are those of the
 inbox `msclmd.inf`: `Include=umpass.inf` with all five `UmPass` sections.
 The INF writes no registry, copies no files and has no `DefaultInstall`: the
-MSI stays the one writer of the Calais registrations. The organisation card
-has no registration, so the INF does not name it. A contactless citizen card
-has the same historical bytes as the contact one, so the INF names it too,
-although the MSI's contact-ATR registrations do not bind it.
+MSI stays the one writer of the Calais registrations. A known citizen NFC profile shares the contact
+card's historical bytes and INF identifier. The MSI also registers its
+complete proximity response with an exact mask.
+
+### Citizen NFC
+
+The app offers enrollment only on a recognized pad presentation. It
+binds the form to that reader and generation. Core checks EF.CardAccess,
+PACE, the protected serial and citizen numbering in one transaction.
+The user chooses whether to save the printed CAN. Only the local
+credential adapter persists it. The travel window uses a separate RAM
+cache. No credential passes over RAPP.
+
+The per-user watcher supplies the enrolled CAN to Core's
+`refresh_bundles_with_can`. The usual readiness and issuer rules apply.
+The minidriver uses the handle supplied by the Base CSP and Core's
+`open_citizen`. On replacement it checks the original slot, generation
+and protected serial before it adopts the channel. The initial lookup
+uses the proximity profile. The replacement lookup uses the serial only.
+A contact read failure cannot switch an operation to PACE. The separate
+Firefox PKCS#11 module does not consume these Windows registrations.
 
 ### Signing
 Windows stages a driver package only with a signed catalog

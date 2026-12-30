@@ -415,6 +415,10 @@ impl ContactInsertion {
         Self::new(cd.hScard, plain.reader_state(cd.hSCardCtx).ok()?)
     }
 
+    pub(crate) fn same_slot(&self, other: &Self) -> bool {
+        self.slot == other.slot
+    }
+
     pub(crate) fn confirmed(&self, after: Option<&Self>) -> Result<(), DWORD> {
         if after != Some(self) {
             return Err(SCARD_E_INVALID_HANDLE);

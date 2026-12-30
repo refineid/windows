@@ -68,6 +68,29 @@ public sealed class XamlTests
     }
 
     [Fact]
+    public void Nfc_enrollment_is_a_window_with_one_explicit_save_action()
+    {
+        var elements = Elements("AccessNumberWindow.xaml").ToList();
+        Assert.Equal("Window", elements.First().Name.LocalName);
+        var input = Assert.Single(elements, e => e.Name.LocalName == "PasswordBox");
+        Assert.Equal("AccessNumberBox", input.Attribute(AutomationId)?.Value);
+        var save = Assert.Single(elements, e => e.Name.LocalName == "Button");
+        Assert.Equal("SaveCan", save.Attribute(AutomationId)?.Value);
+        Assert.Equal("False", save.Attribute("IsEnabled")?.Value);
+        Assert.Contains(
+            elements,
+            e => e.Name.LocalName == "KeyboardAccelerator" && e.Attribute("Key")?.Value == "Escape"
+        );
+        foreach (var language in Repository.Languages)
+        {
+            var texts = Repository.Resources(language);
+            Assert.NotEmpty(texts["NfcWindowTitle"]);
+            Assert.NotEmpty(texts["NfcSave.Content"]);
+            Assert.NotEmpty(texts["ForgetCan.Content"]);
+        }
+    }
+
+    [Fact]
     public void The_identity_icon_and_name_share_one_action_without_a_separate_travel_button()
     {
         var elements = Elements("MainPage.xaml").ToList();

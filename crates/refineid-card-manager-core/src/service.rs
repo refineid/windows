@@ -8,7 +8,7 @@ use crate::card_pin::{
     ActivateOptions, ActivateReport, CardPinError, ChangePinOptions, ChangePinReport,
     UnblockPinOptions, UnblockPinReport,
 };
-use refineid_atr::{Atr, Convention, TdByte};
+use refineid_atr::Atr;
 pub use refineid_card_ops::inspect::ReaderInventory;
 pub use refineid_card_ops::inspect::{CardSnapshot, ContactlessSnapshot};
 use refineid_card_ops::{ChipSerial, document::DocumentRegistry, inspect as cards, pin};
@@ -62,24 +62,7 @@ pub fn contactless_after_inspection(filter: &ReaderFilter, failure: &CardPinErro
     if !contact_absent(miss) {
         return None;
     }
-    let atr = contactless_lookup_atr(Some(filter)).ok()??;
-    windows_contactless(&atr).then_some(atr)
-}
-
-// Windows PC/SC, “ATR format for ISO14443-4 cards”. The reader supplies
-// the same two interface groups regardless of the ATS historical bytes.
-// https://learn.microsoft.com/windows-hardware/drivers/nfc/pc-sc-interface
-fn windows_contactless(atr: &Atr) -> bool {
-    let [first, second] = atr.interface_groups() else {
-        return false;
-    };
-    atr.convention() == Convention::Direct
-        && atr
-            .interface_groups()
-            .iter()
-            .all(|group| group.ta().is_none() && group.tb().is_none() && group.tc().is_none())
-        && first.td().map(TdByte::protocol_indicator) == Some(0)
-        && second.td().map(TdByte::protocol_indicator) == Some(1)
+    contactless_lookup_atr(Some(filter)).ok()?
 }
 
 const fn contact_absent(error: &ReaderPickError) -> bool {
@@ -97,6 +80,11 @@ pub fn contactless_lookup_atr(
     reader_filter: Option<&ReaderFilter>,
 ) -> Result<Option<Atr>, CardPinError> {
     cards::contactless_lookup_atr(&PcscBackend, reader_filter)
+        .map(|response| response.filter(personal_nfc))
+}
+
+fn personal_nfc(atr: &Atr) -> bool {
+    refineid_atr::fineid::CitizenNfc::from_atr(atr).is_some()
 }
 
 /// Inspect a contactless card over a local PACE channel.
@@ -104,10 +92,17 @@ pub fn contactless_lookup_atr(
 /// # Errors
 /// Returns Core selection, PACE and inspection failures.
 pub fn inspect_contactless(
-    reader_filter: Option<&ReaderFilter>,
+    reader: &str,
+    events: u32,
     can: &Can,
 ) -> Result<ContactlessSnapshot, CardPinError> {
-    cards::inspect_contactless(&PcscBackend, reader_filter, can).inspect_err(|error| {
+    DocumentRegistry::inspect_citizen_at(
+        &PcscBackend,
+        &ReaderId::new(reader.to_owned()),
+        events,
+        can,
+    )
+    .inspect_err(|error| {
         refineid_dev_errors::report!(CardService, "contactless inspection failed", error);
     })
 }
@@ -187,19 +182,23 @@ pub fn reader_filter(reader: String) -> ReaderFilter {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReaderPickError, contact_absent, windows_contactless};
+    use super::{ReaderPickError, contact_absent, personal_nfc};
     use refineid_atr::fineid::FineidCardModel;
 
     #[test]
     fn card_access_on_a_contact_card_is_not_evidence_of_nfc() {
         for model in FineidCardModel::all_known() {
             for atr in model.contact_atrs() {
-                assert!(!windows_contactless(&atr));
+                assert!(!personal_nfc(&atr));
             }
         }
         let contactless = FineidCardModel::FinnishPassport.contactless_atrs();
         assert!(!contactless.is_empty());
-        assert!(contactless.iter().all(windows_contactless));
+        assert!(!contactless.iter().any(personal_nfc));
+        for profile in refineid_atr::fineid::CitizenNfc::ALL {
+            let atr = super::Atr::new(profile.pcsc_atr()).expect("known citizen pad");
+            assert!(personal_nfc(&atr));
+        }
     }
 
     #[test]

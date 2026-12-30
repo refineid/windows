@@ -507,17 +507,17 @@
   <data name="ContactlessAccessNumber" xml:space="preserve">
     <value>Enter card access number (CAN)</value>
   </data>
-  <data name="AccessNumberDialog.Title" xml:space="preserve">
-    <value>Card access number (CAN)</value>
+  <data name="ForgetCan.Content" xml:space="preserve">
+    <value>Forget this card's CAN</value>
   </data>
-  <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
-    <value>Cancel</value>
+  <data name="NfcWindowTitle" xml:space="preserve">
+    <value>Contactless access (NFC)</value>
   </data>
-  <data name="AccessNumberBox.AutomationProperties.Name" xml:space="preserve">
-    <value>Card access number (CAN)</value>
+  <data name="NfcSave.Content" xml:space="preserve">
+    <value>Save CAN in Windows</value>
   </data>
-  <data name="AccessNumberReveal.AutomationProperties.Name" xml:space="preserve">
-    <value>Show CAN</value>
+  <data name="NfcStorageError" xml:space="preserve">
+    <value>Unable to save the CAN.</value>
   </data>
   <data name="AccessNumberWaitRing.AutomationProperties.Name" xml:space="preserve">
     <value>Proving the access number</value>

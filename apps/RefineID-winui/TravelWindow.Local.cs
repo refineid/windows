@@ -165,7 +165,7 @@ internal sealed partial class TravelWindow
                 && this.Status.Visibility == Visibility.Visible
             )
             {
-                this.Place(expanded: false);
+                CardWindowLayout.Place(this, this.window, this.Surface);
             }
         }
     }

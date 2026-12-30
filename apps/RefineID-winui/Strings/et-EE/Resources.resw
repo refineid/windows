@@ -507,17 +507,17 @@
   <data name="ContactlessAccessNumber" xml:space="preserve">
     <value>Sisesta kaardi CAN</value>
   </data>
-  <data name="AccessNumberDialog.Title" xml:space="preserve">
-    <value>Kaardi juurdepääsunumber (CAN)</value>
+  <data name="ForgetCan.Content" xml:space="preserve">
+    <value>Unusta kaardi CAN</value>
   </data>
-  <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
-    <value>Loobu</value>
+  <data name="NfcWindowTitle" xml:space="preserve">
+    <value>Kontaktivaba lugemine (NFC)</value>
   </data>
-  <data name="AccessNumberBox.AutomationProperties.Name" xml:space="preserve">
-    <value>Kaardi juurdepääsunumber (CAN)</value>
+  <data name="NfcSave.Content" xml:space="preserve">
+    <value>Salvesta CAN Windowsisse</value>
   </data>
-  <data name="AccessNumberReveal.AutomationProperties.Name" xml:space="preserve">
-    <value>Kuva CAN</value>
+  <data name="NfcStorageError" xml:space="preserve">
+    <value>CAN-i ei saanud salvestada.</value>
   </data>
   <data name="AccessNumberWaitRing.AutomationProperties.Name" xml:space="preserve">
     <value>Juurdepääsunumbri kontrollimine</value>

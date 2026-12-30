@@ -13,18 +13,23 @@
     reason = "This private transport module still uses pub(crate) for crate-internal ABI plumbing and consistency with sibling modules"
 )]
 
+use crate::cardmod::ContactInsertion;
+use crate::ffi::{SCARD_E_INVALID_HANDLE, SCARDCONTEXT};
 use refineid_apdu::continuation::{ChainError, ResponseChain};
 use refineid_apdu::{
     CardTransport, CommandApdu, CredentialCommand, ResponseApdu, TransportErrorExt,
     TransportErrorKind, TransportOutcome,
 };
-#[cfg(test)]
-use refineid_atr::AtrError;
-use refineid_atr::{Atr, fineid::FineidCardModel};
+use refineid_atr::{
+    Atr,
+    fineid::{CitizenNfc, FineidCardModel},
+};
 use refineid_auth::Pin2;
-use refineid_pace::{OpenedByCan, PaceSession, SmError, SmTransport};
+use refineid_card_ops::document::{DocumentRegistry, NativeDocumentTransaction};
+use refineid_pace::{OpenedByCan, SmError, SmTransport};
 use refineid_pkcs15::{Pkcs15Error, Pkcs15Ops as _};
 use refineid_sign::{QualifiedSignSession, QualifiedUnlockError, SignScheme, SigningKey};
+use refineid_windows_credential_store::{read_can, read_can_for_serial};
 
 use windows_sys::Win32::Security::Credentials::{
     SCARD_READERSTATEW, SCARD_RESET_CARD, SCARD_SHARE_EXCLUSIVE, SCARD_SHARE_SHARED,
@@ -185,8 +190,10 @@ impl Drop for ScardTransaction {
 pub(crate) struct WinScardTransport {
     /// Open card handle from `CARD_DATA`.
     pub(crate) h_card: SCARDHANDLE,
-    /// Raw ATR bytes from `CARD_DATA`, parsed on demand in [`Self::atr`].
-    pub(crate) atr: Vec<u8>,
+    /// Windows resource manager supplying this handle.
+    pub(crate) context: SCARDCONTEXT,
+    /// Parsed at the `CARD_DATA` boundary.
+    pub(crate) atr: Atr,
     /// Active transmission protocol of `h_card`.
     pub(crate) protocol: ScardProtocol,
 }
@@ -203,17 +210,25 @@ pub(crate) enum CardSessionTransport {
     /// PACE secure messaging over a contactless PC/SC handle.
     Protected {
         /// Active `refineid-pace` secure-messaging channel.
-        transport: SmTransport<WinScardTransport, OpenedByCan>,
+        transport: Box<SmTransport<WinScardTransport, OpenedByCan>>,
         /// Active PC/SC handle associated with `transport`.
         h_card: SCARDHANDLE,
-        /// Raw ATR bytes captured from `CARD_DATA`.
-        atr: Vec<u8>,
+        context: SCARDCONTEXT,
+        insertion: ContactInsertion,
+        atr: Atr,
         /// Active PC/SC transmission protocol.
         protocol: ScardProtocol,
-        /// Physical card chip serial once read inside PACE, used to look up
-        /// the card's personal CAN by physical card rather than ATR family.
-        chip_serial: Option<refineid_pkcs15::ChipSerial>,
+        /// The identity proved inside this PACE channel.
+        chip_serial: refineid_pkcs15::ChipSerial,
     },
+}
+
+/// Only initial discovery can consult the profile. A reopened channel
+/// must use the exact serial from the previously proven insertion.
+#[derive(Clone, Copy)]
+pub(crate) enum NfcAccess<'a> {
+    Initial(CitizenNfc),
+    Reopen(&'a ContactInsertion, &'a refineid_pkcs15::ChipSerial),
 }
 
 impl CardSessionTransport {
@@ -222,36 +237,42 @@ impl CardSessionTransport {
         Self::Plain(transport)
     }
 
-    /// Adopt a transport and its freshly established PACE session.
-    pub(crate) fn protected(
-        transport: WinScardTransport,
-        session: PaceSession<OpenedByCan>,
-    ) -> Self {
-        let h_card = transport.h_card;
-        let atr = transport.atr.clone();
-        let protocol = transport.protocol;
-        Self::Protected {
-            transport: SmTransport::new(transport, session),
+    /// The caller holds the Base CSP transaction. A replacement must
+    /// prove both the original reader generation and the protected serial.
+    pub(crate) fn protected(raw: WinScardTransport, access: NfcAccess<'_>) -> Result<Self, DWORD> {
+        let h_card = raw.h_card;
+        let context = raw.context;
+        let atr = raw.atr.clone();
+        let protocol = raw.protocol;
+        let insertion = ContactInsertion::new(h_card, raw.reader_state(context)?)
+            .ok_or(SCARD_E_INVALID_HANDLE)?;
+        let (saved, expected) = match access {
+            NfcAccess::Initial(profile) => (read_can(&profile.pcsc_atr()), None),
+            NfcAccess::Reopen(original, serial) => {
+                if !original.same_slot(&insertion) {
+                    return Err(SCARD_E_INVALID_HANDLE);
+                }
+                (
+                    read_can_for_serial(serial.as_str().as_bytes()),
+                    Some(serial),
+                )
+            }
+        };
+        let can = saved
+            .map_err(|_| SCARD_F_INTERNAL_ERROR)?
+            .ok_or(SCARD_E_INVALID_HANDLE)?;
+        let (transport, chip_serial) = DocumentRegistry::open_citizen(raw, &can, expected)
+            .map_err(|_| SCARD_E_INVALID_HANDLE)?
+            .into_parts();
+        Ok(Self::Protected {
+            transport: Box::new(transport),
             h_card,
+            context,
+            insertion,
             atr,
             protocol,
-            chip_serial: None,
-        }
-    }
-
-    /// Record the physical card's chip serial read inside PACE.
-    pub(crate) fn set_chip_serial(&mut self, serial: refineid_pkcs15::ChipSerial) {
-        if let Self::Protected { chip_serial, .. } = self {
-            *chip_serial = Some(serial);
-        }
-    }
-
-    /// Physical card chip serial when known on a protected contactless transport.
-    pub(crate) fn chip_serial(&self) -> Option<&refineid_pkcs15::ChipSerial> {
-        match self {
-            Self::Plain(_) => None,
-            Self::Protected { chip_serial, .. } => chip_serial.as_ref(),
-        }
+            chip_serial,
+        })
     }
 
     /// Whether every application command is currently PACE-protected.
@@ -277,35 +298,26 @@ impl CardSessionTransport {
         }
     }
 
-    /// Refresh a protected contactless session after Windows changed the card
-    /// handle: runs `open_pace` on a fresh raw transport for `live_h_card` and
-    /// installs the replacement `SmTransport` only if PACE succeeds.
-    pub(crate) fn refresh_protected<E>(
-        &mut self,
-        live_h_card: SCARDHANDLE,
-        open_pace: impl FnOnce(&mut WinScardTransport) -> Result<PaceSession<OpenedByCan>, E>,
-    ) -> Result<(), E> {
+    /// Never reuse a previous protected identity on a replacement handle.
+    pub(crate) fn refresh_protected(&mut self, live_h_card: SCARDHANDLE) -> Result<(), DWORD> {
         let Self::Protected {
+            context,
+            insertion,
             atr,
             protocol,
             chip_serial,
             ..
         } = self
         else {
-            return Ok(());
+            return Err(SCARD_E_INVALID_HANDLE);
         };
-        let preserved_serial = chip_serial.clone();
-        let mut raw = WinScardTransport {
+        let raw = WinScardTransport {
             h_card: live_h_card,
+            context: *context,
             atr: atr.clone(),
             protocol: *protocol,
         };
-        let session = open_pace(&mut raw)?;
-        let mut refreshed = Self::protected(raw, session);
-        if let Some(serial) = preserved_serial {
-            refreshed.set_chip_serial(serial);
-        }
-        *self = refreshed;
+        *self = Self::protected(raw, NfcAccess::Reopen(insertion, chip_serial))?;
         Ok(())
     }
 
@@ -316,19 +328,12 @@ impl CardSessionTransport {
             Self::Protected { h_card, .. } => *h_card,
         }
     }
+}
 
-    /// Raw ATR bytes captured from `CARD_DATA`.
-    pub(crate) fn atr_bytes(&self) -> &[u8] {
-        match self {
-            Self::Plain(transport) => &transport.atr,
-            Self::Protected { atr, .. } => atr,
-        }
-    }
-
-    /// Parsed ATR from `CARD_DATA`.
-    #[cfg(test)]
-    pub(crate) fn atr(&self) -> Result<Atr, AtrError> {
-        Atr::new(self.atr_bytes())
+impl NativeDocumentTransaction for WinScardTransport {
+    fn current_atr(&self) -> Option<&Atr> {
+        self.reader_state(self.context).ok()?;
+        Some(&self.atr)
     }
 }
 
@@ -412,7 +417,7 @@ impl CardSessionSlot {
         }
         match self {
             Self::Idle(transport) => Ok(transport),
-            Self::Retired => Err(crate::ffi::SCARD_E_INVALID_HANDLE),
+            Self::Retired => Err(SCARD_E_INVALID_HANDLE),
             Self::QualifiedVerified { .. } | Self::Transitioning => Err(SCARD_F_INTERNAL_ERROR),
         }
     }
@@ -549,20 +554,19 @@ impl TransportErrorExt for TransportError {
     }
 }
 
-/// A fresh contact channel, before any document or PIN session exists.
-/// Only an exact contact ATR can select the Cosmo X startup path.
+/// The checked interface determines the initial channel before any file read.
 pub(crate) enum ContactStartup {
+    Citizen(CitizenNfc),
     CosmoX,
     Standard,
 }
 
 impl ContactStartup {
-    fn classify(atr: &[u8]) -> Self {
-        match Atr::new(atr)
-            .ok()
-            .as_ref()
-            .and_then(FineidCardModel::from_exact_atr)
-        {
+    fn classify(atr: &Atr) -> Self {
+        if let Some(profile) = CitizenNfc::from_atr(atr) {
+            return Self::Citizen(profile);
+        }
+        match FineidCardModel::from_exact_atr(atr) {
             Some(FineidCardModel::IdemiaCosmoX) => Self::CosmoX,
             _ => Self::Standard,
         }
@@ -572,7 +576,7 @@ impl ContactStartup {
     /// request one warm reset. Never repeat a file read or a PIN command.
     pub(crate) fn prepare(
         card: &mut WinScardTransport,
-        context: crate::ffi::SCARDCONTEXT,
+        context: SCARDCONTEXT,
     ) -> Result<Self, DWORD> {
         let startup = Self::classify(&card.atr);
         if matches!(startup, Self::CosmoX) {
@@ -636,7 +640,7 @@ impl WinScardTransport {
     /// transaction (Smart Card Minidriver Overview, Transaction Management)
     /// before checking the channel. The caller ends it after the entry point.
     /// No earlier identity, readiness or authentication survives this point.
-    fn warm_start_cosmo(&mut self, context: crate::ffi::SCARDCONTEXT) -> Result<(), DWORD> {
+    fn warm_start_cosmo(&mut self, context: SCARDCONTEXT) -> Result<(), DWORD> {
         if self.protocol != ScardProtocol::T1 {
             return Err(crate::ffi::SCARD_E_COMM_DATA_LOST);
         }
@@ -672,15 +676,12 @@ impl WinScardTransport {
         Ok(())
     }
 
-    fn contact_sharing(&self, context: crate::ffi::SCARDCONTEXT) -> Result<CardSharing, DWORD> {
+    fn contact_sharing(&self, context: SCARDCONTEXT) -> Result<CardSharing, DWORD> {
         let (_, state) = self.reader_state(context)?;
         CardSharing::from_state(state)
     }
 
-    pub(crate) fn reader_state(
-        &self,
-        context: crate::ffi::SCARDCONTEXT,
-    ) -> Result<(String, DWORD), DWORD> {
+    pub(crate) fn reader_state(&self, context: SCARDCONTEXT) -> Result<(String, DWORD), DWORD> {
         const READER_NAME_UNITS: usize = 512;
         const POLL: DWORD = 0;
         const ONE_READER: DWORD = 1;
@@ -722,7 +723,7 @@ impl WinScardTransport {
             return Err(status);
         }
         CardSharing::from_state(state.dwEventState)?;
-        if state.rgbAtr.get(..state.cbAtr as usize) != Some(self.atr.as_slice()) {
+        if state.rgbAtr.get(..state.cbAtr as usize) != Some(self.atr.to_wire_bytes().as_slice()) {
             return Err(crate::ffi::SCARD_W_RESET_CARD);
         }
         let end = names
@@ -776,12 +777,6 @@ impl WinScardTransport {
             return Ok(None);
         };
         Ok(Some((buf, sw1, sw2)))
-    }
-
-    /// Parsed ATR from `CARD_DATA`.
-    #[cfg(test)]
-    pub(crate) fn atr(&self) -> Result<Atr, AtrError> {
-        Atr::new(&self.atr)
     }
 
     /// Complete a response on either T=0 or T=1 under the original transaction.
@@ -882,8 +877,10 @@ impl CardTransport for CardSessionTransport {
         match self {
             Self::Plain(transport) => CardTransport::transmit(transport, command)
                 .map_err(CardSessionTransportError::Plain),
-            Self::Protected { transport, .. } => CardTransport::transmit(transport, command)
-                .map_err(CardSessionTransportError::Protected),
+            Self::Protected { transport, .. } => {
+                CardTransport::transmit(transport.as_mut(), command)
+                    .map_err(CardSessionTransportError::Protected)
+            }
         }
     }
 
@@ -904,13 +901,7 @@ impl CardTransport for CardSessionTransport {
 
 #[cfg(test)]
 mod tests {
-    use super::{CardSessionTransport, ScardProtocol, WinScardTransport};
-
-    /// FINEID S4-1 v3.1 contact ATR for unit tests.
-    const SAMPLE_FINEID_ATR: &[u8] = &[
-        0x3B, 0x7F, 0x96, 0x00, 0x00, 0x80, 0x31, 0xB8, 0x65, 0xB0, 0x85, 0x04, 0x02, 0x1B, 0x12,
-        0x00, 0xF6, 0x82, 0x90, 0x00,
-    ];
+    use super::{Atr, CitizenNfc, ContactStartup, FineidCardModel};
 
     #[test]
     fn organizational_rsa_signature_fetches_only_the_advertised_remainder() {
@@ -993,41 +984,43 @@ mod tests {
     }
 
     #[test]
+    fn only_known_proximity_profiles_open_a_protected_session() {
+        for profile in CitizenNfc::ALL {
+            let response = Atr::new(profile.pcsc_atr()).expect("proximity response");
+            assert!(
+                matches!(ContactStartup::classify(&response), ContactStartup::Citizen(p) if p == *profile)
+            );
+        }
+        for contact in FineidCardModel::all_known()
+            .iter()
+            .flat_map(|model| model.contact_atrs())
+        {
+            assert!(!matches!(
+                ContactStartup::classify(&contact),
+                ContactStartup::Citizen(_)
+            ));
+        }
+        for passport in FineidCardModel::FinnishPassport.contactless_atrs() {
+            assert!(matches!(
+                ContactStartup::classify(&passport),
+                ContactStartup::Standard
+            ));
+        }
+    }
+
+    #[test]
     fn only_a_complete_cosmo_contact_atr_selects_the_startup_path() {
-        use super::{ContactStartup, FineidCardModel};
-        let atr = FineidCardModel::IdemiaCosmoX
-            .contact_atrs()
-            .remove(0)
-            .to_wire_bytes();
+        let atr = FineidCardModel::IdemiaCosmoX.contact_atrs().remove(0);
         assert!(matches!(
             ContactStartup::classify(&atr),
             ContactStartup::CosmoX
         ));
+        let ordinary = FineidCardModel::GemaltoMultiAppV4_2
+            .contact_atrs()
+            .remove(0);
         assert!(matches!(
-            ContactStartup::classify(&atr[1..]),
+            ContactStartup::classify(&ordinary),
             ContactStartup::Standard
         ));
-        assert!(matches!(
-            ContactStartup::classify(SAMPLE_FINEID_ATR),
-            ContactStartup::Standard
-        ));
-    }
-
-    #[test]
-    fn card_atr_survives_both_transport_layers() {
-        let transport = WinScardTransport {
-            h_card: Default::default(),
-            atr: SAMPLE_FINEID_ATR.to_vec(),
-            protocol: ScardProtocol::T0,
-        };
-        assert_eq!(
-            transport.atr().expect("sample ATR parses").to_wire_bytes(),
-            SAMPLE_FINEID_ATR
-        );
-        let session = CardSessionTransport::plain(transport);
-        assert_eq!(
-            session.atr().expect("session ATR parses").to_wire_bytes(),
-            SAMPLE_FINEID_ATR
-        );
     }
 }

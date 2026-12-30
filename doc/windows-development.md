@@ -208,6 +208,17 @@ See [build cleanup](process/agent-worktrees.md#temporary-windows-builds).
   physical card is present. If a reader reports empty after a USB write
   timeout, inspect the Windows System log. Power-cycling the reader and
   assigning it back to the guest restored it in the ARM64 lab.
+- **Local NFC**. On the ACR1581 use PICC for the pad and ICC for contact.
+  SAM is internal. With a supported citizen card on the pad, select
+  **Enter card CAN** and **Save CAN in Windows**. Verify that a second
+  protected discovery on the same insertion returns a ready authentication
+  bundle. Check its Personal store key uses the Microsoft Smart Card Key
+  Storage Provider on that exact pad. Stop if the insertion, serial or
+  retry count changes. With the holder’s permission, verify a local
+  challenge against the authentication public key before testing Edge in
+  a fresh session. Record discovery, key access and browser outcomes
+  separately. [NFC architecture](browser-architecture-and-rapp.md#citizen-nfc)
+  describes the boundaries.
 - **Browser path**. [Firefox setup](../README.md#native-arm64-firefox)
   covers the native module. Recheck registration after Firefox Refresh.
   On x64 we tested Firefox's Windows certificate bridge without a separate

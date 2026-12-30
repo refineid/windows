@@ -40,9 +40,7 @@ use refineid_doc_sign::service::reader::ReaderSignError;
 use refineid_doc_sign::service::{LocalVerifyOutcome, SignReport};
 use refineid_pace::{CAN_DIGITS, Can, CanCardType, UnvalidatedCan};
 use refineid_pkcs15::ChipSerial;
-use refineid_windows_credential_store::{
-    delete_can, read_can, read_can_for_serial, save_can_for_card,
-};
+use refineid_windows_credential_store::{read_can, read_can_for_serial, save_can_for_card};
 use refineid_windows_doc_sign::phone::{SigningSource, card_in_a_reader, displayed_source};
 use refineid_windows_doc_sign::sign::{
     DocumentOutput, DocumentSignError, DocumentSignRequest, PdfStagingFolder, sign,
@@ -127,6 +125,7 @@ struct PinRequirementFlagsDto {
 
 #[derive(Serialize)]
 struct CardSnapshotDto {
+    saved_can: bool,
     travel_events: Option<u32>,
     reader: String,
     serial: String,
@@ -198,6 +197,7 @@ impl From<CardSnapshot> for CardSnapshotDto {
         let pin2_requires_change_before_signing = snapshot.pin2_requires_change_before_signing();
         let retry_limit = snapshot.numbering.pin_retry_limit();
         Self {
+            saved_can: false,
             travel_events: refineid_card_manager_core::travel::contact_events(&snapshot),
             reader: snapshot.reader,
             serial: snapshot.serial.as_str().to_owned(),
@@ -254,6 +254,7 @@ impl From<ContactlessSnapshot> for CardSnapshotDto {
             PinReferenceScheme::Citizen => "FINEID contactless".to_owned(),
         };
         Self {
+            saved_can: true,
             travel_events: refineid_card_manager_core::travel::contactless_events(&snapshot),
             reader: snapshot.reader.clone(),
             serial: snapshot.serial.as_str().to_owned(),
@@ -842,7 +843,7 @@ pub unsafe extern "C" fn refineid_settings_inspect(
         let filter = service::reader_filter(reader);
         let snapshot = match service::inspect(Some(&filter)) {
             Ok(snapshot) => CardSnapshotDto::from(snapshot),
-            Err(contact_error) => inspect_over_contactless(&filter, &contact_error)?,
+            Err(contact_error) => inspect_over_contactless(&filter, &contact_error, before)?,
         };
         if snapshot.travel_events.is_some() && before != snapshot.travel_events {
             return Err(ApiFailure::new(
@@ -861,6 +862,7 @@ pub unsafe extern "C" fn refineid_settings_inspect(
 fn inspect_over_contactless(
     filter: &service::ReaderFilter,
     contact_error: &CardPinError,
+    events: Option<u32>,
 ) -> Result<CardSnapshotDto, ApiFailure> {
     let Some(atr) = service::contactless_after_inspection(filter, contact_error) else {
         return Err(ApiFailure::new(
@@ -868,10 +870,11 @@ fn inspect_over_contactless(
             contact_error.to_string(),
         ));
     };
+    let events = events.ok_or_else(|| ApiFailure::new("card_changed", "Insertion unavailable."))?;
     match read_can(&atr.to_wire_bytes()) {
         // A stored CAN the card refuses belongs to another card of the same
         // family, or was typed wrong: priming again replaces it.
-        Ok(Some(can)) => service::inspect_contactless(Some(filter), &can)
+        Ok(Some(can)) => service::inspect_contactless(filter.as_str(), events, &can)
             .map(CardSnapshotDto::from)
             .map_err(|error| match error {
                 CardPinError::AccessNumberRejected(_) => ApiFailure::new(
@@ -893,10 +896,9 @@ fn inspect_over_contactless(
 
 /// Prove and enable contactless access with the selected reader and printed CAN.
 ///
-/// This follows the current `RefineID-Apple` APDU order: SELECT MF, PACE,
-/// then protected PKCS #15 reads. Only after that proof succeeds is the CAN
-/// saved in this Windows user's Credential Manager for the Card Module. It
-/// sends no PIN-bearing command.
+/// Core's `DocumentRegistry` checks this insertion and confirms a personal
+/// card and its serial inside PACE. Only then may the Windows adapter
+/// store the CAN for the current user. This sends no PIN-bearing command.
 ///
 /// # Safety
 ///
@@ -904,9 +906,10 @@ fn inspect_over_contactless(
 /// bytes for the duration of the call. Reader bytes must contain UTF-8. CAN
 /// bytes must contain exactly six ASCII digits.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn refineid_settings_prime_contactless(
+pub unsafe extern "C" fn refineid_settings_prime_contactless_at(
     reader: *const u8,
     reader_length: usize,
+    events: u32,
     can: *const u8,
     can_length: usize,
 ) -> *mut c_char {
@@ -928,28 +931,73 @@ pub unsafe extern "C" fn refineid_settings_prime_contactless(
             .to_owned();
         let pace_can = Can::reconstruct(UnvalidatedCan::from_owned_text(can_text))
             .map_err(|error| ApiFailure::new("invalid_can", error.to_string()))?;
-        let filter = service::reader_filter(reader);
-        let snapshot = service::inspect_contactless(Some(&filter), &pace_can)
-            .map_err(|error| ApiFailure::new("contactless_inspection_failed", error.to_string()))?;
-        let card_type = match snapshot.numbering {
-            PinReferenceScheme::Organizational => CanCardType::Organisation,
-            PinReferenceScheme::Citizen | PinReferenceScheme::Estonian => CanCardType::Personal,
-        };
-        if let Some(personal_can) = pace_can.classify_for_storage(card_type) {
-            save_can_for_card(
-                &snapshot.lookup_atr.to_wire_bytes(),
-                snapshot.serial.as_str().as_bytes(),
-                &can_digits,
-                &personal_can,
-            )
-            .map_err(|error| ApiFailure::new("contactless_storage_failed", error.to_string()))?;
-        } else {
-            // Organisation card CANs are PIN-grade and must never be persisted.
-            // Purge any legacy ATR-keyed entry for this ATR so future contactless
-            // taps cannot send a stale CAN against an organisation card.
-            let _ = delete_can(&snapshot.lookup_atr.to_wire_bytes());
-        }
+        let snapshot = service::inspect_contactless(&reader, events, &pace_can).map_err(
+            |error| match error {
+                CardPinError::AccessNumberRejected(_) => {
+                    ApiFailure::new("invalid_can", "Access number rejected.")
+                }
+                CardPinError::CardSessionRevoked { .. } => {
+                    ApiFailure::new("card_changed", "Card changed.")
+                }
+                _ => ApiFailure::new(
+                    "contactless_inspection_failed",
+                    "Contactless inspection failed.",
+                ),
+            },
+        )?;
+        let personal_can = pace_can
+            .classify_for_storage(CanCardType::Personal)
+            .ok_or_else(|| ApiFailure::new("invalid_can", "Not a personal card."))?;
+        save_can_for_card(
+            &snapshot.lookup_atr.to_wire_bytes(),
+            snapshot.serial.as_str().as_bytes(),
+            &can_digits,
+            &personal_can,
+        )
+        .map_err(|error| ApiFailure::new("contactless_storage_failed", error.to_string()))?;
         Ok(ContactlessSnapshotDto::from(snapshot))
+    })
+}
+
+/// Forget both keys for the currently displayed personal NFC card.
+/// Reopen with the family entry before deleting it. A matching ATR by
+/// itself would also describe other cards of the same model.
+///
+/// # Safety
+/// Both pointers must be readable for their respective lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn refineid_settings_forget_can(
+    reader: *const u8,
+    reader_length: usize,
+    serial: *const u8,
+    serial_length: usize,
+    events: u32,
+) -> *mut c_char {
+    use refineid_windows_credential_store::{delete_can, delete_can_for_serial};
+    reply_json(|| {
+        // SAFETY: As above. Bound and copy both inputs before use.
+        let reader = unsafe { copy_utf8(reader, reader_length, MAX_READER_NAME_BYTES, "reader") }?;
+        // SAFETY: As above.
+        let serial = unsafe { copy_utf8(serial, serial_length, MAX_SERIAL_BYTES, "card serial") }?;
+        let changed = || ApiFailure::new("card_changed", "Check the selected card.");
+        let filter = service::reader_filter(reader);
+        let atr = service::contactless_lookup_atr(Some(&filter))
+            .ok()
+            .flatten()
+            .ok_or_else(changed)?;
+        let can = read_can(&atr.to_wire_bytes())
+            .ok()
+            .flatten()
+            .ok_or_else(changed)?;
+        let card =
+            service::inspect_contactless(filter.as_str(), events, &can).map_err(|_| changed())?;
+        if card.serial.as_str() != serial || card.lookup_atr != atr {
+            return Err(changed());
+        }
+        delete_can_for_serial(card.serial.as_str().as_bytes())
+            .and_then(|()| delete_can(&atr.to_wire_bytes()))
+            .map_err(|_| ApiFailure::new("contactless_storage_failed", "Cannot forget CAN."))?;
+        Ok(true)
     })
 }
 

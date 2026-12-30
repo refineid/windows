@@ -32,13 +32,77 @@ internal static partial class LocalCardService
     [LibraryImport(Library, EntryPoint = "refineid_settings_inspect")]
     private static partial nint InspectNative([In] byte[] reader, nuint readerLength);
 
-    [LibraryImport(Library, EntryPoint = "refineid_settings_prime_contactless")]
+    [LibraryImport(Library, EntryPoint = "refineid_settings_prime_contactless_at")]
     private static partial nint PrimeContactlessNative(
         [In] byte[] reader,
         nuint readerLength,
+        uint events,
         [In] byte[] can,
         nuint canLength
     );
+
+    [LibraryImport(Library, EntryPoint = "refineid_settings_forget_can")]
+    private static partial nint ForgetCanNative(
+        [In] byte[] reader,
+        nuint readerLength,
+        [In] byte[] serial,
+        nuint serialLength,
+        uint events
+    );
+
+    // The family lookup and chip record are one user action. Do not
+    // race another copy of the app between proof and save or removal.
+    private static T ChangeEnrollment<T>(Func<T> change)
+    {
+        using var lease = new Mutex(
+            true,
+            "RefineID.NfcEnrollment",
+            new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false },
+            out bool acquired
+        );
+        if (!acquired)
+        {
+            throw Refused("contactless_busy", "Another NFC enrollment is in progress.");
+        }
+        try
+        {
+            return change();
+        }
+        finally
+        {
+            lease.ReleaseMutex();
+        }
+    }
+
+    internal static bool ForgetCan(LocalCardSnapshot card)
+    {
+        if (!card.SavedCan || card.TravelEvents is not uint events)
+        {
+            return false;
+        }
+        byte[] reader = Encoding.UTF8.GetBytes(card.Reader);
+        byte[] serial = Encoding.UTF8.GetBytes(card.Serial);
+        try
+        {
+            return ChangeEnrollment(() =>
+                Invoke(
+                    () =>
+                        ForgetCanNative(
+                            reader,
+                            (nuint)reader.Length,
+                            serial,
+                            (nuint)serial.Length,
+                            events
+                        ),
+                    LocalCardJsonContext.Default.NativeEnvelopeBoolean
+                )
+            );
+        }
+        finally
+        {
+            Zero(reader, serial);
+        }
+    }
 
     [LibraryImport(Library, EntryPoint = "refineid_settings_change_pin")]
     private static partial nint ChangePinNative(
@@ -216,9 +280,7 @@ internal static partial class LocalCardService
     /// <summary>Whether a reader here holds a card, so the document signs under the PIN 2 typed here rather than on the paired phone.</summary>
     internal static bool CardInAReader() => CardInAReaderNative();
 
-    /// <summary>Lists the readers that currently hold a card; empty on failure.</summary>
-    internal static IReadOnlyList<string> PresentReaders() => Inventory().Readers;
-
+    /// <summary>Reader slots and their insertion counters from one inventory.</summary>
     internal static ReaderList Inventory()
     {
         try
@@ -277,21 +339,27 @@ internal static partial class LocalCardService
     }
 
     /// <summary>Proves the printed CAN over PACE and saves it for contactless use.</summary>
-    internal static ContactlessSnapshot PrimeContactless(string reader, string can)
+    internal static ContactlessSnapshot PrimeContactless(
+        string reader,
+        uint events,
+        byte[] canBytes
+    )
     {
         byte[] readerBytes = Encoding.UTF8.GetBytes(reader);
-        byte[] canBytes = Encoding.ASCII.GetBytes(can);
         try
         {
-            return Invoke(
-                () =>
-                    PrimeContactlessNative(
-                        readerBytes,
-                        (nuint)readerBytes.Length,
-                        canBytes,
-                        (nuint)canBytes.Length
-                    ),
-                LocalCardJsonContext.Default.NativeEnvelopeContactlessSnapshot
+            return ChangeEnrollment(() =>
+                Invoke(
+                    () =>
+                        PrimeContactlessNative(
+                            readerBytes,
+                            (nuint)readerBytes.Length,
+                            events,
+                            canBytes,
+                            (nuint)canBytes.Length
+                        ),
+                    LocalCardJsonContext.Default.NativeEnvelopeContactlessSnapshot
+                )
             );
         }
         finally

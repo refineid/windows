@@ -507,17 +507,17 @@
   <data name="ContactlessAccessNumber" xml:space="preserve">
     <value>Ange kortets CAN</value>
   </data>
-  <data name="AccessNumberDialog.Title" xml:space="preserve">
-    <value>Kortets åtkomstkod (CAN)</value>
+  <data name="ForgetCan.Content" xml:space="preserve">
+    <value>Glöm kortets CAN</value>
   </data>
-  <data name="AccessNumberDialog.CloseButtonText" xml:space="preserve">
-    <value>Avbryt</value>
+  <data name="NfcWindowTitle" xml:space="preserve">
+    <value>Kontaktlös läsning (NFC)</value>
   </data>
-  <data name="AccessNumberBox.AutomationProperties.Name" xml:space="preserve">
-    <value>Kortets åtkomstkod (CAN)</value>
+  <data name="NfcSave.Content" xml:space="preserve">
+    <value>Spara CAN i Windows</value>
   </data>
-  <data name="AccessNumberReveal.AutomationProperties.Name" xml:space="preserve">
-    <value>Visa CAN</value>
+  <data name="NfcStorageError" xml:space="preserve">
+    <value>Det gick inte att spara CAN.</value>
   </data>
   <data name="AccessNumberWaitRing.AutomationProperties.Name" xml:space="preserve">
     <value>Åtkomstkoden kontrolleras</value>

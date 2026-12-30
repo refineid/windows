@@ -55,7 +55,12 @@
                 >
                     <FontIcon FontSize="16" Glyph="&#xE713;" />
                     <Button.Flyout>
-                        <Flyout x:Name="SettingsFlyout" Placement="BottomEdgeAlignedRight">
+                        <Flyout
+                            x:Name="SettingsFlyout"
+                            Placement="BottomEdgeAlignedRight"
+                            Opening="SettingsOpening"
+                            Closed="SettingsClosed"
+                        >
                             <StackPanel Width="316" Spacing="12">
                                 <TextBlock
                                     x:Uid="SettingsTitle"
@@ -90,6 +95,13 @@
                                         />
                                     </StackPanel>
                                 </Border>
+                                <Button
+                                    x:Name="ForgetCan"
+                                    x:Uid="ForgetCan"
+                                    Visibility="Collapsed"
+                                    AutomationProperties.AutomationId="ForgetCan"
+                                    Click="ForgetCan_Click"
+                                />
                             </StackPanel>
                         </Flyout>
                     </Button.Flyout>
