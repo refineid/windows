@@ -34,7 +34,7 @@ internal sealed partial class PairingDialog : ContentDialog
     {
         if (!this.attempt.IsEditing)
         {
-            // The dialog clears the disabled field when a request starts.
+            // Only the dialog may clear the hidden field.
             args.Cancel = args.NewText.Length != 0;
             return;
         }
@@ -84,7 +84,7 @@ internal sealed partial class PairingDialog : ContentDialog
     private async Task BeginAsync(PairingEntry.Complete code)
     {
         this.attempt.Start();
-        this.CodeBox.IsEnabled = false;
+        this.CodeBox.Visibility = Visibility.Collapsed;
         this.ShowStatus(Strings.Get("PairingSearching"));
         BeginPairingResult begun;
         try
@@ -126,7 +126,7 @@ internal sealed partial class PairingDialog : ContentDialog
             NativeRappService.EndPairing(current);
         }
 
-        this.CodeBox.IsEnabled = true;
+        this.CodeBox.Visibility = Visibility.Visible;
         this.CodeBox.Text = string.Empty;
         this.ShowStatus(reason);
         this.FocusCode();
