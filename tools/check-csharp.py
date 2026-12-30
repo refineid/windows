@@ -37,6 +37,9 @@ with tempfile.TemporaryDirectory(prefix="refineid-csharp-") as directory:
     for name in ("NumericPolicy.csproj", "Program.cs"):
         (project / name).write_bytes(subprocess.check_output(
             ["git", "show", f"{tree}:tests/NumericPolicy/{name}"]))
-    result = subprocess.run(["dotnet", "run", "--project", str(project)],
+    build = subprocess.run(["dotnet", "build", str(project), "--nologo"], capture_output=True)
+    if build.returncode:
+        sys.exit("Cannot compile the C# policy checker. Build tests/NumericPolicy locally to diagnose.")
+    result = subprocess.run(["dotnet", "run", "--no-build", "--project", str(project)],
                             input=json.dumps(files), text=True)
 sys.exit(result.returncode)

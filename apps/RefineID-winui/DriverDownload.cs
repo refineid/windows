@@ -241,19 +241,46 @@ internal sealed class DriverDownload
         }
     }
 
+    private static bool IsLocalDestination(string path)
+    {
+        if (!Path.IsPathFullyQualified(path))
+        {
+            return false;
+        }
+        if (!OperatingSystem.IsWindows())
+        {
+            return !path.StartsWith("//", StringComparison.Ordinal);
+        }
+        // An extended drive path is local only if the underlying drive is.
+        const string ExtendedPrefix = @"\\?\";
+        string drivePath = path.StartsWith(ExtendedPrefix, StringComparison.Ordinal)
+            ? path[ExtendedPrefix.Length..]
+            : path;
+        string? drive = Path.GetPathRoot(drivePath);
+        if (
+            string.IsNullOrEmpty(drive)
+            || !char.IsAsciiLetter(drive[0])
+            || !Path.IsPathFullyQualified(drivePath)
+            || new DriveInfo(drive).DriveType == DriveType.Network
+        )
+        {
+            return false;
+        }
+
+        // Check from the root down so a link is rejected before resolving
+        // any directory below it.
+        var parents = new Stack<DirectoryInfo>();
+        for (var dir = new FileInfo(path).Directory; dir is not null; dir = dir.Parent)
+        {
+            parents.Push(dir);
+        }
+        return parents.All(dir => (dir.Attributes & FileAttributes.ReparsePoint) == 0);
+    }
+
     internal async Task SaveAsync(string path, ReadOnlyMemory<byte> installer)
     {
         if (
-            !Path.IsPathFullyQualified(path)
-            || path.StartsWith(@"\\", StringComparison.Ordinal)
-            || path.StartsWith("//", StringComparison.Ordinal)
-            || (
-                OperatingSystem.IsWindows()
-                && (
-                    new Uri(path).IsUnc
-                    || new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network
-                )
-            )
+            !IsLocalDestination(path)
             || !string.Equals(Path.GetExtension(path), ".msi", StringComparison.OrdinalIgnoreCase)
         )
         {

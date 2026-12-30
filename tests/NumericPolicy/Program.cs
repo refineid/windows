@@ -24,6 +24,21 @@ static bool Named(LiteralExpressionSyntax literal)
                         field.Modifiers.Any(SyntaxKind.StaticKeyword)
                         && field.Modifiers.Any(SyntaxKind.ReadOnlyKeyword)
                     );
+            case InvocationExpressionSyntax call
+                when call.Expression.ToString()
+                    is not (
+                        "TimeSpan.FromSeconds"
+                        or "TimeSpan.FromMilliseconds"
+                        or "TimeSpan.FromMinutes"
+                        or "TimeSpan.FromDays"
+                        or "Color.FromArgb"
+                    ):
+            case BinaryExpressionSyntax binary
+                when !(
+                    binary.IsKind(SyntaxKind.MultiplyExpression)
+                    || binary.IsKind(SyntaxKind.AddExpression)
+                    || binary.IsKind(SyntaxKind.SubtractExpression)
+                ):
             case AssignmentExpressionSyntax
             or StatementSyntax
             or AnonymousFunctionExpressionSyntax
@@ -62,21 +77,38 @@ const string Probe = """
         bool Check(int value) => value < 0xff;
         void Poll() => Task.Delay(1500);
         static readonly Options Settings = new() { Delay = 5000 };
+        static readonly Task Pending = Task.Delay(750);
+        static readonly bool Ready = counter > 37;
+        #if DEBUG && !WINDOWS && NET10_0
+        int Portable() => 417;
+        #endif
+        #if REFINEID_STORE && TEST_DRIVER_APPROVAL
+        int Approval() => 894;
+        #endif
         #if WINDOWS && !DEBUG && !REFINEID_STORE
         int Window() => 780;
         #endif
     }
     """;
 var files = JsonSerializer.Deserialize<Dictionary<string, string>>(Console.In.ReadToEnd())!;
-string[][] builds =
+string[][] configurations =
 [
     [],
-    ["WINDOWS"],
-    ["WINDOWS", "DEBUG"],
-    ["WINDOWS", "REFINEID_STORE"],
-    ["WINDOWS", "DEBUG", "REFINEID_STORE"],
+    ["DEBUG"],
+    ["REFINEID_STORE"],
+    ["DEBUG", "REFINEID_STORE"],
+    ["REFINEID_STORE", "TEST_DRIVER_APPROVAL"],
+    ["DEBUG", "REFINEID_STORE", "TEST_DRIVER_APPROVAL"],
 ];
-const int ExpectedFindings = 4;
+string[][] platforms =
+[
+    ["NET10_0", "NET10_0_OR_GREATER"],
+    ["NET10_0", "NET10_0_OR_GREATER", "WINDOWS", "WINDOWS10_0_26100_0_OR_GREATER"],
+];
+var builds = configurations
+    .SelectMany(config => platforms.Select(platform => config.Concat(platform).ToArray()))
+    .ToArray();
+const int ExpectedFindings = 8;
 var probe = builds.SelectMany(symbols => Check("probe.cs", Probe, symbols)).Distinct().ToList();
 if (
     probe.Count != ExpectedFindings
