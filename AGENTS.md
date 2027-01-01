@@ -49,12 +49,13 @@ national electronic identity cards.
 
 ## Workflow and review
 
-- **Roles, issues & review:** follow [working-method.md](doc/process/working-method.md)
-  (keep byte-identical across the 5 active repos). Only the front agent
-  writes to the issue tracker (judgment call, not a reflex; search open
-  issues first; discuss ambiguous findings with the owner or file clear
-  out-of-scope defects directly). Independent review uses a distinct
-  training organization via [.agents/skills/deep-code-review/SKILL.md](.agents/skills/deep-code-review/SKILL.md).
+- **Roles, issues & review:** follow
+  [working-method.md](https://github.com/refineid/core/blob/main/Documentation/policy/working-method.md)
+  and
+  [Core's review procedure](https://github.com/refineid/core/blob/main/.agents/skills/deep-code-review/SKILL.md).
+  Only the front agent writes to the issue tracker (judgment call, not a
+  reflex; search open issues first; discuss ambiguous findings with the
+  owner or file clear out-of-scope defects directly).
 - **Commits & integration:** imperative commits, no attribution trailers.
   Front agent runs `scripts/agent-housekeeping.sh --clean` before/after
   write tasks, opens PRs, and squash-merges once local hooks, required
