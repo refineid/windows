@@ -51,13 +51,13 @@ national electronic identity cards.
 
 ## Workflow and review
 
-- **Roles, issues & review:** follow [working-method.md](doc/process/working-method.md)
-  (keep byte-identical across the 5 active repos). Only the front agent
-  writes to the issue tracker (judgment call, not a reflex; search open
-  issues first; discuss ambiguous findings with the owner or file clear
-  out-of-scope defects directly).
-  Choose either review path described there and follow
+- **Roles, issues & review:** follow
+  [working-method.md](https://github.com/refineid/core/blob/main/Documentation/policy/working-method.md)
+  and
   [Core's review procedure](https://github.com/refineid/core/blob/main/.agents/skills/deep-code-review/SKILL.md).
+  Only the front agent writes to the issue tracker (judgment call, not a
+  reflex; search open issues first; discuss ambiguous findings with the
+  owner or file clear out-of-scope defects directly).
 - **Live Windows tests:** follow [Windows development](doc/windows-development.md).
   Build the desktop and MSI together with `$bundle = ./scripts/build-dev.ps1`.
   Use the returned temporary folder for tests. Reserve `-Destination`
