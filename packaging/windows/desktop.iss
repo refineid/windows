@@ -39,6 +39,14 @@ Name: "{autoprograms}\RefineID {#Channel}"; Filename: "{app}\{#BuildVersion}\Ref
 Filename: "{app}\{#BuildVersion}\RefineID.exe"; Description: "Open RefineID {#Channel}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  DriverNeedsRestart: Boolean;
+
+function NeedRestart: Boolean;
+begin
+  Result := DriverNeedsRestart;
+end;
+
 function PreviousVersion: String;
 var
   Value: String;
@@ -56,7 +64,7 @@ var
 begin
   Old := PreviousVersion;
   if Old <> '' then
-    RegisterExtraCloseApplicationsResource(ExpandConstant('{app}\') + Old + '\RefineID.exe');
+    RegisterExtraCloseApplicationsResource(False, ExpandConstant('{app}\') + Old + '\RefineID.exe');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -72,6 +80,10 @@ begin
       exit;
     end;
   if not WizardIsTaskSelected('cards') then exit;
+  { The shared driver may already be newer than this edition. }
+  if GetPackedVersion(ExpandConstant('{commonpf64}\RefineID\refineid-agent.exe'), Prior) and
+     StrToVersion('{#BuildVersion}', Incoming) then
+    if ComparePackedVersion(Prior, Incoming) > 0 then exit;
   if IsArm64 then PackageName := 'card-arm64.msi' else PackageName := 'card-x64.msi';
   ExtractTemporaryFile(PackageName);
   if not Exec(ExpandConstant('{sys}\msiexec.exe'),
@@ -79,7 +91,7 @@ begin
       '', SW_SHOW, ewWaitUntilTerminated, Status) then
     Result := SysErrorMessage(Status)
   else if Status = 3010 then
-    NeedsRestart := True
+    DriverNeedsRestart := True
   else if Status <> 0 then
     Result := 'Card Driver setup failed (' + IntToStr(Status) +
       '). Retry or go back and deselect the optional Card Driver.';
