@@ -48,7 +48,20 @@ with zipfile.ZipFile(output) as bundle:
         raise SystemExit("Invalid nightly bundle")
 PYTHON
 
+for channel in Development Release; do
+    files=("$source_dir/installers/RefineID-$channel-"*.exe)
+    if [[ ${#files[@]} != 1 || ! -s ${files[0]} || ! -f ${files[0]} || -L ${files[0]} ||
+          ! ${files[0]##*/} =~ ^RefineID-$channel-([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\.exe$ ]]; then
+        echo "Expected exactly one versioned $channel setup" >&2
+        exit 1
+    fi
+    version=${BASH_REMATCH[1]}
+    if [[ ${stamp:-$version} != "$version" ]]; then echo "Mixed installer versions" >&2; exit 1; fi
+    stamp=$version
+    cp -- "${files[0]}" "$destination/"
+done
 cd "$destination"
+sha256sum RefineID-{Development,Release}-"$stamp".exe > installers.sha256
 # The app and existing monitors expect exactly two MSI lines in SHA256SUMS.
 sha256sum RefineID-nightly.msixbundle > RefineID-nightly.msixbundle.sha256
 # Use the same two-space separator on Linux and Git Bash.
@@ -63,6 +76,9 @@ cat > nightly.json <<EOF
   "signed": false,
   "commit": "$GITHUB_SHA",
   "run": "https://github.com/refineid/windows/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT",
+  "desktopVersion": "$stamp",
+  "desktopChecksums": "$(sha256sum installers.sha256 | cut -d' ' -f1)",
+  "bundleChecksum": "$(cut -d' ' -f1 RefineID-nightly.msixbundle.sha256)",
   "sha256": {
     "$arm_file": "$arm_hash",
     "$x64_file": "$x64_hash"
