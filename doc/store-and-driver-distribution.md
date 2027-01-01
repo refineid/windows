@@ -45,7 +45,10 @@ Log window. Release excludes RefineID error reporting. Windows and Windows
 Installer may still log system events. Both editions include the same
 Release middleware MSI. Its optional machine-wide installation can
 request elevation. Close the app before upgrading. Each edition has a
-stable per-user installer ID. Remove the shared Card Driver separately.
+stable per-user installer ID. Runtime files live in versioned directories
+to keep obsolete DLLs out of the loader path. Uninstalling an edition
+removes its retained versions. Setup refuses a downgrade. Opt in to the
+shared Card Driver when needed and remove it separately.
 
 Hosted tests install a minimal older fixture, replace it with each real
 app, verify one uninstall entry per edition, start the app and remove it.

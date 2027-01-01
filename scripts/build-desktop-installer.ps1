@@ -22,12 +22,14 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $vs = & $vswhere -latest -products '*' -property installationPath
 if (!$vs) { throw 'Missing Visual Studio installation.' }
 $crt = Get-ChildItem "$vs/VC/Redist/MSVC/*/$Architecture/Microsoft.VC*.CRT" -Directory |
+    Where-Object { $_.Parent.Parent.Name -match '^\d+\.\d+\.\d+(\.\d+)?$' } |
     Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
 if (!$crt) { throw "Missing $Architecture redistributable runtime." }
 foreach ($config in 'Debug','Release') {
     $out = Join-Path $Destination $config
+    $obj = Join-Path (Split-Path -Parent $Destination) "desktop-obj-$config"
     dotnet build "$root/apps/RefineID-winui/RefineID.csproj" --no-incremental -c $config -o $out `
-        "-p:Platform=$Architecture" "-p:RefineIdVersion=$version" -p:WindowsPackageType=None `
+        "-p:IntermediateOutputPath=$obj\" "-p:Platform=$Architecture" "-p:RefineIdVersion=$version" -p:WindowsPackageType=None `
         -p:EnableMsixTooling=false -p:GenerateAppxPackageOnBuild=false -p:WindowsAppSDKSelfContained=true `
         -p:SelfContained=true -p:DebugType=none -p:DebugSymbols=false
     if ($LASTEXITCODE) { throw "Desktop build failed for $config." }
@@ -35,6 +37,20 @@ foreach ($config in 'Debug','Release') {
     foreach ($file in 'RefineID.exe','RefineID.dll','RefineID.pri','refineid_rapp_ffi.dll',
              'refineid_settings_ffi.dll','coreclr.dll','Microsoft.UI.Xaml.dll','vcruntime140.dll') {
         if (!(Test-Path -LiteralPath "$out/$file" -PathType Leaf)) { throw "Missing $file in $config." }
+    }
+    if (Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object Name -In @(
+        'refineid_minidriver.dll','refineid_pkcs11.dll','refineid-agent.exe')) {
+        throw 'Middleware must be installed by Windows Installer.'
+    }
+    foreach ($native in 'RefineID.exe','refineid_rapp_ffi.dll','refineid_settings_ffi.dll',
+             'coreclr.dll','Microsoft.UI.Xaml.dll','vcruntime140.dll') {
+        $pe = [System.Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead("$out/$native"))
+        try {
+            $expected = if ($Architecture -eq 'x64') { 'Amd64' } else { 'Arm64' }
+            if ($pe.PEHeaders.CoffHeader.Machine.ToString() -ne $expected) {
+                throw "Incorrect architecture for $native in $config."
+            }
+        } finally { $pe.Dispose() }
     }
     $app = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$out/RefineID.dll"))
     foreach ($type in 'DevErrorWindow','DevErrorLog') {

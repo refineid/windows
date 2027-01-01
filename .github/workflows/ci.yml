@@ -238,7 +238,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: https://refineid.github.io/windows/SHA256SUMS
+      url: https://refineid.github.io/windows/
     permissions:
       contents: read
       pages: write

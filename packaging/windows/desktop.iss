@@ -14,36 +14,63 @@ ArchitecturesAllowed=x64os or arm64
 ArchitecturesInstallIn64BitMode=x64os or arm64
 MinVersion=10.0.19041
 OutputBaseFilename=RefineID-{#Channel}-{#BuildVersion}
-UninstallDisplayIcon={app}\RefineID.exe
+UninstallDisplayIcon={app}\{#BuildVersion}\RefineID.exe
 SetupIconFile=..\..\apps\RefineID-winui\Assets\AppIcon.ico
 Compression=lzma2/fast
 SolidCompression=no
 WizardStyle=modern
 UsePreviousTasks=no
+CloseApplications=yes
 RestartApplications=no
 
 [Tasks]
-Name: "cards"; Description: "Install or update RefineID Card Driver for all users (requires administrator approval, removed separately)"
+Name: "cards"; Description: "Install or update RefineID Card Driver for all users (requires administrator approval, removed separately)"; Flags: unchecked
 
 [Files]
 Source: "{#Inputs}\x64\card-x64.msi"; Flags: dontcopy
 Source: "{#Inputs}\arm64\card-arm64.msi"; Flags: dontcopy
-Source: "{#Inputs}\x64\{#Config}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: recursesubdirs ignoreversion; Check: not IsArm64
-Source: "{#Inputs}\arm64\{#Config}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: recursesubdirs ignoreversion; Check: IsArm64
+Source: "{#Inputs}\x64\{#Config}\*"; DestDir: "{app}\{#BuildVersion}"; Excludes: "*.pdb"; Flags: recursesubdirs ignoreversion; Check: not IsArm64
+Source: "{#Inputs}\arm64\{#Config}\*"; DestDir: "{app}\{#BuildVersion}"; Excludes: "*.pdb"; Flags: recursesubdirs ignoreversion; Check: IsArm64
 
 [Icons]
-Name: "{autoprograms}\RefineID {#Channel}"; Filename: "{app}\RefineID.exe"
+Name: "{autoprograms}\RefineID {#Channel}"; Filename: "{app}\{#BuildVersion}\RefineID.exe"
 
 [Run]
-Filename: "{app}\RefineID.exe"; Description: "Open RefineID {#Channel}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#BuildVersion}\RefineID.exe"; Description: "Open RefineID {#Channel}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function PreviousVersion: String;
+var
+  Value: String;
+  Parsed: Int64;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\RefineID.Desktop.{#Channel}_is1',
+                         'DisplayVersion', Value) then
+    if StrToVersion(Value, Parsed) then Result := VersionToStr(Parsed);
+end;
+
+procedure RegisterExtraCloseApplicationsResources;
+var
+  Old: String;
+begin
+  Old := PreviousVersion;
+  if Old <> '' then
+    RegisterExtraCloseApplicationsResource(ExpandConstant('{app}\') + Old + '\RefineID.exe');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   PackageName: String;
   Status: Integer;
+  Prior, Incoming: Int64;
 begin
   Result := '';
+  if StrToVersion(PreviousVersion, Prior) and StrToVersion('{#BuildVersion}', Incoming) then
+    if ComparePackedVersion(Prior, Incoming) > 0 then begin
+      Result := 'A newer version of RefineID {#Channel} is already installed.';
+      exit;
+    end;
   if not WizardIsTaskSelected('cards') then exit;
   if IsArm64 then PackageName := 'card-arm64.msi' else PackageName := 'card-x64.msi';
   ExtractTemporaryFile(PackageName);

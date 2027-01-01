@@ -62,6 +62,12 @@ for channel in Development Release; do
     stamp=$version
     cp -- "${files[0]}" "$destination/"
 done
+for arch in arm64 x64; do
+    [[ -f "$source_dir/RefineID-unsigned-test-$arch/RefineID.CardDriver-$stamp-$arch.msi" ]] ||
+        { echo "Driver version differs from desktop" >&2; exit 1; }
+done
+[[ ${uploads[0]##*/} == "RefineID_MiddlewarePreview_${stamp%.*}.0.msixupload" ]] ||
+    { echo "Bundle date differs from desktop" >&2; exit 1; }
 run="https://github.com/refineid/windows/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
 sed -e "s/@VERSION@/$stamp/g" -e "s|@RUN@|$run|g" "$assets/index.html" > "$destination/index.html"
 cd "$destination"
