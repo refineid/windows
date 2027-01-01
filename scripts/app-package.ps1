@@ -5,7 +5,8 @@ function Assert-AppPackage {
     param(
         [Parameter(Mandatory)][IO.Compression.ZipArchive]$Zip,
         [Parameter(Mandatory)][ValidateSet('x64','arm64')][string]$Arch,
-        [switch]$PassThru
+        [switch]$PassThru,
+        [switch]$MiddlewarePreview
     )
 
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -20,7 +21,17 @@ function Assert-AppPackage {
         -or $identity.Version -eq '1.0.0.0') {
         throw 'Unexpected app architecture or Store version.'
     }
-    foreach ($name in 'RefineID.exe', 'refineid_rapp_ffi.dll', 'refineid_settings_ffi.dll') {
+    $required = @('RefineID.exe', 'refineid_rapp_ffi.dll', 'refineid_settings_ffi.dll')
+    $middleware = @('refineid_minidriver.dll', 'refineid_pkcs11.dll', 'refineid-agent.exe')
+    foreach ($item in $Zip.Entries) {
+        $leaf = ($item.FullName -split '[/\\]')[-1]
+        if ($leaf -match '\.(msi|inf|cat|sys)$') { throw 'Installer or driver file in MSIX.' }
+        if ($leaf -in $middleware -and (!$MiddlewarePreview -or $item.FullName -cnotin $middleware)) {
+            throw 'Unexpected middleware payload in MSIX.'
+        }
+    }
+    if ($MiddlewarePreview) { $required += $middleware }
+    foreach ($name in $required) {
         $entry = $Zip.GetEntry($name)
         if (!$entry -or !$entry.Length) { throw "Missing $name in MSIX." }
         $image = [IO.MemoryStream]::new()
@@ -36,9 +47,6 @@ function Assert-AppPackage {
                 }
             } finally { $pe.Dispose() }
         } finally { $image.Dispose() }
-    }
-    if ($Zip.Entries.Name -match '^(refineid_minidriver\.dll|refineid_pkcs11\.dll|refineid-agent\.exe|.*\.msi)$') {
-        throw 'Driver payload in the app package.'
     }
     if ($PassThru) { return $manifest }
 }

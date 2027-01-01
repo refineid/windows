@@ -5,7 +5,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('x64', 'arm64')][string]$Architecture,
     [Parameter(Mandatory)][long]$BuildTicks,
-    [Parameter(Mandatory)][string]$Destination
+    [Parameter(Mandatory)][string]$Destination,
+    [switch]$MiddlewarePreview
 )
 
 Set-StrictMode -Version Latest
@@ -39,13 +40,14 @@ try {
         '-p:AppxBundle=Never', '-p:AppxSymbolPackageEnabled=false',
         '-p:DebugType=none', '-p:DebugSymbols=false'
     )
+    if ($MiddlewarePreview) { $build += '-p:RefineIdMiddlewarePreview=true' }
     dotnet build @build
     if ($LASTEXITCODE) { throw 'Store build failed.' }
 
     $uploads = @(Get-ChildItem -LiteralPath "$work/packages" -Recurse -File -Filter '*.msixupload')
     if ($uploads.Count -ne 1) { throw 'Expected a single Store upload.' }
     $upload = $uploads[0]
-    Assert-StoreUpload -Upload $upload.FullName -Architecture $arch -Version $version -Identity $identity
+    Assert-StoreUpload -Upload $upload.FullName -Architecture $arch -Version $version -Identity $identity -MiddlewarePreview:$MiddlewarePreview
     $directory = New-Item -ItemType Directory -Path $Destination
     Copy-Item -LiteralPath $upload.FullName -Destination $directory.FullName
     Get-FileHash -LiteralPath (Join-Path $directory.FullName $upload.Name) |
