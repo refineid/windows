@@ -34,7 +34,8 @@ and any primary dependency at the start of the listing.
 ## Middleware bundle preview
 
 Run [Windows middleware bundle preview](../.github/workflows/store-preview.yml)
-on a packaging pull request or by manual dispatch once the workflow is
+on pushes to `docs/store-first`, on packaging pull requests or by manual
+dispatch once the workflow is
 on the default branch. Download `Middleware-preview-<commit>` from a
 successful run. Its single unsigned `.msixupload` contains an
 `.msixbundle` with the x64 and ARM64 app packages. Windows selects the
