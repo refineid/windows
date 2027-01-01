@@ -1,0 +1,136 @@
+/* Copyright 2027 Petri Koistinen
+   SPDX-License-Identifier: Apache-2.0 */
+:root {
+  color-scheme: dark;
+  --paper: #020304;
+  --ink: #f8f9fa;
+  --text: #c4cbd4;
+  --muted: #a0a9b5;
+  --line: #ffffff30;
+  --blue: #134483;
+  --link: #b7d9ff;
+  background: var(--paper);
+  color: var(--ink);
+  font: 100%/1.5 system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+body { margin: auto; width: 88%; max-width: 1420px; overflow-wrap: anywhere; }
+a { color: inherit; text-underline-offset: .24em; text-decoration-thickness: 1px; }
+a:hover { color: white; text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 5px; }
+.skip:not(:focus) { position: absolute; left: -200vw; }
+h1, h2, h3 { margin: 0; font-weight: 500; color: var(--ink); text-wrap: balance; }
+h1 { font-size: clamp(2.2rem, 5vw, 4.6rem); font-weight: 450; line-height: 1.1; letter-spacing: -.034em; }
+h2 { font-size: clamp(1.45rem, 2.5vw, 2.25rem); line-height: 1.2; letter-spacing: -.025em; }
+h3 { font-size: 1.3rem; line-height: 1.3; letter-spacing: -.015em; }
+
+header, header nav, .brand, .actions, footer ul {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px clamp(16px, 2.1vw, 36px);
+}
+header { padding: clamp(20px, 3vw, 48px) 0; justify-content: space-between; }
+.brand { font-size: 1.55rem; font-weight: 600; letter-spacing: -.045em; gap: 9px; }
+.brand::before {
+  content: "";
+  width: 48px;
+  height: 48px;
+  background: url(refineid.png) center/contain no-repeat;
+  margin-left: -5px;
+}
+header nav { color: var(--text); font-size: .95rem; }
+header a, footer a { text-decoration: none; }
+nav a:hover, nav [aria-current] { color: white; text-decoration: underline; text-underline-offset: .4em; }
+footer { margin-top: auto; color: var(--muted); font-size: .875rem; }
+footer ul { list-style: none; padding: 2rem 0; margin: 0; }
+body > footer { border-top: 1px solid var(--line); }
+
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  flex: 1;
+  min-height: min(47vw, 750px);
+  padding: 40px 0 64px;
+}
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0 -5% 0 auto;
+  z-index: -1;
+  aspect-ratio: 16/9;
+  margin-block: auto;
+  width: 90%;
+  background: url(finnish-card.webp) right center/contain no-repeat;
+  mask-image: linear-gradient(to bottom, transparent, black 15% 85%, transparent),
+    linear-gradient(to right, transparent, black 29% 96%, transparent);
+  mask-composite: intersect;
+}
+
+.hero h1 { font-size: clamp(3rem, 6.45vw, 6.6rem); line-height: 1.035; }
+.lede {
+  max-width: min(35vw, 25rem);
+  font-size: clamp(1.06rem, 1.4vw, 1.32rem);
+  line-height: 1.52;
+  letter-spacing: -.012em;
+  color: var(--text);
+  margin: 1.6em 0 1.9em;
+  text-wrap: pretty;
+}
+.actions { max-width: 46%; margin: 0; gap: 16px; }
+
+
+@media (max-width: 900px) {
+  .hero { display: block; padding: 0 0 44px; }
+  .hero::before {
+    display: block;
+    position: relative;
+    width: 100%;
+    aspect-ratio: auto;
+    height: min(72vw, 490px);
+    background-size: min(150%, 970px) auto;
+  }
+  .hero h1 { font-size: clamp(2.35rem, 11vw, 4.5rem); margin-top: -1vw; }
+  .lede { max-width: 32rem; margin: 21px 0 28px; }
+  .actions { max-width: none; gap: 14px; }
+  [data-lang] footer { border-top: 1px solid var(--line); }
+  footer ul { padding: 22px 0; gap: 12px 20px; }
+}
+@media (max-width: 560px) {
+  body { width: 90%; }
+  .brand { font-size: 1.25rem; gap: 5px; }
+  .brand::before { width: 38px; height: 38px; }
+  table { font-size: .91rem; }
+  header nav { font-size: .875rem; }
+}
+
+.hero { padding-top: 16px; }
+.lede { margin: 1.15em 0; max-width: min(41vw, 29rem); }
+.actions { max-width: 50%; gap: 12px; }
+.actions a {
+  display: inline-flex; gap: .55em; align-items: center;
+  font-weight: 550; font-size: 1.04rem; text-decoration: none;
+  padding: .8rem 1.1rem; border-radius: .75rem; border: 1px solid #ffffff80;
+}
+.actions a:first-child { color: var(--paper); background: var(--ink); }
+.actions a:hover { outline: 2px solid var(--link); outline-offset: 3px; }
+.actions svg { height: 1.15em; width: 1.15em; }
+.note { max-width: min(42vw, 30rem); font-size: .94rem; color: var(--muted); margin: 1.2rem 0 0; }
+.note strong { color: var(--ink); font-weight: 550; }
+.info { border-top: 1px solid var(--line); padding: 2rem 0; color: var(--text); }
+.info a { color: var(--link); }
+.info p { max-width: 68ch; }
+.info h2 { font-size: 1.55rem; }
+summary { cursor: pointer; color: var(--ink); width: fit-content; }
+@media (max-width: 900px) {
+  .hero { padding-top: 0; }
+  .actions, .lede, .note { max-width: 32rem; }
+  .hero::before { height: min(59vw, 355px); }
+}
+@media (max-width: 480px) {
+  .actions { gap: .5rem; }
+  .actions a { font-size: .95rem; padding: .72rem .8rem; }
+}

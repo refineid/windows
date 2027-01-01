@@ -13,8 +13,9 @@ destination=${2:?expected a new staging directory}
    ${GITHUB_RUN_ATTEMPT:-} =~ ^[1-9][0-9]*$ ]] ||
     { echo "Missing source revision or run ID" >&2; exit 1; }
 
-template="$(dirname "$0")/windows-downloads.html"
+assets="$(dirname "$0")/downloads"
 mkdir -- "$destination"
+cp -- "$assets"/{refineid.png,finnish-card.webp,windows.css} "$destination/"
 for arch in arm64 x64; do
     files=("$source_dir/RefineID-unsigned-test-$arch/"*.msi)
     if [[ ${#files[@]} != 1 || ! -s ${files[0]} || ! -f ${files[0]} || -L ${files[0]} ||
@@ -62,7 +63,7 @@ for channel in Development Release; do
     cp -- "${files[0]}" "$destination/"
 done
 run="https://github.com/refineid/windows/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-sed -e "s/@VERSION@/$stamp/g" -e "s|@RUN@|$run|g" "$template" > "$destination/index.html"
+sed -e "s/@VERSION@/$stamp/g" -e "s|@RUN@|$run|g" "$assets/index.html" > "$destination/index.html"
 cd "$destination"
 sha256sum RefineID-{Development,Release}-"$stamp".exe > installers.sha256
 # The app and existing monitors expect exactly two MSI lines in SHA256SUMS.
