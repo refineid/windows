@@ -125,7 +125,13 @@ when the app runs under x64 emulation. The app checks the download
 against [SHA256SUMS](https://refineid.github.io/windows/SHA256SUMS)
 before you save it. You start the installer separately.
 
-Direct unsigned test downloads are available for
+The [unsigned nightly app bundle](https://refineid.github.io/windows/RefineID-nightly.msixbundle)
+includes x64 and ARM64. It requires local test signing before installation.
+It does not register system-wide middleware. Check the
+[bundle SHA-256](https://refineid.github.io/windows/RefineID-nightly.msixbundle.sha256)
+before testing. Use an isolated Windows test environment.
+
+Separate unsigned driver test downloads are available for
 [ARM64](https://refineid.github.io/windows/windows-drivers-nightly-arm64.msi)
 and [x64](https://refineid.github.io/windows/windows-drivers-nightly-x64.msi).
 The [build record](https://refineid.github.io/windows/nightly.json) identifies

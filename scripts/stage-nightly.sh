@@ -2,8 +2,8 @@
 # Copyright 2026 Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 #
-# Stage only the two driver installers from this run. The MSIX archives
-# stay in Actions. A failed stage never reaches the Pages upload step.
+# The checked bundle and both driver installers come from this run.
+# Keep the Partner Center wrapper in Actions.
 set -euo pipefail
 shopt -s nullglob
 
@@ -24,7 +24,33 @@ for arch in arm64 x64; do
     cp -- "${files[0]}" "$destination/windows-drivers-nightly-$arch.msi"
 done
 
+uploads=("$source_dir/bundle/"*.msixupload)
+if [[ ${#uploads[@]} != 1 || ! -f ${uploads[0]} || -L ${uploads[0]} ]]; then
+    echo "Expected exactly one middleware upload" >&2
+    exit 1
+fi
+python3 - "${uploads[0]}" "$destination/RefineID-nightly.msixbundle" <<'PYTHON'
+import pathlib
+import re
+import shutil
+import sys
+import zipfile
+
+source, output = map(pathlib.Path, sys.argv[1:])
+with zipfile.ZipFile(source) as upload:
+    if (not re.fullmatch(r"RefineID_MiddlewarePreview_[0-9]+\.[0-9]+\.[0-9]+\.0", source.stem)
+            or upload.namelist() != [source.stem + ".msixbundle"]):
+        raise SystemExit("Unexpected preview upload contents")
+    with upload.open(upload.namelist()[0]) as bundle, output.open("xb") as target:
+        shutil.copyfileobj(bundle, target)
+with zipfile.ZipFile(output) as bundle:
+    if "AppxMetadata/AppxBundleManifest.xml" not in bundle.namelist() or bundle.testzip():
+        raise SystemExit("Invalid nightly bundle")
+PYTHON
+
 cd "$destination"
+# The app and existing monitors expect exactly two MSI lines in SHA256SUMS.
+sha256sum RefineID-nightly.msixbundle > RefineID-nightly.msixbundle.sha256
 # Use the same two-space separator on Linux and Git Bash.
 sha256sum --binary windows-drivers-nightly-{arm64,x64}.msi | sed 's/ \*/  /' > SHA256SUMS
 {

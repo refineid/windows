@@ -42,6 +42,13 @@ successful run. Its single unsigned `.msixupload` contains an
 matching package. The two short-lived `Middleware-input-*` artifacts
 are build intermediates.
 
+The nightly workflow calls this same build and extracts the checked
+bundle from the upload. Only the current main revision can publish it to
+GitHub Pages as `RefineID-nightly.msixbundle`. Verify it against
+`RefineID-nightly.msixbundle.sha256`. The two MSI hashes stay in
+`SHA256SUMS`. The upload wrapper stays in Actions. Local test signing
+is required before installing the unsigned bundle.
+
 The preview uses the same reserved identity as the app. Test on isolated
 Windows machines to avoid replacing an installed copy. Each native build
 adds the Card Module, PKCS#11 DLL and watcher beside the app. The workflow

@@ -5,6 +5,7 @@ name: Windows middleware bundle preview
 on:
   push:
     branches: [docs/store-first]
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
