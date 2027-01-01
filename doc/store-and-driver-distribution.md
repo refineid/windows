@@ -1,9 +1,93 @@
 # Windows distribution
 
-The WinUI app ships as MSIX. The optional native Card Driver MSI installs
-the minidriver, the Firefox PKCS#11 module and the certificate watcher.
-Document verification works without the driver. Test Remote Reader
-separately with a compatible phone and card.
+## First Microsoft Store release
+
+Submit the WinUI app and its native libraries as MSIX for ARM64 and x64.
+[Microsoft signs the Store package](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist).
+Use the reserved publisher identity. No purchase of a code-signing
+certificate or publication of a separate installer is needed for this
+submission. Keep `DriverRelease.json` empty. Verify documents and test
+in-app card access through Windows PC/SC on a clean machine.
+
+## What Windows registers
+
+RefineID develops the Card Module, a user-mode DLL implementing Microsoft's
+[smart card minidriver API](https://learn.microsoft.com/en-us/windows-hardware/drivers/smartcard/smart-card-minidriver-overview).
+Windows cryptographic providers load it to use cards from other applications.
+The separate **RefineID Card Driver** MSI installs the DLL in System32 and
+writes machine-wide [card registrations](https://learn.microsoft.com/en-us/windows-hardware/drivers/smartcard/minidriver-registration)
+under `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards`.
+The DLL also implements the RefineID key storage provider for remote
+cards. The MSI installs the PKCS#11 module and certificate watcher. The optional
+Plug and Play INF and catalog have their own signing requirements.
+
+The DLL runs in user mode. That alone does not establish eligibility under
+[Store policies §§10.1.5 and 10.2.4](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies)
+or solve [MSIX deployment constraints](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-prepare).
+The current MSIX omits these components. Before proposing one Store install,
+ask Microsoft whether it permits this first-party middleware and which
+deployment mechanism supports registration and loading outside the app.
+Test installation, upgrade and removal on both architectures before
+claiming system-wide support. Record any dependency in certification notes
+and any primary dependency at the start of the listing.
+
+## Windows test installers
+
+The [nightly workflow](../.github/workflows/ci.yml) runs on pushes to
+main, daily and on demand. It publishes only from the current main
+revision. The [download page](https://refineid.github.io/windows/)
+links to the current versioned EXEs. Refer to the page for a permanent
+link. Earlier installers leave Pages on the next deployment.
+
+Each Inno Setup EXE selects a native self-contained app for Windows 10
+build 19041 or newer on x64 or ARM64. Development uses Debug with the
+Log window. Release excludes RefineID error reporting. Windows and Windows
+Installer may still log system events. Both editions include the same
+Release middleware MSI. Its optional machine-wide installation can
+request elevation. Close the app before upgrading. Each edition has a
+stable per-user installer ID. Runtime files live in versioned directories
+to keep obsolete DLLs out of the loader path. Uninstalling an edition
+removes its retained versions. Setup refuses a downgrade. Opt in to the
+shared Card Driver when needed and remove it separately.
+
+Hosted tests install a minimal older fixture, replace it with each real
+app, verify one uninstall entry per edition, start the app and remove it.
+Test the optional MSI separately with a card and an interactive desktop.
+The EXEs do not upgrade the Store package. A Windows 11
+[unsigned test package](https://learn.microsoft.com/en-us/windows/msix/package/unsigned-package)
+would require a different publisher identity. The preview retains the
+Store reservation and does not use this mechanism.
+
+## Middleware bundle preview
+
+Run [Windows middleware bundle preview](../.github/workflows/store-preview.yml)
+on packaging pull requests or by manual dispatch. Download `Middleware-preview-<commit>` from a
+successful run. Its single unsigned `.msixupload` contains an
+`.msixbundle` with the x64 and ARM64 app packages. Windows selects the
+matching package. The two short-lived `Middleware-input-*` artifacts
+are build intermediates.
+
+The nightly workflow calls this same build and extracts the checked
+bundle from the upload. Only the current main revision can publish it to
+GitHub Pages as `RefineID-nightly.msixbundle`. Verify it against
+`RefineID-nightly.msixbundle.sha256`. The two MSI hashes stay in
+`SHA256SUMS`. The upload wrapper stays in Actions. Local test signing
+is required before installing the unsigned bundle.
+
+The preview uses the same reserved identity as the app. Test on isolated
+Windows machines to avoid replacing an installed copy. Each native build
+adds the Card Module, PKCS#11 DLL and watcher beside the app. The workflow
+checks their PE architectures, runs the kit on both packages and compares
+their SHA-256 hashes after [MakeAppx bundling](https://learn.microsoft.com/en-us/windows/msix/package/create-app-package-with-makeappx-tool).
+Run `./scripts/test-store-preview.ps1` for offline package validation tests.
+
+This experiment tests delivery only. The package does not register the
+Card Module or KSP, configure Firefox, or start the watcher. Check that
+an install, upgrade and removal leave existing middleware registrations
+and processes alone. Do not submit the preview using the app-only
+certification notes. Before promotion, resolve registration with Microsoft,
+verify browser access on clean PCs and update the listing and submission
+checks to cover the actual bundle.
 
 ## Store candidates
 
@@ -46,16 +130,14 @@ references in the framework and legacy firewall cleanup. A failed or partial
 report blocks acceptance. Hosted package checks do not replace testing the
 installed app on both platforms or Microsoft certification.
 
-## Choose the Store route before promotion
+## Separate installer options
 
-The UI and the native components have separate installers.
-The driver MSI alone does not install WinUI.
+Consider these only if system-wide integration needs a separate delivery
+path. Store signing of the app does not extend to an external MSI.
 
-- **MSIX app.** Associate the app with its Partner Center identity. Keep
-  verification usable on its own. Leave `DriverRelease.json` blank until
-  Microsoft confirms the permitted acquisition route. If a separate
-  driver product is approved in the Store, prefer opening its Store
-  listing so the Store handles acquisition.
+- **Separate Store product.** Confirm eligibility with Microsoft before
+  linking to another listing or offering any download. The existing MSI
+  installs middleware only.
 - **Standalone PC installer.** [Policy §10.2.9](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies)
   allows eligible PC apps to submit versioned HTTPS installer URLs.
   For one install, first build a complete offline package including WinUI,
@@ -66,14 +148,6 @@ The driver MSI alone does not install WinUI.
   [The Store runs MSI with `/qn`](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msi/upload-app-packages).
   Windows may prompt for elevation. Test uninstall and Start menu discovery
   using the [certification checklist](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msi/app-certification-process).
-
-Ask Partner Center how it classifies the user-mode Card Module and
-whether either route is eligible. [Sections 10.1.5 and 10.2.4](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies)
-exclude third-party drivers from the add-on permission and generally
-restrict driver dependencies, with case-by-case consideration for WHCP
-certification. Disclose dependencies in certification notes and primary
-dependencies at the start of the listing. Signing and an immutable URL
-alone do not authorize an in-app driver download.
 
 See [Windows release checks](windows-release-checks.md) for reviewer
 instructions and the feature test matrix.
@@ -97,6 +171,9 @@ The user chooses where to save the verified MSI and starts it separately.
   older apps. Ship a new Store build to change the approved driver.
 
 ## Stable releases
+
+This procedure applies only to a future approved external MSI download.
+Skip it for the first Store submission.
 
 1. Confirm the distribution route above. Enable [immutable releases](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository).
    Limit draft editing to the release operator and freeze edits during
@@ -130,7 +207,7 @@ The user chooses where to save the verified MSI and starts it separately.
    It promotes the matching GitHub Release draft. It has no Pages job.
    Retry by manual dispatch on current `main`. A blank record skips
    publication and does not withdraw earlier releases.
-5. Verify the public assets before submitting the MSIX. Build Release
+5. Verify the public assets before submitting an MSIX that offers them. Build Release
    for both `-p:Platform=arm64` and `-p:Platform=x64` with
    `-p:RefineIdStoreBuild=true`. The nightly packaging script builds the
    test channel only. Associate the app with its Partner Center identity,

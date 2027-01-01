@@ -9,7 +9,9 @@ param(
     [string]$Architecture,
 
     [Parameter(Mandatory)]
-    [string]$Destination
+    [string]$Destination,
+
+    [datetime]$BuildTime = [datetime]::UtcNow
 )
 
 Set-StrictMode -Version Latest
@@ -29,7 +31,7 @@ $output = New-Item -ItemType Directory -Path $Destination
     -p:DebugType=none -p:DebugSymbols=false "-p:AppxPackageDir=$staging\"
 if ($LASTEXITCODE) { throw 'MSIX build failed.' }
 
-& (Join-Path $root 'packaging\windows\build-msi.ps1') -Architecture $arch -OutputDirectory $staging
+& (Join-Path $root 'packaging\windows\build-msi.ps1') -Architecture $arch -OutputDirectory $staging -BuildTime $BuildTime
 
 $app = @(Get-ChildItem -LiteralPath $staging -Recurse -File -Filter 'RefineID_*.msix')
 $driver = @(Get-ChildItem -LiteralPath $staging -File -Filter 'RefineID.CardDriver-*.msi')

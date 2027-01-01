@@ -178,8 +178,9 @@ a fresh output directory.
 ```
 
 Each directory contains the app MSIX with Store revision zero and the
-separate Card Driver MSI. These packages are for testing. The Store
-identity, certification and production signing are separate release steps.
+separate Card Driver MSI. These packages are for testing. For [Store submission](store-and-driver-distribution.md),
+use the dedicated workflow. Microsoft signs the MSIX. Production signing
+of a standalone MSI is independent.
 The build checks the manifest, app and bridge machine types, MSI platform
 and expected driver files without running either installer.
 

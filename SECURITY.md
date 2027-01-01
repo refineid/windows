@@ -36,6 +36,10 @@ requires:
 - published SHA-256 checksums and provenance;
 - a documented rollback and uninstall path.
 
+Microsoft signs the MSIX distributed through the Store. Unsigned Store
+uploads are certification inputs only. An independently distributed
+production MSI and its executable payloads require separate signing.
+
 Beta packages are unsigned and install with an unknown-publisher prompt.
 Code signing is a separate, later step and is not a condition of beta
 availability. A FINEID qualified signature cannot substitute for it:

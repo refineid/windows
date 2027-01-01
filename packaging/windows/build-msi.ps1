@@ -66,6 +66,8 @@ param(
 
     [string]$OutputDirectory,
 
+    [datetime]$BuildTime = [datetime]::UtcNow,
+
     # Thumbprint of a code-signing certificate in the current user's store.
     [string]$CertificateThumbprint,
 
@@ -172,7 +174,7 @@ if ($CertificateThumbprint) {
 # RefineID.csproj gives the app and refineid-stamp reads: HHMM is the time
 # of day as hour * 100 + minute. The MSI's upgrade order follows it, so a
 # later build always replaces an earlier one.
-$now = [datetime]::UtcNow
+$now = $BuildTime.ToUniversalTime()
 $productVersion = '{0}.{1}.{2}.{3}' -f ($now.Year - 2000), $now.Month, $now.Day,
     ($now.Hour * 100 + $now.Minute)
 $env:REFINEID_VERSION = $productVersion

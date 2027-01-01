@@ -1,0 +1,130 @@
+# Copyright 2027 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
+name: Windows middleware bundle preview
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/store-preview.yml
+      - apps/RefineID-winui/**
+      - crates/**
+      - Cargo.*
+      - core
+      - scripts/*store*
+      - scripts/app-package.ps1
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  store:
+    if: github.repository == 'refineid/windows'
+    name: Store ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      # Run creation is immutable across matrix jobs and retries, even at UTC midnight.
+      - name: Read the shared UTC build time
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $time = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" --jq .created_at
+          if ($LASTEXITCODE) { throw 'Cannot determine run creation time.' }
+          $stamp = [DateTimeOffset]::Parse($time).UtcDateTime
+          "STORE_TICKS=$($stamp.Ticks)" >> $env:GITHUB_ENV
+
+      - name: Check preview package rules
+        run: ./scripts/test-store-preview.ps1
+
+      - name: Build and verify the embedded Store package
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}\refineid-cargo-target
+          REFINEID_STORE_IDENTITY: ${{ vars.REFINEID_STORE_IDENTITY }}
+        run: |
+          rustup set default-host ${{ matrix.target }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((rustc -vV) -notcontains 'host: ${{ matrix.target }}') {
+            throw 'Unexpected Rust host architecture.'
+          }
+          ./scripts/build-store.ps1 -MiddlewarePreview -Architecture ${{ matrix.arch }} -BuildTicks $env:STORE_TICKS -Destination "$env:RUNNER_TEMP\store"
+
+      - name: Save preview input
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Middleware-input-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/store/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  bundle:
+    needs: store
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Middleware-input-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/inputs/arm64
+          digest-mismatch: error
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Middleware-input-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/inputs/x64
+          digest-mismatch: error
+
+      - name: Check both packages and create one unsigned bundle upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFINEID_STORE_IDENTITY: ${{ vars.REFINEID_STORE_IDENTITY }}
+        run: |
+          $time = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" --jq .created_at
+          if ($LASTEXITCODE) { throw 'Cannot determine run creation time.' }
+          $stamp = [DateTimeOffset]::Parse($time).UtcDateTime
+          foreach ($arch in 'arm64', 'x64') {
+            $upload = @(Get-ChildItem "$env:RUNNER_TEMP/inputs/$arch" -File -Filter '*.msixupload')
+            if ($upload.Count -ne 1) { throw "Expected one $arch preview." }
+            ./scripts/test-store-kit.ps1 -Upload $upload[0].FullName -Report "$env:RUNNER_TEMP/$arch.xml"
+          }
+          ./scripts/bundle-store-preview.ps1 -Source "$env:RUNNER_TEMP/inputs" -Destination "$env:RUNNER_TEMP/preview" -BuildTicks $stamp.Ticks
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Middleware-preview-${{ github.sha }}
+          path: ${{ runner.temp }}/preview/*.msixupload
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true

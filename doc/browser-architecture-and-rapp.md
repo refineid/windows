@@ -1,5 +1,9 @@
 # Browser Architecture and RAPP on Windows
 
+The browser paths below describe the wider suite. The first
+[Store package](store-and-driver-distribution.md) installs neither the
+system-wide Card Module nor the Firefox PKCS#11 module.
+
 This document details how Windows software and web browsers access Finnish FINEID
 identity cards (both physical smart cards and wireless cards via the Remote
 Authorization Proxy Protocol, **RAPP**). It records the browser cryptographic split,

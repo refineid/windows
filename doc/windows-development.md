@@ -1,5 +1,9 @@
 # Windows 11 development and live tests
 
+These instructions install development components for integration tests.
+For the [first Store release](windows-release-checks.md), start with a
+clean machine before adding any middleware.
+
 Use a native Windows desktop session for the target CPU. Work in a local
 NTFS checkout. Keep private keys, browsers, the build tree and test
 credentials off VM shared folders.

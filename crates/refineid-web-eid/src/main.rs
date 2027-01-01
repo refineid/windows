@@ -38,5 +38,5 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, test)))]
 fn main() {}

@@ -1,5 +1,9 @@
 # Installer upgrade and cleanup
 
+This guide covers the separate middleware MSI and development installs.
+Windows manages the [Store app](store-and-driver-distribution.md)
+independently. Its first installation requires no MSI.
+
 Installing a RefineID Card Driver package leaves exactly that build on the
 machine: no earlier package, and nothing an earlier development install or
 earlier build wrote that this build cannot use. This file says how the

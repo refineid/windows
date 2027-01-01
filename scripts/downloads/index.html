@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- Copyright 2027 Petri Koistinen
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RefineID for Windows</title>
+<link rel="icon" href="refineid.png">
+<link rel="stylesheet" href="windows.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to downloads</a>
+<header>
+  <a class="brand" href="https://www.refineid.fi/">RefineID</a>
+  <nav aria-label="Downloads"><a href="#install">Installation</a><a href="https://refineid.github.io/unix/">Unix packages</a></nav>
+</header>
+<main id="main">
+<div class="hero">
+  <h1>RefineID<br>for Windows.</h1>
+  <p class="lede">Choose Release for testing or Development for diagnostics. Both installers support Windows 10 and 11 on x64 and ARM64.</p>
+  <p class="actions">
+    <a href="RefineID-Release-@VERSION@.exe" download>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v14m-6-6 6 6 6-6M3 16v5h18v-5"/></svg>
+      Release
+    </a>
+    <a href="RefineID-Development-@VERSION@.exe" download>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v14m-6-6 6 6 6-6M3 16v5h18v-5"/></svg>
+      Development
+    </a>
+  </p>
+  <p class="note"><strong>Unsigned test builds · @VERSION@</strong><br>Windows may warn about an unknown publisher or block installation. Use a test machine.</p>
+  <p class="note"><a href="installers.sha256">SHA-256 checksums</a> · <a href="@RUN@">Build details</a></p>
+</div>
+<section class="info" id="install">
+  <h2>Install or update</h2>
+  <p>Choose <strong>Release</strong> to test without RefineID diagnostic logging. Choose <strong>Development</strong> for the Log window and application error reports in the Windows Application log. Windows may record system events in either case.</p>
+  <p>Use Windows 10 build 19041 or newer. Setup includes the app runtimes and selects the right architecture. Close RefineID and open the EXE as your usual Windows user. For an update, choose the same edition again. Each edition has its own Start menu entry and installation folder.</p>
+  <p>Select the optional RefineID Card Driver for system-wide card access. Only this step needs administrator approval. Remove the app and the Card Driver separately in Windows Settings.</p>
+  <details>
+    <summary>Standalone middleware and MSIX testing</summary>
+    <p>Card Driver only · <a href="windows-drivers-nightly-x64.msi">x64 MSI</a> · <a href="windows-drivers-nightly-arm64.msi">ARM64 MSI</a> · <a href="SHA256SUMS">Driver checksums</a></p>
+    <p><a href="RefineID-nightly.msixbundle">MSIX bundle</a> · <a href="RefineID-nightly.msixbundle.sha256">Bundle checksum</a> · <a href="nightly.json">Build record</a></p>
+    <p>This unsigned bundle uses the Store identity. It requires local test signing, does not register system-wide middleware and cannot update the EXE installations.</p>
+  </details>
+</section>
+</main>
+<footer><nav aria-label="Project"><ul>
+  <li><a href="https://github.com/refineid/windows">Source and documentation</a></li>
+  <li><a href="https://github.com/refineid/windows/issues">Report an issue</a></li>
+  <li><a href="https://www.refineid.fi/privacy-policy/">Privacy policy</a></li>
+  <li><a href="https://www.refineid.fi/information-security-policy/">Security policy</a></li>
+</ul></nav></footer>
+</body>
+</html>

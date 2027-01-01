@@ -101,6 +101,28 @@
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
   </ItemGroup>
 
+  <!-- Package-local files only. No machine registration or startup actions. -->
+  <PropertyGroup Condition="'$(RefineIdMiddlewarePreview)' == 'true'">
+    <MiddlewarePackages>-p refineid-minidriver -p refineid-windows-pkcs11 -p refineid-agent</MiddlewarePackages>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RefineIdMiddlewarePreview)' == 'true'">
+    <Content
+      Include="$(RustTargetDir)\$(RustTarget)\$(RustProfile)\refineid_minidriver.dll"
+      Link="refineid_minidriver.dll"
+      CopyToOutputDirectory="PreserveNewest"
+    />
+    <Content
+      Include="$(RustTargetDir)\$(RustTarget)\$(RustProfile)\refineid_pkcs11.dll"
+      Link="refineid_pkcs11.dll"
+      CopyToOutputDirectory="PreserveNewest"
+    />
+    <Content
+      Include="$(RustTargetDir)\$(RustTarget)\$(RustProfile)\refineid-agent.exe"
+      Link="refineid-agent.exe"
+      CopyToOutputDirectory="PreserveNewest"
+    />
+  </ItemGroup>
+
   <PropertyGroup Condition="'$(RefineIdWebEid)' == 'true'">
     <WebEidPackage>-p refineid-windows-web-eid</WebEidPackage>
   </PropertyGroup>
@@ -158,7 +180,7 @@
     Condition="'$(SkipRustBuild)' != 'true'"
   >
     <Exec
-      Command="&quot;$(RustCargo)&quot; build --locked --target $(RustTarget) -p refineid-rapp-ffi -p refineid-settings-ffi $(WebEidPackage) $(RustReleaseArgument)"
+      Command="&quot;$(RustCargo)&quot; build --locked --target $(RustTarget) -p refineid-rapp-ffi -p refineid-settings-ffi $(WebEidPackage) $(MiddlewarePackages) $(RustReleaseArgument)"
       EnvironmentVariables="REFINEID_VERSION=$(RefineIdVersion);CARGO_TARGET_DIR=$(RustTargetDir)"
       WorkingDirectory="$(MSBuildProjectDirectory)\..\.."
     />

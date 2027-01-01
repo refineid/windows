@@ -29,7 +29,8 @@ function Assert-StoreUpload {
         [Parameter(Mandatory)][string]$Upload,
         [Parameter(Mandatory)][ValidateSet('x64','arm64')][string]$Architecture,
         [Parameter(Mandatory)][version]$Version,
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Identity
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Identity,
+        [switch]$MiddlewarePreview
     )
 
     # The SDK generates two MSIX files. The one inside the upload is what
@@ -45,7 +46,7 @@ function Assert-StoreUpload {
         try {
             $msix = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
             try {
-                $manifest = Assert-AppPackage -Zip $msix -Arch $Architecture -PassThru
+                $manifest = Assert-AppPackage -Zip $msix -Arch $Architecture -MiddlewarePreview:$MiddlewarePreview -PassThru
             } finally { $msix.Dispose() }
         } finally { $stream.Dispose() }
     } finally { $archive.Dispose() }

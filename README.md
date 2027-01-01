@@ -3,7 +3,18 @@
 Public, native Windows middleware for Finnish FINEID (citizen and
 organizational) and Estonian eID cards.
 
-The first component is a Rust smart-card minidriver. It implements the
+The [first Microsoft Store release](doc/store-and-driver-distribution.md)
+targets document verification and in-app card operations. Microsoft signs
+the MSIX. The app can verify documents without a reader, phone or separate
+installer.
+
+The [middleware bundle preview](doc/store-and-driver-distribution.md#middleware-bundle-preview)
+packages the app and middleware together for x64 and ARM64. It tests
+delivery while system-wide registration remains unresolved.
+
+The diagram below shows the wider RefineID software suite. System-wide
+card access uses optional middleware installed separately from the Store
+app. Our Rust Card Module is a user-mode smart-card minidriver. It implements the
 Microsoft Card Module ABI and connects the Windows Base Smart Card CSP/KSP
 stack to a FINEID card through PC/SC.
 
@@ -104,17 +115,30 @@ is placed in Windows Credential Manager.
 
 ## Nightly and beta builds
 
+Download the [Windows installers](https://refineid.github.io/windows/).
+Each EXE contains the native x64 and ARM64 app, runtimes and optional
+Card Driver. Choose Release for testing without RefineID diagnostic
+logging or Development for the Log window. Close the app and run a newer
+installer of the same edition to update. The two editions have separate
+per-user installations and share one optional machine-wide Card Driver.
+
 Nightly and beta builds are for public testing. These builds can be
 unsigned, including the ARM64 and x64 Card Driver installers (`.msi`).
 Windows may display “Unknown publisher” or block an unsigned installer.
 
-When the driver is missing, RefineID offers to download the unsigned
+When the middleware is missing, the unpackaged test apps offer to download the unsigned
 nightly for your Windows architecture. Windows on Arm gets ARM64 even
 when the app runs under x64 emulation. The app checks the download
 against [SHA256SUMS](https://refineid.github.io/windows/SHA256SUMS)
 before you save it. You start the installer separately.
 
-Direct unsigned test downloads are available for
+The [unsigned nightly app bundle](https://refineid.github.io/windows/RefineID-nightly.msixbundle)
+includes x64 and ARM64. It requires local test signing before installation.
+It does not register system-wide middleware. Check the
+[bundle SHA-256](https://refineid.github.io/windows/RefineID-nightly.msixbundle.sha256)
+before testing. Use an isolated Windows test environment.
+
+Separate unsigned driver test downloads are available for
 [ARM64](https://refineid.github.io/windows/windows-drivers-nightly-arm64.msi)
 and [x64](https://refineid.github.io/windows/windows-drivers-nightly-x64.msi).
 The [build record](https://refineid.github.io/windows/nightly.json) identifies
@@ -216,7 +240,7 @@ See [doc/toolchain.md](doc/toolchain.md) for what the script installs, the
 architecture-specific tool requirements, and cross-building the Windows target
 from macOS or Linux, and
 [doc/store-and-driver-distribution.md](doc/store-and-driver-distribution.md)
-for the Store app and the separate ARM64 and x64 driver downloads.
+for Store submission and optional middleware distribution.
 The [release checks](doc/windows-release-checks.md) include two sample
 PDFs for testing verification without a reader or phone.
 
