@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Copyright 2027 Petri Koistinen
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RefineID for Windows</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; color: #222; background: #fff; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.15rem; margin: 1.8rem 0 .4rem; }
+a { overflow-wrap: anywhere; text-underline-offset: .15em; }
+p { margin: .55rem 0; }
+aside { padding: .8rem 1rem; margin: 1rem 0; background: #f4f4f4; border-left: .25rem solid #b67813; }
+footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #8887; }
+@media (prefers-color-scheme: dark) { body { color: #ddd; background: #111; } aside { background: #1e1e1e; } }
+</style>
+</head>
+<body>
+<main>
+<h1>RefineID for Windows</h1>
+<p>Build <strong>@VERSION@</strong> · Windows 10 (build 19041 or newer) and Windows 11</p>
+<p>Choose one installer. Each includes the app and its runtimes and automatically selects x64 or ARM64.</p>
+<aside><strong>Unsigned test builds.</strong> Windows may warn about an unknown publisher or block installation. Use a test machine. These builds are not signed production releases.</aside>
+<h2>Release</h2>
+<p><a href="RefineID-Release-@VERSION@.exe" download>RefineID-Release-@VERSION@.exe</a></p>
+<p>For everyday testing. RefineID diagnostic logging is compiled out. Windows may still record system events.</p>
+<h2>Development</h2>
+<p><a href="RefineID-Development-@VERSION@.exe" download>RefineID-Development-@VERSION@.exe</a></p>
+<p>For troubleshooting. Includes the Log window and reports application errors to the Windows Application log.</p>
+<h2>Install or update</h2>
+<p>Close RefineID and run the EXE. For an update, choose the same edition again. Each edition has its own Start menu entry and installation folder.</p>
+<p>Setup offers the shared RefineID Card Driver for system-wide card access. This optional step needs administrator approval. Remove the app and the Card Driver separately in Windows Settings.</p>
+<p><a href="installers.sha256">Installer SHA-256 checksums</a> · <a href="nightly.json">Build record</a> · <a href="@RUN@">GitHub Actions run</a></p>
+<details>
+<summary>Standalone middleware and MSIX testing</summary>
+<p>Card Driver only · <a href="windows-drivers-nightly-x64.msi">x64 MSI</a> · <a href="windows-drivers-nightly-arm64.msi">ARM64 MSI</a> · <a href="SHA256SUMS">Driver checksums</a></p>
+<p><a href="RefineID-nightly.msixbundle">Unsigned MSIX bundle</a> · <a href="RefineID-nightly.msixbundle.sha256">Bundle checksum</a></p>
+<p>The bundle requires local test signing, does not register system-wide middleware and cannot update the EXE installations.</p>
+</details>
+</main>
+<footer><a href="https://github.com/refineid/windows">Source and documentation</a> · <a href="https://github.com/refineid/windows/issues">Report an issue</a> · <a href="https://refineid.github.io/unix/">Unix packages</a></footer>
+</body>
+</html>

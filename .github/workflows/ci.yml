@@ -143,11 +143,27 @@ jobs:
             throw 'Mismatched native desktop versions.'
           }
           $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          # Same installer identity, earlier version and a minimal app payload.
+          # The test fixture stays out of the public installers artifact.
+          foreach ($arch in 'arm64', 'x64') {
+            $old = New-Item -ItemType Directory -Path "$inputs/$arch/Previous"
+            Copy-Item "$inputs/$arch/Release/RefineID.exe" $old.FullName
+            Set-Content "$old/RefineID.dll" 'upgrade fixture'
+          }
           foreach ($channel in 'Development','Release') {
+            & $compiler /Q "/DInputs=$inputs" /DConfig=Previous "/DChannel=$channel" /DBuildVersion=1.0.0.0 "/O$env:RUNNER_TEMP/previous" packaging/windows/desktop.iss
+            if ($LASTEXITCODE) { throw "Cannot create $channel upgrade fixture." }
             $config = if ($channel -eq 'Development') { 'Debug' } else { 'Release' }
             & $compiler /Qp "/DInputs=$inputs" "/DConfig=$config" "/DChannel=$channel" "/DBuildVersion=$version" "/O$env:RUNNER_TEMP/installers" packaging/windows/desktop.iss
             if ($LASTEXITCODE) { throw "Cannot create $channel setup." }
           }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-fixtures
+          path: ${{ runner.temp }}/previous/*.exe
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Windows-installers
@@ -174,7 +190,12 @@ jobs:
           name: Windows-installers
           path: ${{ runner.temp }}/installers
           digest-mismatch: error
-      - name: Install, start and remove both desktop builds
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: upgrade-fixtures
+          path: ${{ runner.temp }}/installers/previous
+          digest-mismatch: error
+      - name: Install, upgrade, start and remove both desktop builds
         shell: pwsh
         run: ./scripts/test-desktop-installer.ps1 -Source "$env:RUNNER_TEMP/installers"
 

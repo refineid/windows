@@ -31,12 +31,34 @@ Test installation, upgrade and removal on both architectures before
 claiming system-wide support. Record any dependency in certification notes
 and any primary dependency at the start of the listing.
 
+## Windows test installers
+
+The [nightly workflow](../.github/workflows/ci.yml) runs on pushes to
+main, daily and on demand. It publishes only from the current main
+revision. The [download page](https://refineid.github.io/windows/)
+links to the current versioned EXEs. Refer to the page for a permanent
+link. Earlier installers leave Pages on the next deployment.
+
+Each Inno Setup EXE selects a native self-contained app for Windows 10
+build 19041 or newer on x64 or ARM64. Development uses Debug with the
+Log window. Release excludes RefineID error reporting. Windows and Windows
+Installer may still log system events. Both editions include the same
+Release middleware MSI. Its optional machine-wide installation can
+request elevation. Close the app before upgrading. Each edition has a
+stable per-user installer ID. Remove the shared Card Driver separately.
+
+Hosted tests install a minimal older fixture, replace it with each real
+app, verify one uninstall entry per edition, start the app and remove it.
+Test the optional MSI separately with a card and an interactive desktop.
+The EXEs do not upgrade the Store package. A Windows 11
+[unsigned test package](https://learn.microsoft.com/en-us/windows/msix/package/unsigned-package)
+would require a different publisher identity. The preview retains the
+Store reservation and does not use this mechanism.
+
 ## Middleware bundle preview
 
 Run [Windows middleware bundle preview](../.github/workflows/store-preview.yml)
-on pushes to `docs/store-first`, on packaging pull requests or by manual
-dispatch once the workflow is
-on the default branch. Download `Middleware-preview-<commit>` from a
+on packaging pull requests or by manual dispatch. Download `Middleware-preview-<commit>` from a
 successful run. Its single unsigned `.msixupload` contains an
 `.msixbundle` with the x64 and ARM64 app packages. Windows selects the
 matching package. The two short-lived `Middleware-input-*` artifacts

@@ -13,6 +13,7 @@ destination=${2:?expected a new staging directory}
    ${GITHUB_RUN_ATTEMPT:-} =~ ^[1-9][0-9]*$ ]] ||
     { echo "Missing source revision or run ID" >&2; exit 1; }
 
+template="$(dirname "$0")/windows-downloads.html"
 mkdir -- "$destination"
 for arch in arm64 x64; do
     files=("$source_dir/RefineID-unsigned-test-$arch/"*.msi)
@@ -60,6 +61,8 @@ for channel in Development Release; do
     stamp=$version
     cp -- "${files[0]}" "$destination/"
 done
+run="https://github.com/refineid/windows/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+sed -e "s/@VERSION@/$stamp/g" -e "s|@RUN@|$run|g" "$template" > "$destination/index.html"
 cd "$destination"
 sha256sum RefineID-{Development,Release}-"$stamp".exe > installers.sha256
 # The app and existing monitors expect exactly two MSI lines in SHA256SUMS.
@@ -75,7 +78,7 @@ cat > nightly.json <<EOF
   "channel": "nightly",
   "signed": false,
   "commit": "$GITHUB_SHA",
-  "run": "https://github.com/refineid/windows/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT",
+  "run": "$run",
   "desktopVersion": "$stamp",
   "desktopChecksums": "$(sha256sum installers.sha256 | cut -d' ' -f1)",
   "bundleChecksum": "$(cut -d' ' -f1 RefineID-nightly.msixbundle.sha256)",

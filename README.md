@@ -115,11 +115,18 @@ is placed in Windows Credential Manager.
 
 ## Nightly and beta builds
 
+Download the [Windows installers](https://refineid.github.io/windows/).
+Each EXE contains the native x64 and ARM64 app, runtimes and optional
+Card Driver. Choose Release for testing without RefineID diagnostic
+logging or Development for the Log window. Close the app and run a newer
+installer of the same edition to update. The two editions have separate
+per-user installations and share one optional machine-wide Card Driver.
+
 Nightly and beta builds are for public testing. These builds can be
 unsigned, including the ARM64 and x64 Card Driver installers (`.msi`).
 Windows may display “Unknown publisher” or block an unsigned installer.
 
-When the middleware is missing, development and nightly builds offer to download the unsigned
+When the middleware is missing, the unpackaged test apps offer to download the unsigned
 nightly for your Windows architecture. Windows on Arm gets ARM64 even
 when the app runs under x64 emulation. The app checks the download
 against [SHA256SUMS](https://refineid.github.io/windows/SHA256SUMS)
