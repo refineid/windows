@@ -1,5 +1,9 @@
 # refineid-minidriver
 
+This user-mode DLL is RefineID middleware for system-wide card access.
+The [Store app](../../doc/store-and-driver-distribution.md) uses PC/SC
+directly and does not install or register this DLL.
+
 Windows smart-card minidriver (Card Module) for FINEID -- hooks the card into the Microsoft Base CSP/KSP
 so Edge, Chrome, Schannel, .NET, VPN, RDP, and Wi-Fi EAP-TLS reach it through the OS smart-card stack.
 Sibling to the PKCS#11 module; card-edge logic is shared with `refineid-core`.
@@ -86,12 +90,10 @@ available.
 
 ### Firefox handshake diagnosis
 
-`SSL_ERROR_HANDSHAKE_FAILURE_ALERT` is not necessarily a signing failure. Check
-the `RefineID-Minidriver` Application events for the same attempt:
-
-- `CardAuthenticateEx` followed by `CardSignData` means Firefox reached signing.
-- `CardAuthenticateEx` with no `CardSignData` means Firefox/NSS rejected the
-  certificate or handshake parameters before signing.
+`SSL_ERROR_HANDSHAKE_FAILURE_ALERT` is not necessarily a signing failure.
+Release builds do not log individual Card Module callbacks. In a local
+debugger, a breakpoint at `CardSignData` can establish whether Firefox
+reached signing. Keep cardholder data and credentials out of diagnostics.
 
 Export the selected certificate and verify its status with Windows:
 

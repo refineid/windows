@@ -6,6 +6,16 @@ Windows 11 x64 and ARM64 installations and again after upgrading. Record
 the package version, architecture, expected result and actual result.
 Keep cardholder data and credentials out of the evidence.
 
+## First Store installation
+
+Start without RefineID middleware on both architectures. Confirm that
+verification works and that no installer download appears. Test advertised
+card operations directly through PC/SC. Compare System32 and the machine
+Calais card registrations before installation and after first launch.
+The app must leave the RefineID Card Module unregistered on a clean PC.
+Repeat with existing middleware and verify that updating or removing the
+app leaves that installation intact.
+
 ## Notes for certification
 
 1. Open RefineID without a reader or phone. Select the
@@ -135,6 +145,10 @@ the signature verdict. Never use a test root to obtain a positive result.
 
 ## Acceptance by feature
 
+Record the MSIX results separately. The MSI handoff, system-wide browser
+integration and installer tests apply to the optional middleware. A pass
+with the MSI present cannot establish standalone app support.
+
 | Feature | Evidence needed before claiming support |
 | --- | --- |
 | Verification | Check signed PDF, ASiC-E and BDOC files against valid, changed and inconclusive cases. Exercise a cold cache, cached lists, expired lists and an offline run. An inconclusive result must never appear valid. |
@@ -194,9 +208,9 @@ For [live acceptance](windows-development.md) use a matched build.
 
 ## Notifications
 
-Repeat verification, pairing, consent, cancellation and driver setup with
-Windows notifications disabled. The driver hint and progress are inside
-the app. Keep actionable state available in the app even if a notification
+Repeat verification, pairing, consent, cancellation and any enabled middleware
+setup with Windows notifications disabled. Check download progress only
+on builds that offer an installer. Keep actionable state available in the app even if a notification
 never arrives. Any future notification should identify RefineID, open
 the relevant app view and omit identities, device labels, documents,
 credentials and transaction details. See

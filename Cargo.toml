@@ -24,7 +24,7 @@ members = [
 exclude = ["core"]
 
 [workspace.package]
-version = "26.12.31"
+version = "27.1.1"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Petri Koistinen"]
@@ -33,15 +33,15 @@ repository = "https://github.com/refineid/windows"
 
 [workspace.dependencies]
 der = { version = "0.8.3", default-features = false }
-refineid-agent-pipe = { path = "crates/refineid-agent-pipe", version = "26" }
-refineid-card-manager-core = { path = "crates/refineid-card-manager-core", version = "26" }
-refineid-dev-errors = { path = "crates/refineid-dev-errors", version = "26" }
-refineid-rapp-core = { path = "crates/refineid-rapp-core", version = "26" }
-refineid-rapp-ble = { path = "crates/refineid-rapp-ble", version = "26" }
-refineid-stamp = { path = "crates/refineid-stamp", version = "26" }
-refineid-windows-credential-store = { path = "crates/refineid-windows-credential-store", version = "26" }
-refineid-windows-doc-sign = { path = "crates/refineid-windows-doc-sign", version = "26" }
-refineid-windows-driver-probe = { path = "crates/refineid-windows-driver-probe", version = "26" }
+refineid-agent-pipe = { path = "crates/refineid-agent-pipe", version = "27" }
+refineid-card-manager-core = { path = "crates/refineid-card-manager-core", version = "27" }
+refineid-dev-errors = { path = "crates/refineid-dev-errors", version = "27" }
+refineid-rapp-core = { path = "crates/refineid-rapp-core", version = "27" }
+refineid-rapp-ble = { path = "crates/refineid-rapp-ble", version = "27" }
+refineid-stamp = { path = "crates/refineid-stamp", version = "27" }
+refineid-windows-credential-store = { path = "crates/refineid-windows-credential-store", version = "27" }
+refineid-windows-doc-sign = { path = "crates/refineid-windows-doc-sign", version = "27" }
+refineid-windows-driver-probe = { path = "crates/refineid-windows-driver-probe", version = "27" }
 
 refineid-apdu = { path = "core/crates/apdu" }
 refineid-atr = { path = "core/crates/atr" }
