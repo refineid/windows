@@ -1,4 +1,4 @@
-# Copyright 2026 Petri Koistinen
+# Copyright Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 #requires -Version 5.1
 #requires -RunAsAdministrator
@@ -29,10 +29,30 @@ try {
     & $appcert reset
     if ($LASTEXITCODE) { throw 'Cannot reset the certification kit.' }
     & $appcert test -appxpackagepath $file -reportoutputpath $Report
-    if ($LASTEXITCODE) { throw "Kit execution failed ($LASTEXITCODE)." }
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -and !(Test-Path -LiteralPath $Report -PathType Leaf)) {
+        throw "Kit execution failed ($exitCode)."
+    }
     $xml = [xml]::new()
     $xml.Load($Report)
     $tests = $xml.SelectNodes('/REPORT/REQUIREMENTS//TEST')
+    # Surface package findings even when a required check fails. Keep the
+    # report and runner metadata local. Strip directories from binary paths.
+    foreach ($test in $tests) {
+        $result = $test.SelectSingleNode('RESULT')
+        if (!$result -or $result.InnerText -cne 'FAIL' -or $test.NAME -cne 'Blocked executables') { continue }
+        foreach ($node in $test.SelectNodes('.//text() | .//@*')) {
+            $names = [regex]::Matches($node.Value, '(?i)[a-z0-9_][a-z0-9_.-]*\.(?:dll|exe)\b')
+            if (!$names.Count) { continue }
+            $detail = ($node.Value -replace '\s+', ' ').Trim()
+            $detail = $detail -replace '(?i)(?:[a-z]:)?[\\/].*?[\\/](?=[\w.-]+\.(?:dll|exe)\b)', ''
+            if ($detail -match '[\\/]' -or $detail.Length -gt 400) {
+                $detail = $names.Value -join ', '
+            }
+            Write-Host "Kit finding: $detail"
+        }
+    }
+    if ($exitCode) { throw "Kit execution failed ($exitCode)." }
     if (!$tests.Count -or $xml.REPORT.PARTIAL_RUN -cne 'FALSE' -or $xml.REPORT.OVERALL_RESULT -cne 'PASS') {
         throw 'Missing, partial or failed certification report.'
     }

@@ -1,4 +1,4 @@
-# Copyright 2026 Petri Koistinen
+# Copyright Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 name: Windows Store candidates
 
@@ -12,6 +12,8 @@ on:
       - scripts/*store*
       - tests/StoreScreenshots/**
       - scripts/app-package.ps1
+      - apps/RefineID-winui/FirewallService.cs
+      - tests/RefineID.Contract.Tests/FirewallServiceTests.cs
 
 permissions:
   contents: read
@@ -42,6 +44,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
+
+      - name: Verify native firewall cleanup on a detached rule
+        run: dotnet test tests/RefineID.Contract.Tests --filter FullyQualifiedName~FirewallServiceTests
 
       # Run creation is immutable across matrix jobs and retries, even at UTC midnight.
       - name: Read the shared UTC build time
