@@ -39,13 +39,17 @@ try {
     # Surface package findings even when a required check fails. Keep the
     # report and runner metadata local. Strip directories from binary paths.
     foreach ($test in $tests) {
-        if ($test.NAME -cne 'Blocked executables' -or $test.RESULT -cne 'FAIL') { continue }
+        $result = $test.SelectSingleNode('RESULT')
+        if (!$result -or $result.InnerText -cne 'FAIL' -or $test.NAME -cne 'Blocked executables') { continue }
         foreach ($node in $test.SelectNodes('.//text() | .//@*')) {
-            if ($node.Value -notmatch '\.(dll|exe)\b') { continue }
-            $detail = $node.Value -replace '(?i)(?:[a-z]:)?[\\/].*[\\/](?=[\w.-]+\.(?:dll|exe)\b)', ''
-            if ($detail -notmatch '[\\/\r\n]' -and $detail.Length -le 400) {
-                Write-Host "Kit finding: $detail"
+            $names = [regex]::Matches($node.Value, '(?i)[a-z0-9_][a-z0-9_.-]*\.(?:dll|exe)\b')
+            if (!$names.Count) { continue }
+            $detail = ($node.Value -replace '\s+', ' ').Trim()
+            $detail = $detail -replace '(?i)(?:[a-z]:)?[\\/].*?[\\/](?=[\w.-]+\.(?:dll|exe)\b)', ''
+            if ($detail -match '[\\/]' -or $detail.Length -gt 400) {
+                $detail = $names.Value -join ', '
             }
+            Write-Host "Kit finding: $detail"
         }
     }
     if ($exitCode) { throw "Kit execution failed ($exitCode)." }
