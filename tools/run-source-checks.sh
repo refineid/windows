@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copyright 2026 Petri Koistinen
+# Copyright Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 # Keep this script 100% POSIX sh compatible.
 #
@@ -30,6 +30,7 @@ if [ "$meta_only" -eq 0 ]; then
 fi
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$root/scripts/TestDocumentationGate.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$root/tools/test-touched-files-gate.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$root/tools/test-push-scope.py"
 sh "$root/scripts/test-version-stamp.sh"
 if command -v shellcheck > /dev/null 2>&1; then

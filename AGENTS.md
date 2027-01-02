@@ -45,8 +45,9 @@ national electronic identity cards.
   `refineid-core` deps (`cargo update -p refineid-rapp`) when core moves.
   Format with `cargo fmt` and `csharpier`, Clippy `-D warnings` on host
   and Windows targets, rustdoc warnings denied. ISO-8859-15 symbols
-  (e.g. `§`) are allowed in UTF-8 Rust/prose; `Copyright YEAR Petri Koistinen`
-  on new files; comments describe present behavior only; verify claims
+  (e.g. `§`) are allowed in UTF-8 Rust/prose; yearless `Copyright Petri Koistinen`
+  on new and touched files (enforced on commit, push, and CI by
+  `tools/touched-files-gate.py`); comments describe present behavior only; verify claims
   against primary specs.
 
 ## Workflow and review
