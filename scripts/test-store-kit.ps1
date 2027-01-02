@@ -1,4 +1,4 @@
-# Copyright 2026 Petri Koistinen
+# Copyright Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 #requires -Version 5.1
 #requires -RunAsAdministrator
@@ -40,6 +40,12 @@ try {
         $result = $test.SelectSingleNode('RESULT')
         if (!$result -or $result.InnerText -cnotin 'PASS', 'FAIL') { throw 'Missing or unknown test result.' }
         if ($result.InnerText -ceq 'PASS') { continue }
+        # Keep the full report on the runner. Only print binary leaf names,
+        # never package paths, machine metadata or raw diagnostic text.
+        foreach ($node in $test.SelectNodes('.//text() | .//@*')) {
+            $names = [regex]::Matches($node.Value, '(?i)[a-z0-9_][a-z0-9_.-]*\.(?:dll|exe)\b')
+            if ($names.Count) { Write-Host "Kit binaries: $($names.Value -join ', ')" }
+        }
         if ($test.OPTIONAL -cne 'TRUE') { throw "Required kit test failed: $($test.NAME)" }
         Write-Warning "Optional kit test needs review: $($test.NAME)"
     }
