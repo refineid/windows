@@ -125,8 +125,12 @@ the SDK's Windows App Certification Kit feature installed.
 ./scripts/test-store-kit.ps1 -Upload $upload -Report $report
 ```
 
-Keep full reports local. Inspect optional findings, including process launch
-references in the framework and legacy firewall cleanup. A failed or partial
+Keep full reports local. Review each optional **Blocked executables** finding
+on both architectures. Check the named binary and distinguish a process
+launch from a string match. The .NET app host is named `RefineID.exe`.
+The managed app is `RefineID.dll`. Startup uses the Windows Firewall API
+to retire the legacy inbound allow rule without launching a command.
+Investigate any new matches in the app or its native libraries. A failed or partial
 report blocks acceptance. Hosted package checks do not replace testing the
 installed app on both platforms or Microsoft certification.
 

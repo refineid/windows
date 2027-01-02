@@ -38,11 +38,14 @@ try {
     $tests = $xml.SelectNodes('/REPORT/REQUIREMENTS//TEST')
     # Surface package findings even when a required check fails. Keep the
     # report and runner metadata local. Strip directories from binary paths.
-    foreach ($node in $xml.SelectNodes('/REPORT/REQUIREMENTS//TEST[RESULT="FAIL" and NAME="Blocked executables"]//text()')) {
-        if ($node.Value -notmatch '\.(dll|exe)\b') { continue }
-        $detail = $node.Value -replace '(?i)(?:[a-z]:)?[\\/].*[\\/](?=[\w.-]+\.(?:dll|exe)\b)', ''
-        if ($detail -notmatch '[\\/\r\n]' -and $detail.Length -le 400) {
-            Write-Host "Kit finding: $detail"
+    foreach ($test in $tests) {
+        if ($test.NAME -cne 'Blocked executables' -or $test.RESULT -cne 'FAIL') { continue }
+        foreach ($node in $test.SelectNodes('.//text() | .//@*')) {
+            if ($node.Value -notmatch '\.(dll|exe)\b') { continue }
+            $detail = $node.Value -replace '(?i)(?:[a-z]:)?[\\/].*[\\/](?=[\w.-]+\.(?:dll|exe)\b)', ''
+            if ($detail -notmatch '[\\/\r\n]' -and $detail.Length -le 400) {
+                Write-Host "Kit finding: $detail"
+            }
         }
     }
     if ($exitCode) { throw "Kit execution failed ($exitCode)." }
