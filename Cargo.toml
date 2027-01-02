@@ -33,15 +33,15 @@ repository = "https://github.com/refineid/windows"
 
 [workspace.dependencies]
 der = { version = "0.8.3", default-features = false }
-refineid-agent-pipe = { path = "crates/refineid-agent-pipe", version = "27" }
-refineid-card-manager-core = { path = "crates/refineid-card-manager-core", version = "27" }
-refineid-dev-errors = { path = "crates/refineid-dev-errors", version = "27" }
-refineid-rapp-core = { path = "crates/refineid-rapp-core", version = "27" }
-refineid-rapp-ble = { path = "crates/refineid-rapp-ble", version = "27" }
-refineid-stamp = { path = "crates/refineid-stamp", version = "27" }
-refineid-windows-credential-store = { path = "crates/refineid-windows-credential-store", version = "27" }
-refineid-windows-doc-sign = { path = "crates/refineid-windows-doc-sign", version = "27" }
-refineid-windows-driver-probe = { path = "crates/refineid-windows-driver-probe", version = "27" }
+refineid-agent-pipe = { path = "crates/refineid-agent-pipe" }
+refineid-card-manager-core = { path = "crates/refineid-card-manager-core" }
+refineid-dev-errors = { path = "crates/refineid-dev-errors" }
+refineid-rapp-core = { path = "crates/refineid-rapp-core" }
+refineid-rapp-ble = { path = "crates/refineid-rapp-ble" }
+refineid-stamp = { path = "crates/refineid-stamp" }
+refineid-windows-credential-store = { path = "crates/refineid-windows-credential-store" }
+refineid-windows-doc-sign = { path = "crates/refineid-windows-doc-sign" }
+refineid-windows-driver-probe = { path = "crates/refineid-windows-driver-probe" }
 
 refineid-apdu = { path = "core/crates/apdu" }
 refineid-atr = { path = "core/crates/atr" }
