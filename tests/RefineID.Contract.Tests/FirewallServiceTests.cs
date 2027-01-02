@@ -42,5 +42,10 @@ public sealed class FirewallServiceTests
         rule.Enabled = true;
         FirewallService.DisableIfLegacy((FirewallService.IRule)rule);
         Assert.False((bool)rule.Enabled);
+
+        rule.ApplicationName = Environment.ProcessPath!;
+        rule.Enabled = true;
+        FirewallService.DisableIfLegacy((FirewallService.IRule)rule);
+        Assert.True((bool)rule.Enabled);
     }
 }

@@ -29,10 +29,23 @@ try {
     & $appcert reset
     if ($LASTEXITCODE) { throw 'Cannot reset the certification kit.' }
     & $appcert test -appxpackagepath $file -reportoutputpath $Report
-    if ($LASTEXITCODE) { throw "Kit execution failed ($LASTEXITCODE)." }
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -and !(Test-Path -LiteralPath $Report -PathType Leaf)) {
+        throw "Kit execution failed ($exitCode)."
+    }
     $xml = [xml]::new()
     $xml.Load($Report)
     $tests = $xml.SelectNodes('/REPORT/REQUIREMENTS//TEST')
+    # Surface package findings even when a required check fails. Keep the
+    # report and runner metadata local. Strip directories from binary paths.
+    foreach ($node in $xml.SelectNodes('/REPORT/REQUIREMENTS//TEST[RESULT="FAIL" and NAME="Blocked executables"]//text()')) {
+        if ($node.Value -notmatch '\.(dll|exe)\b') { continue }
+        $detail = $node.Value -replace '(?i)(?:[a-z]:)?[\\/].*[\\/](?=[\w.-]+\.(?:dll|exe)\b)', ''
+        if ($detail -notmatch '[\\/\r\n]' -and $detail.Length -le 400) {
+            Write-Host "Kit finding: $detail"
+        }
+    }
+    if ($exitCode) { throw "Kit execution failed ($exitCode)." }
     if (!$tests.Count -or $xml.REPORT.PARTIAL_RUN -cne 'FALSE' -or $xml.REPORT.OVERALL_RESULT -cne 'PASS') {
         throw 'Missing, partial or failed certification report.'
     }
@@ -40,12 +53,6 @@ try {
         $result = $test.SelectSingleNode('RESULT')
         if (!$result -or $result.InnerText -cnotin 'PASS', 'FAIL') { throw 'Missing or unknown test result.' }
         if ($result.InnerText -ceq 'PASS') { continue }
-        # Keep the full report on the runner. Only print binary leaf names,
-        # never package paths, machine metadata or raw diagnostic text.
-        foreach ($node in $test.SelectNodes('.//text() | .//@*')) {
-            $names = [regex]::Matches($node.Value, '(?i)[a-z0-9_][a-z0-9_.-]*\.(?:dll|exe)\b')
-            if ($names.Count) { Write-Host "Kit binaries: $($names.Value -join ', ')" }
-        }
         if ($test.OPTIONAL -cne 'TRUE') { throw "Required kit test failed: $($test.NAME)" }
         Write-Warning "Optional kit test needs review: $($test.NAME)"
     }

@@ -16,6 +16,8 @@ internal static class FirewallService
     private const int PolicyRules = 7;
     private const int RulesItem = 4;
     private const int RuleNameId = 1;
+    private const int RuleApplication = 3;
+    private const int RuleService = 4;
     private const int RuleDirection = 11;
     private const int RuleEnabled = 14;
     private const int RuleAction = 18;
@@ -46,6 +48,12 @@ internal static class FirewallService
         [DispId(RuleNameId)]
         string Name { get; }
 
+        [DispId(RuleApplication)]
+        string? ApplicationName { get; }
+
+        [DispId(RuleService)]
+        string? ServiceName { get; }
+
         [DispId(RuleDirection)]
         int Direction { get; }
 
@@ -64,7 +72,11 @@ internal static class FirewallService
 
     internal static void DisableIfLegacy(IRule rule)
     {
-        if (IsLegacyException(rule.Name, rule.Direction, rule.Action, rule.Enabled))
+        if (
+            IsLegacyException(rule.Name, rule.Direction, rule.Action, rule.Enabled)
+            && string.IsNullOrEmpty(rule.ApplicationName)
+            && string.IsNullOrEmpty(rule.ServiceName)
+        )
         {
             rule.Enabled = false;
         }
